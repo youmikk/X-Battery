@@ -141,10 +141,10 @@
 2. **Quick view &amp; controls**: Click the taskbar battery strip or numeric tray icon to open quick view, or double-click for the main window. Left-click any device to expand its inline controls/drawer, or right-click to jump straight to Device Details.
 3. **Customize**: Rename devices, override icons, toggle taskbar visibility and set per-device low-battery thresholds in device details; adjust taskbar side (Left / Right), global low-battery threshold, full-charge alerts, theme, language (Follow system / 简体中文 / English), refresh interval and startup behavior in **Settings**.
 
-### Latest Release `v1.5.11`
+### Latest Release `v1.5.13`
 
-- Add automatic update check and update notification toggles in Settings > General with interactive Update now / Later notifications and preserved window visibility across update restarts.
-- Add developer feedback reply notifications and unread indicator dots, DAREU AE6 V2 / AE6 / Ultra 07 support, and stability fixes for multi-monitor tray popups and peripheral protocols. See the [full changelog](../CHANGELOG.md).
+- Add sensor sampling mode selection (Basic / Competitive / Competitive MAX) in the Performance page for ATK A9 Ultimate, ATK F1/X1/Z1/U2/MAD R, VXE R1, and ATK Dragonfly A9 Pro Max 2.0 mice.
+- Add Microsoft Store mandatory update support, automatic update check & notification toggles, developer feedback reply notifications, and DAREU AE6 V2 / AE6 / Ultra 07 support. See the [full changelog](../CHANGELOG.md).
 
 <a id="requirements"></a>
 
@@ -226,6 +226,15 @@ powershell -File tools/build-release.ps1
 - `translate` applies only to known protocol labels and cache notes, never device names, file paths or user input.
 
 </details>
+
+---
+
+## Community &amp; Acknowledgements
+
+Special thanks to the [LINUX DO](https://linux.do/) community and everyone who contributed hardware testing, feedback, and suggestions!
+
+- **[LINUX DO](https://linux.do/)**: Share your experience, report issues and suggestions.
+- **[GitHub Issues](https://github.com/youmikk/X-Battery/issues)**: Report bugs, request peripheral support, and follow ongoing updates.
 
 ---
 
