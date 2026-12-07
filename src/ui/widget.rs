@@ -69,6 +69,7 @@ pub enum Drop {
     CloseMode,
     TrayKind,
     TrayDevice,
+    TaskbarMonitor,
     DeviceLowThreshold,
     Language,
 }
@@ -438,6 +439,7 @@ pub struct Ui {
     settings_content_h: [f32; 4],
     pub selected_device: Option<String>,
     pub tray_device_keys: Vec<String>,
+    pub taskbar_monitor_options: Vec<crate::settings::TaskbarMonitor>,
     pub device_keys: Vec<String>,
     pub device_list_revision: u64,
     pub initial_route_done: bool,
@@ -573,6 +575,7 @@ impl Default for Ui {
             settings_content_h: [0.0; 4],
             selected_device: None,
             tray_device_keys: Vec::new(),
+            taskbar_monitor_options: Vec::new(),
             device_keys: Vec::new(),
             device_list_revision: 0,
             initial_route_done: false,

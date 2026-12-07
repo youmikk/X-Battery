@@ -117,7 +117,7 @@
 
 | 品类 | 已接入的品牌与协议 |
 | :--- | :--- |
-| **鼠标** | Logitech 罗技、Razer 雷蛇、Rapoo 雷柏、ASUS / ROG、Corsair 海盗船、SteelSeries 赛睿、HyperX、Keychron 渴创、Glorious、WLmouse、G-Wolves、LAMZU、Ninjutso、Hitscan、Endgame Gear、Finalmouse、NZXT、MSI 微星、VAXEE、Cooler Master 酷冷至尊、CHERRY、HP、Xiaomi 小米、Redragon 红龙、Zebronics、i-Rocks、Darmoshark 达摩鲨、Waizowl、CHAOS、RAWM、CROCIRIS、INCOTT、WOB、Valkyrie 瓦尔基里、Machenike 机械师、Lenovo 联想拯救者、VGN、VXE、ATK、MCHOSE 迈从、AULA 狼蛛、AJAZZ 黑爵、Dareu 达尔优、EWEADN 前行者、DELUX 多彩、灵豹、HECATE、Pulsar、Scyrox 赛洛斯、ThundeRobot 雷神、英菲克 Inphic |
+| **鼠标** | Logitech 罗技、Razer 雷蛇、BenQ ZOWIE 卓威、Rapoo 雷柏、ASUS / ROG、Corsair 海盗船、SteelSeries 赛睿、HyperX、Keychron 渴创、Glorious、WLmouse、G-Wolves、LAMZU、Ninjutso、Hitscan、Endgame Gear、Finalmouse、NZXT、MSI 微星、VAXEE、Cooler Master 酷冷至尊、CHERRY、HP、Xiaomi 小米、Redragon 红龙、Zebronics、i-Rocks、Darmoshark 达摩鲨、Waizowl、CHAOS、RAWM、CROCIRIS、INCOTT、WOB、Valkyrie 瓦尔基里、Machenike 机械师、Lenovo 联想拯救者、VGN、VXE、ATK、MCHOSE 迈从、AULA 狼蛛、AJAZZ 黑爵、Dareu 达尔优、EWEADN 前行者、DELUX 多彩、灵豹、HECATE、Pulsar、Scyrox 赛洛斯、ThundeRobot 雷神、英菲克 Inphic |
 | **键盘** | Logitech HID++、Corsair 海盗船、SteelSeries 赛睿、Alienware 外星人、Keychron 渴创、Akko / MonsGeek、VGN / VXE、MCHOSE 迈从、AULA 狼蛛、AJAZZ 黑爵、ASUS / ROG、EWEADN 前行者、Veekos、CHERRY、Lofree 洛斐、GANSS 高斯、LANGTU 狼途，以及支持电池扩展的 VIA / QMK 通用无线键盘 |
 | **耳机** | Logitech 罗技 / Astro、Razer 雷蛇、Corsair 海盗船、HyperX、SteelSeries Arctis / Nova / GameBuds、Sony INZONE / PULSE 3D、ASUS ROG Pelta / Strix Go 2.4 / TUF H3、Audeze、JBL、Jabra、EPOS、Lenovo 联想、AKG、EDIFIER 漫步者、MOONDROP 水月雨、ATK、MCHOSE 迈从、AULA 狼蛛、XIBERIA 西伯利亚、FIFINE、杰理方案 2.4G 耳机 |
 | **手柄** | Sony DualSense / DualSense Edge / DualShock 4、Nintendo Switch Pro / Joy-Con、Valve Steam Controller 2025、NVIDIA SHIELD、Amazon Luna、SInput 开源手柄、Beitong 北通鲲鹏、8BitDo 八位堂、Flydigi 飞智、GameSir 盖世小鸡、MOJHON 墨将、ASUS / ROG，以及支持 Windows XInput 电池上报的手柄 |
@@ -143,10 +143,10 @@
 2. **随手查看与控制**：单击任务栏电量条或托盘数字图标展开快速面板，双击打开主窗口；左键点击任意设备可原地展开快捷控制或详情抽屉，右键设备行直达详情页。
 3. **按喜好微调**：在设备详情页自定义名称、图标类型、任务栏显隐与单设备低电量阈值；在右上角 **设置** 中调整任务栏左右位置、全局低电量阈值、充满电提醒、明暗主题、语言（跟随系统 / 简体中文 / English）、刷新间隔与自启行为。
 
-### 最新版本 `v1.5.13`
+### 最新版本 `v1.5.14`
 
-- 新增 ATK A9 Ultimate、ATK F1/X1/Z1/U2/MAD R 系列、VXE R1 系列及 ATK Dragonfly A9 Pro Max 2.0 鼠标的传感器采样率模式选择（基础模式 / 竞技模式 / 竞技 MAX）。
-- 新增微软商店强制热修更新支持、自动检查更新与通知开关、反馈开发者回复提醒及达尔优 DAREU AE6 V2 / AE6 / Ultra 07 支持。完整记录见 [更新日志](CHANGELOG.md)。
+- 新增任务栏电量条多显示器支持（主屏 / 指定副屏 / 全部显示器），修复任务栏左侧停靠与 Windows 11 小组件重叠问题，并在托盘弹窗电量下方新增续航 / 充满时间预测。
+- 新增 BenQ ZOWIE 卓威无线鼠标（DW / U2 / EC-CW）只读电量支持，同步修复软件图标模式下托盘标签残留与英文详情页标签裁切。完整记录见 [更新日志](CHANGELOG.md)。
 
 <a id="系统要求"></a>
 

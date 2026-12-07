@@ -107,6 +107,66 @@ impl Estimate {
         }
     }
 
+    /// 托盘弹窗电量下方展示的紧凑续航 / 充满预测文案。
+    /// 仅当本次有可靠估算且充放电方向与当前设备状态一致时返回 `Some`。
+    pub fn localized_popup_text(&self, charging: bool) -> Option<String> {
+        if !self.known || !self.hours.is_finite() || self.hours <= 0.0 {
+            return None;
+        }
+        if charging {
+            if self.percent_per_hour <= 0.0 {
+                return None;
+            }
+            if self.approximate {
+                let d = self.coarse_duration();
+                return Some(if crate::i18n::english() {
+                    format!("{d} to full")
+                } else {
+                    format!("{d}充满")
+                });
+            }
+            let d = if crate::i18n::english() {
+                if self.hours >= COARSE_HOURS {
+                    "10+ days".to_string()
+                } else {
+                    crate::i18n::duration(self.hours)
+                }
+            } else if self.hours >= COARSE_HOURS {
+                "10 天以上".to_string()
+            } else {
+                dur_short(self.hours)
+            };
+            return Some(if crate::i18n::english() {
+                format!("~{d} to full")
+            } else {
+                format!("约 {d}充满")
+            });
+        }
+        if self.percent_per_hour >= 0.0 {
+            return None;
+        }
+        if self.approximate {
+            let d = self.coarse_duration();
+            return Some(if crate::i18n::english() {
+                format!("{d} left")
+            } else {
+                format!("可用 {d}")
+            });
+        }
+        if self.hours >= COARSE_HOURS {
+            return Some(if crate::i18n::english() {
+                "~10+ days left".into()
+            } else {
+                "可用 10 天以上".into()
+            });
+        }
+        Some(if crate::i18n::english() {
+            format!("~{} left", crate::i18n::duration(self.hours))
+        } else {
+            format!("可用约 {}", dur_short(self.hours))
+        })
+    }
+
     fn coarse_duration(&self) -> String {
         let hours = self.hours.ceil().max(1.0) as u64;
         if crate::i18n::english() {

@@ -1435,6 +1435,14 @@ fn popup_dpi_states(shared: &Shared) -> BTreeMap<String, crate::ui::tray_popup::
         .collect()
 }
 
+fn popup_estimates(shared: &Shared) -> BTreeMap<String, crate::history::Estimate> {
+    shared
+        .histories
+        .iter()
+        .map(|(key, view)| (key.clone(), view.estimate.clone()))
+        .collect()
+}
+
 fn taskbar_strip_content(
     readings: &[crate::device::DeviceReading],
     cfg: &Settings,
@@ -2333,6 +2341,7 @@ pub fn run(
         None,
         crate::autostart::system_uses_light_theme(),
         cfg.taskbar_widget_position,
+        &cfg.taskbar_widget_monitor,
     );
 
     let mut notice = nwg::Notice::default();
@@ -3257,10 +3266,11 @@ pub fn run(
                     }
                     let notify_low = s.cfg.notify_low_battery;
                     let notify_full = s.cfg.notify_full_battery;
-                    let (readings, cfg, dpi, generation) = (
+                    let (readings, cfg, dpi, estimates, generation) = (
                         s.readings.clone(),
                         s.cfg.clone(),
                         popup_dpi_states(&s),
+                        popup_estimates(&s),
                         s.refresh_generation,
                     );
                     let now = std::time::Instant::now();
@@ -3274,6 +3284,7 @@ pub fn run(
                         taskbar_strip_content(&readings, &cfg),
                         crate::autostart::system_uses_light_theme(),
                         cfg.taskbar_widget_position,
+                        &cfg.taskbar_widget_monitor,
                     );
                     if notify_low && crate::notifications::supported() {
                         for (key, name, level, threshold) in low_alerts {
@@ -3302,7 +3313,7 @@ pub fn run(
                             }
                         }
                     }
-                    popup_events.update(&readings, &cfg, &dpi, generation);
+                    popup_events.update(&readings, &cfg, &dpi, &estimates, generation);
                     if !cfg.tray_enabled && !cfg.taskbar_widget_enabled {
                         popup_events.hide();
                     }
@@ -3369,17 +3380,18 @@ pub fn run(
                     win32::SetForegroundWindow(hwnd);
                     canvas_tray.repaint_now();
                 } else if wp == crate::taskbar_widget::CLICK_OPEN {
-                    let Some(rect) = taskbar_strip.screen_rect() else { return Some(0); };
-                    let (readings, cfg, dpi, generation) = {
+                    let Some(rect) = taskbar_strip.screen_rect_for(lp as win32::Handle) else { return Some(0); };
+                    let (readings, cfg, dpi, estimates, generation) = {
                         let s = lock_shared(&shared_tray);
                         (
                             s.readings.clone(),
                             s.cfg.clone(),
                             popup_dpi_states(&s),
+                            popup_estimates(&s),
                             s.refresh_generation,
                         )
                     };
-                    popup_tray.update(&readings, &cfg, &dpi, generation);
+                    popup_tray.update(&readings, &cfg, &dpi, &estimates, generation);
                     if cfg.tray_enabled || cfg.taskbar_widget_enabled {
                         popup_tray.show(rect);
                     }
@@ -3395,16 +3407,17 @@ pub fn run(
                     if was_open {
                         popup_tray.hide();
                     } else {
-                        let (readings, cfg, dpi, generation) = {
+                        let (readings, cfg, dpi, estimates, generation) = {
                             let s = lock_shared(&shared_tray);
                             (
                                 s.readings.clone(),
                                 s.cfg.clone(),
                                 popup_dpi_states(&s),
+                                popup_estimates(&s),
                                 s.refresh_generation,
                             )
                         };
-                        popup_tray.update(&readings, &cfg, &dpi, generation);
+                        popup_tray.update(&readings, &cfg, &dpi, &estimates, generation);
                         if cfg.tray_enabled || cfg.taskbar_widget_enabled {
                             popup_tray.show(anchor.get());
                         }
@@ -3494,16 +3507,17 @@ pub fn run(
                     if popup_tray.was_open() {
                         popup_tray.hide();
                     } else {
-                        let (readings, cfg, dpi, generation) = {
+                        let (readings, cfg, dpi, estimates, generation) = {
                             let s = lock_shared(&shared_tray);
                             (
                                 s.readings.clone(),
                                 s.cfg.clone(),
                                 popup_dpi_states(&s),
+                                popup_estimates(&s),
                                 s.refresh_generation,
                             )
                         };
-                        popup_tray.update(&readings, &cfg, &dpi, generation);
+                        popup_tray.update(&readings, &cfg, &dpi, &estimates, generation);
                         popup_tray.show(current);
                     }
                 }

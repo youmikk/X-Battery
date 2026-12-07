@@ -108,7 +108,7 @@ static NOTIFY_WINDOW: AtomicUsize = AtomicUsize::new(0);
 static CLICK_MESSAGE: AtomicU32 = AtomicU32::new(0);
 static CLASS_REGISTERED: AtomicU32 = AtomicU32::new(0);
 static REPAINT_REQUESTED: AtomicU32 = AtomicU32::new(0);
-static HOVERED: AtomicU32 = AtomicU32::new(0);
+static HOVERED: AtomicUsize = AtomicUsize::new(0);
 
 #[repr(C)]
 struct TrackMouseEventInfo {
@@ -247,18 +247,305 @@ pub struct StripItem {
     pub low_threshold: u8,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TaskbarHost {
+    hwnd: Handle,
+    is_primary: bool,
+    device: String,
+}
+
+struct StripInstance {
+    hwnd: Handle,
+    taskbar: Handle,
+    is_primary: bool,
+    layout: Option<(StripContent, bool, u32, render::Layout)>,
+    rendered: Option<(usize, i32, bool)>,
+    rendered_size: (i32, i32),
+    hide_ticks: u8,
+    last_pos: (i32, i32),
+}
+
+impl StripInstance {
+    fn new(hwnd: Handle, taskbar: Handle, is_primary: bool) -> Self {
+        Self {
+            hwnd,
+            taskbar,
+            is_primary,
+            layout: None,
+            rendered: None,
+            rendered_size: (0, 0),
+            hide_ticks: 0,
+            last_pos: (i32::MIN, i32::MIN),
+        }
+    }
+
+    fn hide_now(&mut self) {
+        if !self.hwnd.is_null() && unsafe { IsWindowVisible(self.hwnd) } != 0 {
+            unsafe { ShowWindow(self.hwnd, 0) };
+        }
+        self.hide_ticks = 0;
+        let _ = HOVERED.compare_exchange(
+            self.hwnd as usize,
+            0,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        self.rendered = None;
+        self.rendered_size = (0, 0);
+        self.last_pos = (i32::MIN, i32::MIN);
+        REPAINT_REQUESTED.store(1, Ordering::Release);
+    }
+
+    fn request_hide(&mut self, is_visible: bool) {
+        if !is_visible {
+            self.hide_ticks = 0;
+            return;
+        }
+        self.hide_ticks = self.hide_ticks.saturating_add(1);
+        if self.hide_ticks >= 2 {
+            self.hide_now();
+        }
+    }
+
+    fn screen_rect(&self) -> Option<Rect> {
+        let hwnd = self.hwnd;
+        if hwnd.is_null()
+            || unsafe { IsWindow(hwnd) } == 0
+            || unsafe { IsWindowVisible(hwnd) } == 0
+        {
+            return None;
+        }
+        let mut rect = Rect::default();
+        if unsafe { GetWindowRect(hwnd, &mut rect) } != 0
+            && rect.right > rect.left
+            && rect.bottom > rect.top
+        {
+            return Some(rect);
+        }
+        let (screen_x, screen_y) = self.last_pos;
+        let (width, height) = self.rendered_size;
+        if screen_x != i32::MIN && width > 0 && height > 0 {
+            Some(Rect::new(screen_x, screen_y, screen_x + width, screen_y + height))
+        } else {
+            None
+        }
+    }
+
+    fn host_available(&self) -> bool {
+        let taskbar = self.taskbar;
+        if taskbar.is_null() || unsafe { IsWindow(taskbar) } == 0 {
+            return false;
+        }
+        let mut bar = Rect::default();
+        if unsafe { GetWindowRect(taskbar, &mut bar) } == 0
+            || unsafe { GetWindowLongW(taskbar, GWL_EXSTYLE) } as u32 & WS_EX_LAYOUTRTL != 0
+            || bar.bottom - bar.top > bar.right - bar.left
+        {
+            return false;
+        }
+        let dpi = unsafe { GetDpiForWindow(taskbar) };
+        let scale = (if dpi == 0 { 96 } else { dpi }) as f32 / 96.0;
+        let Some((_, tray_rect)) = resolve_taskbar_anchor(taskbar, self.is_primary, bar, scale)
+        else {
+            return false;
+        };
+        horizontal_taskbar_supported(bar, tray_rect)
+    }
+
+    fn destroy(&mut self) {
+        let hwnd = core::mem::replace(&mut self.hwnd, ptr::null_mut());
+        if !hwnd.is_null() {
+            let _ = HOVERED.compare_exchange(hwnd as usize, 0, Ordering::AcqRel, Ordering::Acquire);
+            if unsafe { IsWindow(hwnd) } != 0 {
+                unsafe { DestroyWindow(hwnd) };
+            }
+        }
+        self.taskbar = ptr::null_mut();
+        self.layout = None;
+        self.rendered = None;
+        self.rendered_size = (0, 0);
+        self.hide_ticks = 0;
+        self.last_pos = (i32::MIN, i32::MIN);
+    }
+
+    fn paint_and_position(
+        &mut self,
+        content: Option<&StripContent>,
+        light: bool,
+        position: crate::settings::TaskbarPosition,
+        invalidated: bool,
+    ) {
+        let hwnd = self.hwnd;
+        let taskbar = self.taskbar;
+        if hwnd.is_null() || taskbar.is_null() {
+            return;
+        }
+        let was_visible = unsafe { IsWindowVisible(hwnd) } != 0;
+        let mut bar = Rect::default();
+        let dpi = unsafe { GetDpiForWindow(taskbar) };
+        let scale = (if dpi == 0 { 96 } else { dpi }) as f32 / 96.0;
+        // Only a full-screen window covering this taskbar's monitor hides it.
+        let monitor = unsafe { crate::win32::MonitorFromWindow(taskbar, 2) };
+        let mut monitor_info: crate::win32::MonitorInfo = unsafe { core::mem::zeroed() };
+        monitor_info.cb_size = core::mem::size_of::<crate::win32::MonitorInfo>() as u32;
+        if unsafe { GetWindowRect(taskbar, &mut bar) } == 0
+            || unsafe { IsWindowVisible(taskbar) } == 0
+            || unsafe { GetWindowLongW(taskbar, GWL_EXSTYLE) } as u32 & WS_EX_LAYOUTRTL != 0
+            || bar.bottom - bar.top > bar.right - bar.left
+            || monitor.is_null()
+            || unsafe { crate::win32::GetMonitorInfoW(monitor, &mut monitor_info) } == 0
+        {
+            self.request_hide(was_visible);
+            return;
+        }
+        let Some((tray, tray_rect)) = resolve_taskbar_anchor(taskbar, self.is_primary, bar, scale)
+        else {
+            self.request_hide(was_visible);
+            return;
+        };
+        if !horizontal_taskbar_exposed(bar, tray_rect, monitor_info.rc_monitor) {
+            self.request_hide(was_visible);
+            return;
+        }
+        let foreground = unsafe { GetForegroundWindow() };
+        let mut foreground_process = 0u32;
+        if !foreground.is_null() {
+            unsafe { GetWindowThreadProcessId(foreground, &mut foreground_process) };
+        }
+        let mut foreground_rect = Rect::default();
+        let foreground_fullscreen = !foreground.is_null()
+            && foreground_process != unsafe { GetCurrentProcessId() }
+            && foreground != taskbar
+            && foreground != hwnd
+            && (tray.is_null() || foreground != tray)
+            && foreground != unsafe { GetShellWindow() }
+            && unsafe { IsWindowVisible(foreground) } != 0
+            && unsafe { GetWindowRect(foreground, &mut foreground_rect) } != 0
+            && covers_monitor(foreground_rect, monitor_info.rc_monitor);
+        if foreground_fullscreen {
+            self.hide_now();
+            return;
+        }
+        self.hide_ticks = 0;
+        let Some(content) = content.filter(|c| c.is_displayable()) else {
+            self.hide_now();
+            return;
+        };
+        if !self.layout.as_ref().is_some_and(|(old, old_light, old_dpi, _)| {
+            old == content && *old_light == light && *old_dpi == dpi
+        }) {
+            let Some(measured) = render::Layout::new(content, light, scale) else {
+                self.hide_now();
+                return;
+            };
+            self.layout = Some((content.clone(), light, dpi, measured));
+            self.rendered = None;
+        }
+        let measured = &self.layout.as_ref().unwrap().3;
+        let available_width = strip_available_width(bar, tray_rect, scale, position);
+        let max_visible = measured.visible_count(available_width);
+        if max_visible == 0 {
+            self.request_hide(was_visible);
+            return;
+        }
+        let mut obstacles = collect_taskbar_obstacles(taskbar, hwnd, bar, tray_rect);
+        if let Some(widgets_rect) = detect_win11_widgets_obstacle(taskbar, bar, scale, self.is_primary) {
+            obstacles.push(widgets_rect);
+        }
+        let Some((visible, x)) = (1..=max_visible).rev().find_map(|count| {
+            let candidate_w = measured.width(count);
+            place_strip(bar, tray_rect, candidate_w, scale, position, &obstacles)
+                .map(|origin_x| (count, origin_x))
+        }) else {
+            self.request_hide(was_visible);
+            return;
+        };
+        let height = bar.bottom - bar.top;
+        let hovered = HOVERED.load(Ordering::Acquire) == hwnd as usize;
+        let render_key = (visible, height, hovered);
+        let needs_repaint =
+            !was_visible || invalidated || self.rendered != Some(render_key);
+        let raster = if needs_repaint {
+            let Some(raster) = measured.raster(visible, height, hovered) else {
+                self.hide_now();
+                return;
+            };
+            Some(raster)
+        } else {
+            None
+        };
+        let (width, height) = if let Some(raster) = &raster {
+            (raster.width, raster.height)
+        } else {
+            let size = self.rendered_size;
+            if size.0 <= 0 || size.1 <= 0 {
+                self.hide_now();
+                return;
+            }
+            size
+        };
+        let y = bar.top + (bar.bottom - bar.top - height) / 2;
+        let current_pos = (x, y);
+        let desired = Rect::new(x, y, x + width, y + height);
+        let mut current = Rect::default();
+        let geometry_changed = !was_visible
+            || unsafe { GetWindowRect(hwnd, &mut current) } == 0
+            || current != desired;
+        if was_visible && !needs_repaint && !geometry_changed {
+            return;
+        }
+        if let Some(raster) = &raster {
+            if !paint_raster(hwnd, raster, current_pos) {
+                self.hide_now();
+                return;
+            }
+            self.rendered = Some(render_key);
+            self.rendered_size = (raster.width, raster.height);
+        }
+        if !was_visible || (geometry_changed && raster.is_none()) {
+            let mut client_position = Point { x, y };
+            if unsafe { ScreenToClient(taskbar, &mut client_position) } == 0 {
+                self.hide_now();
+                return;
+            }
+            let flags = SWP_NOACTIVATE
+                | SWP_NOOWNERZORDER
+                | if was_visible {
+                    SWP_NOZORDER | SWP_NOREDRAW
+                } else {
+                    SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE
+                };
+            let positioned = unsafe {
+                SetWindowPos(
+                    hwnd,
+                    ptr::null_mut(),
+                    client_position.x,
+                    client_position.y,
+                    width,
+                    height,
+                    flags,
+                )
+            };
+            if positioned == 0 {
+                crate::diagnostics::event_once(
+                    "taskbar_widget_position_failed",
+                    &format!("GetLastError={}", crate::win32::last_error()),
+                );
+                self.hide_now();
+                return;
+            }
+        }
+        self.last_pos = current_pos;
+    }
+}
+
 pub struct TaskbarWidget {
-    hwnd: Cell<Handle>,
-    taskbar: Cell<Handle>,
+    instances: RefCell<Vec<StripInstance>>,
     enabled: Cell<bool>,
     light: Cell<bool>,
     position: Cell<crate::settings::TaskbarPosition>,
+    monitor: RefCell<crate::settings::TaskbarMonitor>,
     content: RefCell<Option<StripContent>>,
-    layout: RefCell<Option<(StripContent, bool, u32, render::Layout)>>,
-    rendered: Cell<Option<(usize, i32, bool)>>,
-    rendered_size: Cell<(i32, i32)>,
-    hide_ticks: Cell<u8>,
-    last_pos: Cell<(i32, i32)>,
 }
 
 fn request_hover_repaint() {
@@ -273,7 +560,8 @@ fn request_hover_repaint() {
 unsafe extern "system" fn window_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {
         WM_MOUSEMOVE => {
-            if HOVERED.swap(1, Ordering::AcqRel) == 0 {
+            let key = hwnd as usize;
+            if HOVERED.swap(key, Ordering::AcqRel) != key {
                 let mut track = TrackMouseEventInfo {
                     cb_size: core::mem::size_of::<TrackMouseEventInfo>() as u32,
                     dw_flags: TME_LEAVE,
@@ -286,7 +574,10 @@ unsafe extern "system" fn window_proc(hwnd: Handle, msg: u32, wp: usize, lp: isi
             0
         }
         WM_MOUSELEAVE => {
-            if HOVERED.swap(0, Ordering::AcqRel) != 0 {
+            if HOVERED
+                .compare_exchange(hwnd as usize, 0, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
                 request_hover_repaint();
             }
             0
@@ -355,7 +646,7 @@ unsafe extern "system" fn window_proc(hwnd: Handle, msg: u32, wp: usize, lp: isi
                 Some(if visible { CLICK_CLOSE } else { CLICK_OPEN })
             });
             if let Some(action) = action.filter(|_| !notify.is_null() && message != 0) {
-                unsafe { PostMessageW(notify, message, action, 0) };
+                unsafe { PostMessageW(notify, message, action, hwnd as isize) };
             }
             0
         }
@@ -365,7 +656,11 @@ unsafe extern "system" fn window_proc(hwnd: Handle, msg: u32, wp: usize, lp: isi
                 gesture.cancel(hwnd as usize);
                 cell.set(gesture);
             });
-            if HOVERED.swap(0, Ordering::AcqRel) != 0 && msg == WM_CANCELMODE {
+            if HOVERED
+                .compare_exchange(hwnd as usize, 0, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+                && msg == WM_CANCELMODE
+            {
                 request_hover_repaint();
             }
             if msg == WM_CANCELMODE && unsafe { GetCapture() } == hwnd { unsafe { ReleaseCapture(); } }
@@ -388,41 +683,12 @@ impl TaskbarWidget {
         CLICK_MESSAGE.store(click_message, Ordering::Relaxed);
         REPAINT_REQUESTED.store(1, Ordering::Release);
         Self {
-            hwnd: Cell::new(ptr::null_mut()),
-            taskbar: Cell::new(ptr::null_mut()),
+            instances: RefCell::new(Vec::new()),
             enabled: Cell::new(false),
             light: Cell::new(false),
             position: Cell::new(crate::settings::TaskbarPosition::Right),
+            monitor: RefCell::new(crate::settings::TaskbarMonitor::Primary),
             content: RefCell::new(None),
-            layout: RefCell::new(None),
-            rendered: Cell::new(None),
-            rendered_size: Cell::new((0, 0)),
-            hide_ticks: Cell::new(0),
-            last_pos: Cell::new((i32::MIN, i32::MIN)),
-        }
-    }
-
-    fn hide_now(&self, hwnd: Handle) {
-        if !hwnd.is_null() && unsafe { IsWindowVisible(hwnd) } != 0 {
-            unsafe { ShowWindow(hwnd, 0) };
-        }
-        self.hide_ticks.set(0);
-        HOVERED.store(0, Ordering::Release);
-        self.rendered.set(None);
-        self.rendered_size.set((0, 0));
-        self.last_pos.set((i32::MIN, i32::MIN));
-        REPAINT_REQUESTED.store(1, Ordering::Release);
-    }
-
-    fn request_hide(&self, hwnd: Handle, is_visible: bool) {
-        if !is_visible {
-            self.hide_ticks.set(0);
-            return;
-        }
-        let count = self.hide_ticks.get().saturating_add(1);
-        self.hide_ticks.set(count);
-        if count >= 2 {
-            self.hide_now(hwnd);
         }
     }
 
@@ -432,16 +698,24 @@ impl TaskbarWidget {
         content: Option<StripContent>,
         light: bool,
         position: crate::settings::TaskbarPosition,
+        monitor: &crate::settings::TaskbarMonitor,
     ) {
         self.enabled.set(enabled);
         self.light.set(light);
         self.position.set(position);
+        {
+            let mut cur = self.monitor.borrow_mut();
+            if *cur != *monitor {
+                *cur = monitor.clone();
+                REPAINT_REQUESTED.store(1, Ordering::Release);
+            }
+        }
         *self.content.borrow_mut() = content;
         if !enabled {
             self.destroy();
             return;
         }
-        self.ensure_window();
+        self.ensure_windows();
         self.paint_and_position();
     }
 
@@ -450,7 +724,7 @@ impl TaskbarWidget {
             self.destroy();
             return;
         }
-        self.ensure_window();
+        self.ensure_windows();
         self.paint_and_position();
     }
 
@@ -458,7 +732,7 @@ impl TaskbarWidget {
         self.destroy();
         if self.enabled.get() {
             REPAINT_REQUESTED.store(1, Ordering::Release);
-            self.ensure_window();
+            self.ensure_windows();
             self.paint_and_position();
         }
     }
@@ -467,28 +741,19 @@ impl TaskbarWidget {
         REPAINT_REQUESTED.store(1, Ordering::Release);
     }
 
-    pub fn screen_rect(&self) -> Option<Rect> {
-        let hwnd = self.hwnd.get();
-        if hwnd.is_null()
-            || unsafe { IsWindow(hwnd) } == 0
-            || unsafe { IsWindowVisible(hwnd) } == 0
-        {
-            return None;
+    /// 返回指定被点击电量条窗口的屏幕矩形；未指定句柄时回退首个可见实例。
+    pub fn screen_rect_for(&self, clicked: Handle) -> Option<Rect> {
+        let instances = self.instances.borrow();
+        if !clicked.is_null() {
+            if let Some(rect) = instances
+                .iter()
+                .find(|inst| inst.hwnd == clicked)
+                .and_then(StripInstance::screen_rect)
+            {
+                return Some(rect);
+            }
         }
-        let mut rect = Rect::default();
-        if unsafe { GetWindowRect(hwnd, &mut rect) } != 0
-            && rect.right > rect.left
-            && rect.bottom > rect.top
-        {
-            return Some(rect);
-        }
-        let (screen_x, screen_y) = self.last_pos.get();
-        let (width, height) = self.rendered_size.get();
-        if screen_x != i32::MIN && width > 0 && height > 0 {
-            Some(Rect::new(screen_x, screen_y, screen_x + width, screen_y + height))
-        } else {
-            None
-        }
+        instances.iter().find_map(StripInstance::screen_rect)
     }
 
     pub fn host_available(&self) -> bool {
@@ -501,10 +766,204 @@ impl TaskbarWidget {
         {
             return false;
         }
-        let taskbar = self.taskbar.get();
-        if taskbar.is_null() || unsafe { IsWindow(taskbar) } == 0 {
-            return false;
+        self.instances.borrow().iter().any(StripInstance::host_available)
+    }
+
+    fn ensure_windows(&self) {
+        let target = self.monitor.borrow().clone();
+        let desired = select_taskbar_hosts(discover_taskbar_hosts(), &target);
+        let mut instances = self.instances.borrow_mut();
+
+        // 先移除不再匹配或已失效的实例。
+        instances.retain_mut(|inst| {
+            let alive = !inst.hwnd.is_null()
+                && unsafe { IsWindow(inst.hwnd) } != 0
+                && !inst.taskbar.is_null()
+                && unsafe { IsWindow(inst.taskbar) } != 0
+                && unsafe { GetParent(inst.hwnd) } == inst.taskbar;
+            let wanted = desired
+                .iter()
+                .any(|host| host.hwnd == inst.taskbar && host.is_primary == inst.is_primary);
+            if alive && wanted {
+                true
+            } else {
+                inst.destroy();
+                false
+            }
+        });
+
+        // 为新出现的目标任务栏创建子窗口。
+        for host in desired {
+            if instances.iter().any(|inst| inst.taskbar == host.hwnd) {
+                continue;
+            }
+            if host.is_primary
+                && unsafe {
+                    FindWindowExW(
+                        host.hwnd,
+                        ptr::null_mut(),
+                        crate::win32::to_wide("TrayNotifyWnd").as_ptr(),
+                        ptr::null(),
+                    )
+                }
+                .is_null()
+            {
+                crate::diagnostics::event_once(
+                    "taskbar_widget_unavailable",
+                    "Shell_TrayWnd or TrayNotifyWnd was not found",
+                );
+                continue;
+            }
+            let hwnd = create_strip_window(host.hwnd);
+            if hwnd.is_null() {
+                continue;
+            }
+            crate::win32::disable_window_ime(hwnd);
+            instances.push(StripInstance::new(hwnd, host.hwnd, host.is_primary));
         }
+
+        if instances.is_empty() && matches!(target, crate::settings::TaskbarMonitor::Primary) {
+            crate::diagnostics::event_once(
+                "taskbar_widget_unavailable",
+                "Shell_TrayWnd or TrayNotifyWnd was not found",
+            );
+        }
+    }
+
+    fn paint_and_position(&self) {
+        let invalidated = REPAINT_REQUESTED.swap(0, Ordering::AcqRel) != 0;
+        let content = self.content.borrow().clone();
+        let light = self.light.get();
+        let position = self.position.get();
+        let mut instances = self.instances.borrow_mut();
+        for inst in instances.iter_mut() {
+            inst.paint_and_position(content.as_ref(), light, position, invalidated);
+        }
+    }
+
+    fn destroy(&self) {
+        let mut instances = self.instances.borrow_mut();
+        for inst in instances.iter_mut() {
+            inst.destroy();
+        }
+        instances.clear();
+        REPAINT_REQUESTED.store(1, Ordering::Release);
+    }
+}
+
+/// 枚举当前系统中的所有主屏（`Shell_TrayWnd`）与副屏（`Shell_SecondaryTrayWnd`）任务栏窗口。
+fn discover_taskbar_hosts() -> Vec<TaskbarHost> {
+    unsafe extern "system" fn enum_proc(hwnd: Handle, lparam: isize) -> i32 {
+        let list = unsafe { &mut *(lparam as *mut Vec<TaskbarHost>) };
+        let class = window_class_name(hwnd);
+        let is_primary = if class.eq_ignore_ascii_case("Shell_TrayWnd") {
+            true
+        } else if class.eq_ignore_ascii_case("Shell_SecondaryTrayWnd") {
+            false
+        } else {
+            return 1;
+        };
+        let monitor = unsafe { crate::win32::MonitorFromWindow(hwnd, 2) };
+        let device = crate::win32::monitor_info_ex(monitor)
+            .map(|(_, dev)| dev)
+            .unwrap_or_default();
+        list.push(TaskbarHost {
+            hwnd,
+            is_primary,
+            device,
+        });
+        1
+    }
+
+    let mut hosts: Vec<TaskbarHost> = Vec::new();
+    let ptr = (&mut hosts as *mut Vec<TaskbarHost>) as isize;
+    unsafe {
+        EnumWindows(enum_proc, ptr);
+    }
+    hosts.sort_by(|a, b| {
+        b.is_primary
+            .cmp(&a.is_primary)
+            .then_with(|| a.device.cmp(&b.device))
+    });
+    hosts
+}
+
+/// 按用户配置的显示器目标筛选应挂载电量条的任务栏宿主。
+fn select_taskbar_hosts(
+    hosts: Vec<TaskbarHost>,
+    target: &crate::settings::TaskbarMonitor,
+) -> Vec<TaskbarHost> {
+    match target {
+        crate::settings::TaskbarMonitor::Primary => {
+            hosts.into_iter().filter(|h| h.is_primary).collect()
+        }
+        crate::settings::TaskbarMonitor::All => hosts,
+        crate::settings::TaskbarMonitor::Display(device) => hosts
+            .into_iter()
+            .filter(|h| !h.device.is_empty() && h.device.eq_ignore_ascii_case(device))
+            .collect(),
+    }
+}
+
+/// 在副屏任务栏内寻找右侧时钟子窗口（Windows 10 为 `ClockButton` / `TrayClockWClass`）。
+fn find_secondary_clock(taskbar: Handle, bar: Rect) -> Option<(Handle, Rect)> {
+    struct Search {
+        bar: Rect,
+        found: Option<(Handle, Rect)>,
+    }
+
+    unsafe extern "system" fn enum_child(hwnd: Handle, lparam: isize) -> i32 {
+        let ctx = unsafe { &mut *(lparam as *mut Search) };
+        if unsafe { IsWindowVisible(hwnd) } == 0 {
+            return 1;
+        }
+        let class = window_class_name(hwnd);
+        if !class.eq_ignore_ascii_case("ClockButton")
+            && !class.eq_ignore_ascii_case("TrayClockWClass")
+        {
+            return 1;
+        }
+        let mut rect = Rect::default();
+        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+            return 1;
+        }
+        let w = rect.right - rect.left;
+        let bar_w = ctx.bar.right - ctx.bar.left;
+        if w >= 24 && w <= bar_w / 3 && rect.right >= ctx.bar.right - 24 && rect.left > ctx.bar.left {
+            ctx.found = Some((hwnd, rect));
+            return 0;
+        }
+        1
+    }
+
+    let mut search = Search { bar, found: None };
+    let ptr = (&mut search as *mut Search) as isize;
+    unsafe {
+        EnumChildWindows(taskbar, enum_child, ptr);
+    }
+    search.found
+}
+
+/// 计算副屏任务栏右侧锚点矩形：优先使用实测时钟区，否则为 Win11 XAML 副屏时钟预留安全边距。
+fn secondary_taskbar_tray_anchor(bar: Rect, scale: f32, clock_rect: Option<Rect>) -> Rect {
+    if let Some(clock) = clock_rect {
+        if horizontal_taskbar_supported(bar, clock) {
+            return clock;
+        }
+    }
+    let reserve = (scale * 92.0).round().max(48.0) as i32;
+    let left = (bar.right - reserve).max(bar.left + 1);
+    Rect::new(left, bar.top, bar.right, bar.bottom)
+}
+
+/// 解析目标任务栏的右侧停靠锚点（主屏使用 `TrayNotifyWnd`，副屏使用时钟或安全边距）。
+fn resolve_taskbar_anchor(
+    taskbar: Handle,
+    is_primary: bool,
+    bar: Rect,
+    scale: f32,
+) -> Option<(Handle, Rect)> {
+    if is_primary {
         let tray = unsafe {
             FindWindowExW(
                 taskbar,
@@ -514,228 +973,23 @@ impl TaskbarWidget {
             )
         };
         if tray.is_null() {
-            return false;
+            return None;
         }
-        let mut bar = Rect::default();
         let mut tray_rect = Rect::default();
-        if unsafe { GetWindowRect(taskbar, &mut bar) } == 0
-            || unsafe { GetWindowRect(tray, &mut tray_rect) } == 0
-            || unsafe { GetWindowLongW(taskbar, GWL_EXSTYLE) } as u32 & WS_EX_LAYOUTRTL != 0
-            || bar.bottom - bar.top > bar.right - bar.left
-        {
-            return false;
+        if unsafe { GetWindowRect(tray, &mut tray_rect) } == 0 {
+            return None;
         }
-        horizontal_taskbar_supported(bar, tray_rect)
+        return Some((tray, tray_rect));
     }
-
-    fn ensure_window(&self) {
-        if !self.hwnd.get().is_null() && unsafe { IsWindow(self.hwnd.get()) } != 0
-            && unsafe { IsWindow(self.taskbar.get()) } != 0
-            && unsafe { GetParent(self.hwnd.get()) } == self.taskbar.get()
-        {
-            return;
-        }
-        self.destroy();
-        let taskbar = unsafe {
-            crate::win32::FindWindowW(crate::win32::to_wide("Shell_TrayWnd").as_ptr(), ptr::null())
-        };
-        if taskbar.is_null()
-            || unsafe {
-                FindWindowExW(
-                    taskbar,
-                    ptr::null_mut(),
-                    crate::win32::to_wide("TrayNotifyWnd").as_ptr(),
-                    ptr::null(),
-                )
-            }
-            .is_null()
-        {
-            crate::diagnostics::event_once(
-                "taskbar_widget_unavailable",
-                "Shell_TrayWnd or TrayNotifyWnd was not found",
-            );
-            return;
-        }
-        self.taskbar.set(taskbar);
-        let hwnd = create_strip_window(taskbar);
-        crate::win32::disable_window_ime(hwnd);
-        self.hwnd.set(hwnd);
-    }
-
-    fn paint_and_position(&self) {
-        let hwnd = self.hwnd.get();
-        let taskbar = self.taskbar.get();
-        if hwnd.is_null() || taskbar.is_null() {
-            return;
-        }
-        let was_visible = unsafe { IsWindowVisible(hwnd) } != 0;
-        let mut bar = Rect::default();
-        let tray = unsafe {
-            FindWindowExW(
-                taskbar,
-                ptr::null_mut(),
-                crate::win32::to_wide("TrayNotifyWnd").as_ptr(),
-                ptr::null(),
-            )
-        };
-        let mut tray_rect = Rect::default();
-        // Only a full-screen window covering this taskbar's monitor hides it.
-        let monitor = unsafe { crate::win32::MonitorFromWindow(taskbar, 2) };
-        let mut monitor_info: crate::win32::MonitorInfo = unsafe { core::mem::zeroed() };
-        monitor_info.cb_size = core::mem::size_of::<crate::win32::MonitorInfo>() as u32;
-        if tray.is_null()
-            || unsafe { GetWindowRect(taskbar, &mut bar) } == 0
-            || unsafe { GetWindowRect(tray, &mut tray_rect) } == 0
-            || unsafe { IsWindowVisible(taskbar) } == 0
-            || unsafe { GetWindowLongW(taskbar, GWL_EXSTYLE) } as u32 & WS_EX_LAYOUTRTL != 0
-            || bar.bottom - bar.top > bar.right - bar.left
-            || monitor.is_null()
-            || unsafe { crate::win32::GetMonitorInfoW(monitor, &mut monitor_info) } == 0
-            || !horizontal_taskbar_exposed(bar, tray_rect, monitor_info.rc_monitor)
-        {
-            self.request_hide(hwnd, was_visible);
-            return;
-        }
-        let foreground = unsafe { GetForegroundWindow() };
-        let mut foreground_process = 0u32;
-        if !foreground.is_null() {
-            unsafe { GetWindowThreadProcessId(foreground, &mut foreground_process) };
-        }
-        let mut foreground_rect = Rect::default();
-        let foreground_fullscreen = !foreground.is_null()
-            && foreground_process != unsafe { GetCurrentProcessId() }
-            && foreground != taskbar
-            && foreground != hwnd
-            && foreground != tray
-            && foreground != unsafe { GetShellWindow() }
-            && unsafe { IsWindowVisible(foreground) } != 0
-            && unsafe { GetWindowRect(foreground, &mut foreground_rect) } != 0
-            && covers_monitor(foreground_rect, monitor_info.rc_monitor);
-        if foreground_fullscreen {
-            self.hide_now(hwnd);
-            return;
-        }
-        self.hide_ticks.set(0);
-        let invalidated = REPAINT_REQUESTED.swap(0, Ordering::AcqRel) != 0;
-        let dpi = unsafe { GetDpiForWindow(taskbar) };
-        let scale = (if dpi == 0 { 96 } else { dpi }) as f32 / 96.0;
-        let content = self.content.borrow().clone();
-        let Some(content) = content.filter(StripContent::is_displayable) else {
-            self.hide_now(hwnd);
-            return;
-        };
-        let mut layout = self.layout.borrow_mut();
-        if !layout.as_ref().is_some_and(|(old, light, old_dpi, _)| {
-            old == &content && *light == self.light.get() && *old_dpi == dpi
-        }) {
-            let Some(measured) = render::Layout::new(&content, self.light.get(), scale) else {
-                self.hide_now(hwnd);
-                return;
-            };
-            *layout = Some((content, self.light.get(), dpi, measured));
-            self.rendered.set(None);
-        }
-        let measured = &layout.as_ref().unwrap().3;
-        let position = self.position.get();
-        let available_width = strip_available_width(bar, tray_rect, scale, position);
-        let max_visible = measured.visible_count(available_width);
-        if max_visible == 0 {
-            self.request_hide(hwnd, was_visible);
-            return;
-        }
-        let obstacles = collect_taskbar_obstacles(taskbar, hwnd, bar, tray_rect);
-        let Some((visible, x)) = (1..=max_visible).rev().find_map(|count| {
-            let candidate_w = measured.width(count);
-            place_strip(bar, tray_rect, candidate_w, scale, position, &obstacles)
-                .map(|origin_x| (count, origin_x))
-        }) else {
-            self.request_hide(hwnd, was_visible);
-            return;
-        };
-        let height = bar.bottom - bar.top;
-        let hovered = HOVERED.load(Ordering::Acquire) != 0;
-        let render_key = (visible, height, hovered);
-        let needs_repaint =
-            !was_visible || invalidated || self.rendered.get() != Some(render_key);
-        let raster = if needs_repaint {
-            let Some(raster) = measured.raster(visible, height, hovered) else {
-                self.hide_now(hwnd);
-                return;
-            };
-            Some(raster)
-        } else {
-            None
-        };
-        let (width, height) = if let Some(raster) = &raster {
-            (raster.width, raster.height)
-        } else {
-            let size = self.rendered_size.get();
-            if size.0 <= 0 || size.1 <= 0 {
-                self.hide_now(hwnd);
-                return;
-            }
-            size
-        };
-        let y = bar.top + (bar.bottom - bar.top - height) / 2;
-        let current_pos = (x, y);
-        let desired = Rect::new(x, y, x + width, y + height);
-        let mut current = Rect::default();
-        let geometry_changed = !was_visible
-            || unsafe { GetWindowRect(hwnd, &mut current) } == 0
-            || current != desired;
-        if was_visible && !needs_repaint && !geometry_changed {
-            return;
-        }
-        if let Some(raster) = &raster {
-            if !paint_raster(hwnd, raster, current_pos) {
-                self.hide_now(hwnd);
-                return;
-            }
-            self.rendered.set(Some(render_key));
-            self.rendered_size.set((raster.width, raster.height));
-        }
-        if !was_visible || (geometry_changed && raster.is_none()) {
-            let mut client_position = Point { x, y };
-            if unsafe { ScreenToClient(taskbar, &mut client_position) } == 0 {
-                self.hide_now(hwnd);
-                return;
-            }
-            let flags = SWP_NOACTIVATE
-                | SWP_NOOWNERZORDER
-                | if was_visible {
-                    SWP_NOZORDER | SWP_NOREDRAW
-                } else {
-                    SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE
-                };
-            let positioned = unsafe {
-                SetWindowPos(hwnd, ptr::null_mut(), client_position.x, client_position.y,
-                    width, height, flags)
-            };
-            if positioned == 0 {
-                crate::diagnostics::event_once(
-                    "taskbar_widget_position_failed",
-                    &format!("GetLastError={}", crate::win32::last_error()),
-                );
-                self.hide_now(hwnd);
-                return;
-            }
-        }
-        self.last_pos.set(current_pos);
-    }
-
-    fn destroy(&self) {
-        let hwnd = self.hwnd.replace(ptr::null_mut());
-        if !hwnd.is_null() && unsafe { IsWindow(hwnd) } != 0 {
-            unsafe { DestroyWindow(hwnd) };
-        }
-        self.taskbar.set(ptr::null_mut());
-        self.layout.borrow_mut().take();
-        self.rendered.set(None);
-        self.rendered_size.set((0, 0));
-        self.hide_ticks.set(0);
-        self.last_pos.set((i32::MIN, i32::MIN));
-        REPAINT_REQUESTED.store(1, Ordering::Release);
-    }
+    let clock = find_secondary_clock(taskbar, bar);
+    let (clock_hwnd, clock_rect) = match clock {
+        Some((h, r)) => (h, Some(r)),
+        None => (ptr::null_mut(), None),
+    };
+    Some((
+        clock_hwnd,
+        secondary_taskbar_tray_anchor(bar, scale, clock_rect),
+    ))
 }
 
 fn create_strip_window(taskbar: Handle) -> Handle {
@@ -889,6 +1143,8 @@ fn is_builtin_taskbar_child_class(class_name: &str) -> bool {
     matches!(
         class_name.to_ascii_lowercase().as_str(),
         "shell_traywnd"
+            | "shell_secondarytraywnd"
+            | "workerw"
             | "traynotifywnd"
             | "trayclockwclass"
             | "trayshowdesktopbuttonwclass"
@@ -974,6 +1230,103 @@ fn window_class_name(hwnd: Handle) -> String {
         return String::new();
     }
     String::from_utf16_lossy(&buf[..len as usize])
+}
+
+fn read_reg_dword(root: usize, subkey: &str, value_name: &str) -> Option<u32> {
+    use crate::win32::{RegCloseKey, RegOpenKeyExW, RegQueryValueExW};
+    const KEY_QUERY_VALUE: u32 = 0x0001;
+    let sub = crate::win32::to_wide(subkey);
+    let name = crate::win32::to_wide(value_name);
+    let mut hk: usize = 0;
+    unsafe {
+        if RegOpenKeyExW(root, sub.as_ptr(), 0, KEY_QUERY_VALUE, &mut hk) != 0 {
+            return None;
+        }
+        let mut ty: u32 = 0;
+        let mut val: u32 = 0;
+        let mut blen: u32 = core::mem::size_of::<u32>() as u32;
+        let rc = RegQueryValueExW(
+            hk,
+            name.as_ptr(),
+            ptr::null_mut(),
+            &mut ty,
+            (&mut val as *mut u32).cast::<u8>(),
+            &mut blen,
+        );
+        RegCloseKey(hk);
+        if rc == 0 {
+            Some(val)
+        } else {
+            None
+        }
+    }
+}
+
+/// 判断目标任务栏是否使用 Windows 11 XAML Island 宿主（Windows 10 不包含该子窗口类）。
+fn has_win11_xaml_taskbar(taskbar: Handle) -> bool {
+    let bridge = crate::win32::to_wide("Windows.UI.Composition.DesktopWindowContentBridge");
+    let island = crate::win32::to_wide("DesktopWindowXamlSource");
+    unsafe {
+        !FindWindowExW(taskbar, ptr::null_mut(), bridge.as_ptr(), ptr::null()).is_null()
+            || !FindWindowExW(taskbar, ptr::null_mut(), island.as_ptr(), ptr::null()).is_null()
+    }
+}
+
+/// 判断主任务栏左侧是否被 Windows 11 小组件按钮占用；若是则返回需要避让的安全矩形。
+///
+/// Win11 小组件按钮绘制在全宽 XAML Island 内，常规 Win32 子窗口枚举无法测得其边界，
+/// 因此结合 `TaskbarDa`（小组件开关，默认开启）、`TaskbarAl`（任务栏对齐，默认居中）与
+/// 组策略 `AllowNewsAndInterests` 判定，并在左侧预留小组件安全宽度。
+fn win11_widgets_obstacle(
+    bar: Rect,
+    scale: f32,
+    is_primary: bool,
+    has_xaml_bridge: bool,
+    taskbar_da: Option<u32>,
+    taskbar_al: Option<u32>,
+    policy_allow_widgets: Option<u32>,
+) -> Option<Rect> {
+    if !is_primary || !has_xaml_bridge {
+        return None;
+    }
+    if taskbar_da == Some(0) || policy_allow_widgets == Some(0) || taskbar_al == Some(0) {
+        return None;
+    }
+    let reserve = (scale * 176.0).round().max(96.0) as i32;
+    if bar.right - bar.left < reserve * 4 {
+        return None;
+    }
+    Some(Rect::new(bar.left, bar.top, bar.left + reserve, bar.bottom))
+}
+
+fn detect_win11_widgets_obstacle(
+    taskbar: Handle,
+    bar: Rect,
+    scale: f32,
+    is_primary: bool,
+) -> Option<Rect> {
+    if !is_primary || !has_win11_xaml_taskbar(taskbar) {
+        return None;
+    }
+    const HKCU: usize = 0xFFFF_FFFF_8000_0001;
+    const HKLM: usize = 0xFFFF_FFFF_8000_0002;
+    let adv = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+    let taskbar_da = read_reg_dword(HKCU, adv, "TaskbarDa");
+    let taskbar_al = read_reg_dword(HKCU, adv, "TaskbarAl");
+    let policy_allow = read_reg_dword(
+        HKLM,
+        r"SOFTWARE\Policies\Microsoft\Dsh",
+        "AllowNewsAndInterests",
+    );
+    win11_widgets_obstacle(
+        bar,
+        scale,
+        is_primary,
+        true,
+        taskbar_da,
+        taskbar_al,
+        policy_allow,
+    )
 }
 
 /// 枚举任务栏内嵌入的第三方子窗口与悬浮在任务栏带上的第三方挂件/贴图。
@@ -1311,7 +1664,10 @@ mod tests {
         assert!(!tray.0.is_null());
         let widget = TaskbarWidget::new(ptr::null_mut(), 0);
         widget.enabled.set(true);
-        widget.taskbar.set(host.0);
+        widget
+            .instances
+            .borrow_mut()
+            .push(StripInstance::new(ptr::null_mut(), host.0, true));
         *widget.content.borrow_mut() = Some(StripContent {
             items: vec![StripItem {
                 level: Some(crate::device::BatteryPercent { value: 50, approximate: false }),
@@ -1418,5 +1774,103 @@ mod tests {
             place_strip(bar, tray, 120, 1.0, TaskbarPosition::Right, &[near_left, wide_block]),
             None
         );
+    }
+
+    #[test]
+    fn select_taskbar_hosts_filters_primary_all_and_specific_display() {
+        use crate::settings::TaskbarMonitor;
+        let hosts = vec![
+            TaskbarHost {
+                hwnd: 1usize as Handle,
+                is_primary: true,
+                device: r"\\.\DISPLAY1".into(),
+            },
+            TaskbarHost {
+                hwnd: 2usize as Handle,
+                is_primary: false,
+                device: r"\\.\DISPLAY2".into(),
+            },
+            TaskbarHost {
+                hwnd: 3usize as Handle,
+                is_primary: false,
+                device: r"\\.\DISPLAY3".into(),
+            },
+        ];
+
+        let primary = select_taskbar_hosts(hosts.clone(), &TaskbarMonitor::Primary);
+        assert_eq!(primary.len(), 1);
+        assert!(primary[0].is_primary);
+
+        let all = select_taskbar_hosts(hosts.clone(), &TaskbarMonitor::All);
+        assert_eq!(all.len(), 3);
+
+        let secondary = select_taskbar_hosts(
+            hosts.clone(),
+            &TaskbarMonitor::Display(r"\\.\display2".into()),
+        );
+        assert_eq!(secondary.len(), 1);
+        assert_eq!(secondary[0].hwnd, 2usize as Handle);
+
+        let missing = select_taskbar_hosts(
+            hosts,
+            &TaskbarMonitor::Display(r"\\.\DISPLAY9".into()),
+        );
+        assert!(missing.is_empty());
+    }
+
+    #[test]
+    fn secondary_taskbar_anchor_prefers_clock_or_reserves_win11_clock_margin() {
+        let bar = Rect::new(1920, 1032, 3840, 1080);
+        // 检测到副屏时钟子窗口时直接使用其矩形作为右侧锚点。
+        let clock = Rect::new(3740, 1032, 3840, 1080);
+        assert_eq!(secondary_taskbar_tray_anchor(bar, 1.0, Some(clock)), clock);
+
+        // Win11 XAML 副屏无独立时钟句柄时，在右侧预留缩放后的时钟安全边距。
+        let synth = secondary_taskbar_tray_anchor(bar, 1.0, None);
+        assert_eq!(synth, Rect::new(3840 - 92, 1032, 3840, 1080));
+        assert!(horizontal_taskbar_supported(bar, synth));
+        assert_eq!(
+            place_strip(bar, synth, 120, 1.0, crate::settings::TaskbarPosition::Right, &[]),
+            Some(3840 - 92 - 120 - 2)
+        );
+        assert_eq!(
+            place_strip(bar, synth, 120, 1.0, crate::settings::TaskbarPosition::Left, &[]),
+            Some(1920 + 10)
+        );
+    }
+
+    #[test]
+    fn win11_widgets_obstacle_shifts_left_docked_strip_and_respects_settings() {
+        use crate::settings::TaskbarPosition;
+        let bar = Rect::new(0, 1032, 1920, 1080);
+        let tray = Rect::new(1680, 1032, 1920, 1080);
+
+        // Win11 主屏默认开启小组件且居中对齐时，靠左停靠自动向右避让小组件区域。
+        let widgets = win11_widgets_obstacle(bar, 1.0, true, true, Some(1), Some(1), None).unwrap();
+        assert_eq!(widgets, Rect::new(0, 1032, 176, 1080));
+        assert_eq!(
+            place_strip(bar, tray, 120, 1.0, TaskbarPosition::Left, &[widgets]),
+            Some(176 + 4)
+        );
+        // 靠右停靠不受左侧小组件影响。
+        assert_eq!(
+            place_strip(bar, tray, 120, 1.0, TaskbarPosition::Right, &[widgets]),
+            Some(1680 - 120 - 2)
+        );
+
+        // 125% DPI 缩放下按比例预留宽度。
+        let widgets_125 = win11_widgets_obstacle(bar, 1.25, true, true, None, None, None).unwrap();
+        assert_eq!(widgets_125, Rect::new(0, 1032, 220, 1080));
+        assert_eq!(
+            place_strip(bar, tray, 150, 1.25, TaskbarPosition::Left, &[widgets_125]),
+            Some(220 + 5)
+        );
+
+        // 关闭小组件、组策略禁用、任务栏左对齐、副屏或 Win10 非 XAML 任务栏均不额外占用左侧空间。
+        assert!(win11_widgets_obstacle(bar, 1.0, true, true, Some(0), Some(1), None).is_none());
+        assert!(win11_widgets_obstacle(bar, 1.0, true, true, Some(1), Some(1), Some(0)).is_none());
+        assert!(win11_widgets_obstacle(bar, 1.0, true, true, Some(1), Some(0), None).is_none());
+        assert!(win11_widgets_obstacle(bar, 1.0, false, true, Some(1), Some(1), None).is_none());
+        assert!(win11_widgets_obstacle(bar, 1.0, true, false, Some(1), Some(1), None).is_none());
     }
 }

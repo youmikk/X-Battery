@@ -31,6 +31,43 @@ impl TaskbarPosition {
     }
 }
 
+/// 任务栏电量条显示的显示器目标。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum TaskbarMonitor {
+    /// 仅主显示器（默认）。
+    #[default]
+    Primary,
+    /// 所有启用了任务栏的显示器同时显示。
+    All,
+    /// 指定某一块显示器（Windows 设备名，如 `\\.\DISPLAY2`）。
+    Display(String),
+}
+
+impl TaskbarMonitor {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Primary => "primary",
+            Self::All => "all",
+            Self::Display(device) => device.as_str(),
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        let trimmed = value.trim();
+        if trimmed.is_empty()
+            || trimmed.chars().any(char::is_control)
+            || trimmed.chars().count() > 64
+        {
+            return None;
+        }
+        match trimmed.to_ascii_lowercase().as_str() {
+            "primary" => Some(Self::Primary),
+            "all" => Some(Self::All),
+            _ => Some(Self::Display(trimmed.to_string())),
+        }
+    }
+}
+
 /// 系统托盘图标显示样式：实时电量数字或 X-Battery 软件本体图标。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TrayIconStyle {
@@ -85,6 +122,8 @@ pub struct Settings {
     pub taskbar_widget_enabled: bool,
     /// 任务栏电量条显示位置：默认右侧（通知区域左侧），可选左侧。
     pub taskbar_widget_position: TaskbarPosition,
+    /// 任务栏电量条显示的显示器目标：默认主显示器，可选指定副显示器或全部显示器。
+    pub taskbar_widget_monitor: TaskbarMonitor,
     /// MSIX 版是否启用 Windows 低电量通知。绿色版不显示也不调用。
     pub notify_low_battery: bool,
     /// 低电量提醒与任务栏标红阈值（%），默认 20，范围 5–50。
@@ -131,6 +170,7 @@ impl Default for Settings {
             tray_icon_style: TrayIconStyle::BatteryNumber,
             taskbar_widget_enabled: true,
             taskbar_widget_position: TaskbarPosition::Right,
+            taskbar_widget_monitor: TaskbarMonitor::Primary,
             notify_low_battery: true,
             low_battery_threshold: DEFAULT_LOW_BATTERY_THRESHOLD,
             notify_full_battery: false,
@@ -230,6 +270,12 @@ impl Settings {
                     Some(pos) => s.taskbar_widget_position = pos,
                     None => warnings.push(format!(
                         "taskbar_widget_position={v} 不是有效位置（left/right），已忽略"
+                    )),
+                },
+                "taskbar_widget_monitor" => match TaskbarMonitor::parse(v) {
+                    Some(monitor) => s.taskbar_widget_monitor = monitor,
+                    None => warnings.push(format!(
+                        "taskbar_widget_monitor={v} 不是有效显示器目标，已忽略"
                     )),
                 },
                 "notify_low_battery" => match parse_bool(v) {
@@ -396,8 +442,13 @@ impl Settings {
         ));
         s.push_str("# 任务栏电量条显示位置（left=左侧，right=右侧，默认 right）。\n");
         s.push_str(&format!(
-            "taskbar_widget_position={}\n\n",
+            "taskbar_widget_position={}\n",
             self.taskbar_widget_position.as_str()
+        ));
+        s.push_str("# 任务栏电量条显示的显示器（primary=仅主屏，all=全部显示器，或 \\\\.\\DISPLAY2 等指定设备名）。\n");
+        s.push_str(&format!(
+            "taskbar_widget_monitor={}\n\n",
+            self.taskbar_widget_monitor.as_str()
         ));
         s.push_str("# Microsoft Store 版本是否启用 Windows 低电量通知（true/false）。\n");
         s.push_str(&format!(
@@ -510,6 +561,17 @@ impl Settings {
             .and_then(|key| self.device_names.get(key))
             .map(String::as_str)
             .unwrap_or(&self.tray_device_name)
+    }
+
+    /// 系统托盘当前是否正在以「电量数字」样式展示单台设备。
+    /// 当关闭托盘图标或样式切换为软件本体图标时，不再展示具体设备。
+    pub fn shows_tray_battery_device(&self) -> bool {
+        self.tray_enabled && self.tray_icon_style == TrayIconStyle::BatteryNumber
+    }
+
+    /// 指定设备当前是否正作为系统托盘电量数字图标展示。
+    pub fn is_device_shown_in_tray(&self, key: &str) -> bool {
+        self.shows_tray_battery_device() && self.tray_device.as_deref() == Some(key)
     }
 
     pub fn set_device_name(&mut self, key: &str, name: &str) -> Result<(), &'static str> {
@@ -906,5 +968,28 @@ mod preset_tests {
         assert!(fallback.auto_check_updates);
         assert!(fallback.notify_updates);
         assert_eq!(warnings.len(), 2);
+    }
+
+    #[test]
+    fn taskbar_monitor_setting_roundtrip_and_validation() {
+        let mut cfg = Settings::default();
+        assert_eq!(cfg.taskbar_widget_monitor, TaskbarMonitor::Primary);
+
+        cfg.taskbar_widget_monitor = TaskbarMonitor::All;
+        let (loaded, warnings) = Settings::parse_collect(&cfg.to_text());
+        assert!(warnings.is_empty());
+        assert_eq!(loaded.taskbar_widget_monitor, TaskbarMonitor::All);
+
+        cfg.taskbar_widget_monitor = TaskbarMonitor::Display(r"\\.\DISPLAY2".into());
+        let (loaded, warnings) = Settings::parse_collect(&cfg.to_text());
+        assert!(warnings.is_empty());
+        assert_eq!(
+            loaded.taskbar_widget_monitor,
+            TaskbarMonitor::Display(r"\\.\DISPLAY2".into())
+        );
+
+        let (fallback, warnings) = Settings::parse_collect("taskbar_widget_monitor=");
+        assert_eq!(fallback.taskbar_widget_monitor, TaskbarMonitor::Primary);
+        assert_eq!(warnings.len(), 1);
     }
 }

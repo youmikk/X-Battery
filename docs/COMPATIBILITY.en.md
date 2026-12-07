@@ -4,6 +4,15 @@
 
 Upstream records, validation limits and admission criteria are in [Adaptation evidence and validation](PROTOCOLS.en.md#adaptation-evidence-and-validation). Implementation, synthetic tests, upstream hardware observations and this project's hardware validation are distinct evidence levels.
 
+## BenQ ZOWIE wireless mice (DW / U2 / EC-CW)
+
+Adds read-only battery monitoring for BenQ ZOWIE wireless mice (`VID 0x04A5`), strictly sending only documented read-only battery queries so receiver reboot or unpairing commands are never issued:
+
+- **DW enhanced receiver (`04A5:800A`) & U2 (`04A5:8008`)**: Requires unique sibling collections within the same physical device group — output (`0xFF03`, 16 bytes, Report ID `0x08`) and input (`0xFF04`, 16 bytes, Report ID `0x09`). Sends only `08 B4 15` to read millivolt voltage and estimates battery percentage via the ZOWIE LED voltage curve (marked approximate); `0 mV` clears stale battery as offline; detects dock charging via voltage threshold/trend (`>= 4250 mV` or `+50 mV` rise), applies 60-second silent backoff per receiver, and isolates identical dual receivers by collection group.
+- **EC-CW series (wired `04A5:8005` / 2.4 GHz receiver `04A5:8006`)**: Requires a unique 65-byte bidirectional vendor collection (`usage_page >= 0xFF00` or `0x00FF`, Report ID `0`). Sends only `00 A5 03`, prefers exact reported percentages (`1–100%`) with voltage-curve fallback when zero, rejects command echo, and marks wired mode as charging.
+
+Unit tests cover protocol parsing, dual-receiver isolation, silent backoff, offline clearance, and echo rejection; local physical ZOWIE hardware verification is pending community feedback.
+
 ## ATK / VXE mice (CompX `0xFF02` and `0xFF05` V2 expansion)
 
 - **CompX `0xFF02` (17-byte)**: Adds MIT-licensed `atk-control` runtime CID/MID and sensor mappings including `ATK A9 Ultimate` (`1,3`, `PAW3950Ultra` 10–42000 DPI, up to 8000 Hz on `373B:11B6 / 11D9`), `ATK MAD R / MAJOR / MAJOR+ / Ultra`, `VXE R1 Pro / Pro Max / Ultra`, and the `ATK F1 / X1 / Z1 / U2 / A9` series. `ATK F1 V3 Ultimate+` (`1,62`) resolves its model name only; DPI reads/writes remain disabled until its sensor encoding is hardware-confirmed.

@@ -187,10 +187,9 @@ fn settings_general(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
 
 fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     c.h2(p, crate::tr!("托盘与任务栏"), true);
-    let show_tray_device = d.cfg.tray_enabled
-        && d.cfg.tray_icon_style == crate::settings::TrayIconStyle::BatteryNumber;
+    let show_tray_device = d.cfg.shows_tray_battery_device();
     let rows = 2
-        + usize::from(d.cfg.taskbar_widget_enabled)
+        + 2 * usize::from(d.cfg.taskbar_widget_enabled)
         + usize::from(d.cfg.tray_enabled)
         + usize::from(show_tray_device);
     let card = c.card(p, layout::ROW_H * rows as f32);
@@ -257,6 +256,26 @@ fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
                     crate::settings::TaskbarPosition::Right
                 })
             },
+        );
+        row_rule(p, card, area);
+        y += layout::ROW_H;
+        let area = row_area(card, y);
+        let ctl = row_label(
+            p,
+            area,
+            crate::ui::feedback::text("显示显示器", "Taskbar display"),
+            Some(crate::ui::feedback::text(
+                "支持仅在主屏、指定副屏或全部显示器显示（副屏需开启系统多屏任务栏）",
+                "Show on primary, a secondary display, or all displays",
+            )),
+            200.0,
+        );
+        drop_button(
+            p,
+            ui,
+            R::new(ctl.x, ctl.cy() - 15.0, 200.0, 30.0),
+            Drop::TaskbarMonitor,
+            d,
         );
         if d.cfg.tray_enabled {
             row_rule(p, card, area);

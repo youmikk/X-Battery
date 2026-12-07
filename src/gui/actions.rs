@@ -806,6 +806,36 @@ pub(super) fn pick_drop(env: &UiEnv, d: Drop, idx: usize) {
         return;
     }
 
+    if d == Drop::TaskbarMonitor {
+        let monitor = env
+            .canvas
+            .with_ui(|u| u.taskbar_monitor_options.get(idx).cloned());
+        if let Some(monitor) = monitor {
+            if env
+                .set_cfg(|cfg| cfg.taskbar_widget_monitor = monitor.clone())
+                .is_err()
+            {
+                return;
+            }
+            env.say(match monitor {
+                crate::settings::TaskbarMonitor::Primary => crate::ui::feedback::text(
+                    "✔ 任务栏电量条已切换至主显示器",
+                    "✔ Taskbar strip set to primary display",
+                ),
+                crate::settings::TaskbarMonitor::All => crate::ui::feedback::text(
+                    "✔ 任务栏电量条已切换至全部显示器",
+                    "✔ Taskbar strip set to all displays",
+                ),
+                crate::settings::TaskbarMonitor::Display(_) => crate::ui::feedback::text(
+                    "✔ 任务栏电量条已切换至指定副显示器",
+                    "✔ Taskbar strip set to selected display",
+                ),
+            });
+            env.canvas.repaint_now();
+        }
+        return;
+    }
+
     if d == Drop::TrayDevice {
         let key = env.canvas.with_ui(|u| u.tray_device_keys.get(idx).cloned());
         let reading = key.and_then(|key| {
@@ -837,7 +867,7 @@ pub(super) fn pick_drop(env: &UiEnv, d: Drop, idx: usize) {
                 env.canvas.repaint_now();
             }
         }
-        Drop::TrayDevice => {}
+        Drop::TrayDevice | Drop::TaskbarMonitor => {}
         Drop::TrayKind => {
             if let Some(key) = env.canvas.with_ui(|u| u.selected_device.clone()) {
                 if let Some(kind) = crate::tray_prefs::TrayKind::ALL.get(code) {
@@ -1226,6 +1256,13 @@ pub(super) fn toggle_pref(env: &UiEnv, p: Pref) {
         Pref::TaskbarWidget => {
             let on = !env.cfg().taskbar_widget_enabled;
             if env.set_cfg(|c| c.taskbar_widget_enabled = on).is_err() { return; }
+            if !on {
+                env.canvas.with_ui_mut(|u| {
+                    if u.open_drop() == Some(Drop::TaskbarMonitor) {
+                        u.set_open_drop(None);
+                    }
+                });
+            }
             if !on && !env.cfg().tray_enabled {
                 env.window.set_visible(true);
             }

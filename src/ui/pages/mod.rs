@@ -452,7 +452,12 @@ fn device_header(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
         .collect();
     let count = visible_tabs.len();
     if count > 0 {
-        let tab_width = 126.0;
+        // 按当前可见标签最宽文案自适应宽度（图标 14 + 间距 6 + 左右留白 28），
+        // 避免英文 "Battery & settings" 在固定 126px 胶囊内左右贴边裁切。
+        let tab_width = visible_tabs
+            .iter()
+            .map(|(_, label)| p.measure(label, 12.0, true).0 + 48.0)
+            .fold(126.0f32, f32::max);
         let container_width = (count as f32 * tab_width + 6.0).min(c.w);
         let container = R::new(c.x, c.y, container_width, 36.0);
         p.round(container, 9.0, t.bg_sunken);
@@ -482,7 +487,8 @@ fn device_header(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
             let text_color = if on { t.accent_fg } else { t.text2 };
             let (text_width, _) = p.measure(label, 12.0, on);
             let total_width = 14.0 + 6.0 + text_width;
-            let start_x = tab.cx() - total_width * 0.5;
+            let start_x = (tab.cx() - total_width * 0.5).max(tab.x + 6.0);
+            let max_text_w = (tab.right() - (start_x + 20.0) - 4.0).max(0.0);
             draw_icon(
                 p,
                 glyph,
@@ -492,7 +498,7 @@ fn device_header(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
             );
             p.text(
                 label,
-                R::new(start_x + 20.0, tab.y, text_width + 2.0, tab.h),
+                R::new(start_x + 20.0, tab.y, (text_width + 2.0).min(max_text_w), tab.h),
                 12.0,
                 on,
                 text_color,
@@ -508,16 +514,17 @@ fn device_header(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
 fn device_tray_settings(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     let Some(device) = d.selected else { return };
     let pref = d.cfg.tray_for(&device.key);
-    let selected = d.cfg.tray_device.as_ref() == Some(&device.key);
+    let show_tray_device = d.cfg.shows_tray_battery_device();
+    let selected = d.cfg.is_device_shown_in_tray(&device.key);
     let in_taskbar = d.cfg.device_in_taskbar(&device.key);
     let custom_low = d.cfg.device_low_threshold(&device.key);
     c.h2(p, crate::tr!("设备偏好"), false);
     let rows = 3
-        + usize::from(d.cfg.tray_enabled)
+        + usize::from(show_tray_device)
         + usize::from(d.cfg.taskbar_widget_enabled);
     let card = c.card(p, layout::ROW_H * rows as f32);
     let mut y = card.y;
-    if d.cfg.tray_enabled {
+    if show_tray_device {
         let area = row_area(card, y);
         let ctl = row_label(
             p,
@@ -897,6 +904,11 @@ fn draw_drop(p: &mut Painter, ui: &mut Ui, d: &Data, drop: Drop, view_h: f32) {
     let opts = options(drop, d);
     if drop == Drop::TrayDevice {
         ui.tray_device_keys = d.readings.iter().map(|r| r.key.clone()).collect();
+    } else if drop == Drop::TaskbarMonitor {
+        ui.taskbar_monitor_options = super::dropdown::taskbar_monitor_choices()
+            .into_iter()
+            .map(|(_, monitor)| monitor)
+            .collect();
     }
     // 空表直接返回：色盘走 `draw_palette`，但它也经过这里（`page()` 里
     // 按 `Drop` 分派）。不返回的话会画出一个 8px 高的空壳，

@@ -97,6 +97,7 @@ struct State {
     panel_progress: BTreeMap<String, f32>,
     animation: Option<AccordionAnimation>,
     dpi: BTreeMap<String, DpiState>,
+    estimates: BTreeMap<String, crate::history::Estimate>,
     audio: crate::audio::Snapshot,
     audio_controls: crate::audio::Controls,
     audio_slot: AudioSlot,
@@ -290,6 +291,7 @@ impl Popup {
             panel_progress: BTreeMap::new(),
             animation: None,
             dpi: BTreeMap::new(),
+            estimates: BTreeMap::new(),
             audio: crate::audio::Snapshot::default(),
             audio_controls,
             audio_slot: AudioSlot::Speaker,
@@ -722,6 +724,7 @@ impl Popup {
         readings: &[DeviceReading],
         cfg: &Settings,
         dpi: &BTreeMap<String, DpiState>,
+        estimates: &BTreeMap<String, crate::history::Estimate>,
         generation: u64,
     ) {
         let mut state = self.state.borrow_mut();
@@ -745,6 +748,7 @@ impl Popup {
         state.readings = readings.to_vec();
         state.cfg = cfg.clone();
         state.dpi = dpi.clone();
+        state.estimates = estimates.clone();
         if state.expanded.as_ref().is_some_and(|key| {
             !state.readings.iter().any(|reading| &reading.key == key)
                 || state.panel_kind(key).is_none()
@@ -1358,6 +1362,7 @@ unsafe fn paint(hwnd: Handle, state: &mut State) {
         expanded,
         panel_progress,
         dpi,
+        estimates,
         audio,
         audio_slot,
         audio_error,
@@ -1382,6 +1387,7 @@ unsafe fn paint(hwnd: Handle, state: &mut State) {
                 expanded: expanded.as_deref(),
                 panel_progress,
                 dpi,
+                estimates,
                 audio,
                 audio_slot: *audio_slot,
                 audio_error,
@@ -1847,10 +1853,130 @@ fn device_row_status(reading: &DeviceReading) -> &'static str {
     device_row_status_with_threshold(reading, crate::settings::DEFAULT_LOW_BATTERY_THRESHOLD)
 }
 
+fn popup_estimate_label(
+    reading: &DeviceReading,
+    estimate: Option<&crate::history::Estimate>,
+) -> Option<String> {
+    if !reading.connected || reading.display_percent().is_none() {
+        return None;
+    }
+    estimate.and_then(|e| e.localized_popup_text(reading.is_charging()))
+}
+
+fn device_row_meta_text(
+    reading: &DeviceReading,
+    cfg: &Settings,
+    kind: crate::tray_prefs::TrayKind,
+    low_threshold: u8,
+) -> String {
+    let status = device_row_status_with_threshold(reading, low_threshold);
+    let mut meta = format!(
+        "{} · {status}",
+        if reading.is_discovering() {
+            super::feedback::text("已发现", "Discovered")
+        } else {
+            kind.label()
+        }
+    );
+    if cfg.is_device_shown_in_tray(&reading.key) {
+        meta.push_str(" · ");
+        meta.push_str(crate::tr!("托盘显示"));
+    }
+    meta
+}
+
 #[cfg(test)]
 mod device_status_tests {
-    use super::{device_row_status, device_row_status_with_threshold};
+    use super::{
+        device_row_meta_text, device_row_status, device_row_status_with_threshold,
+        popup_estimate_label,
+    };
     use crate::device::{Battery, DeviceReading, ReadingQuality};
+    use crate::history::Estimate;
+    use crate::settings::{Settings, TrayIconStyle};
+    use crate::tray_prefs::TrayKind;
+
+    #[test]
+    fn tray_badge_hidden_when_tray_icon_style_is_app_icon_or_tray_disabled() {
+        let reading = DeviceReading {
+            key: "0123456789abcdef".into(),
+            connected: true,
+            quality: ReadingQuality::Live,
+            battery: Some(Battery {
+                percent: Some(86),
+                charging: Some(false),
+                estimated_percent: None,
+                voltage_mv: None,
+                approximate: false,
+                level: None,
+            }),
+            ..Default::default()
+        };
+        let mut cfg = Settings {
+            tray_enabled: true,
+            tray_icon_style: TrayIconStyle::BatteryNumber,
+            tray_device: Some(reading.key.clone()),
+            ..Default::default()
+        };
+        let shown = device_row_meta_text(&reading, &cfg, TrayKind::Mouse, 20);
+        assert!(shown.contains(crate::tr!("托盘显示")));
+
+        // 切换为应用图标样式时，不再在具体设备行显示「托盘显示」标签。
+        cfg.tray_icon_style = TrayIconStyle::AppIcon;
+        let app_icon = device_row_meta_text(&reading, &cfg, TrayKind::Mouse, 20);
+        assert!(!app_icon.contains(crate::tr!("托盘显示")));
+
+        // 关闭托盘图标时同样不显示。
+        cfg.tray_icon_style = TrayIconStyle::BatteryNumber;
+        cfg.tray_enabled = false;
+        let disabled = device_row_meta_text(&reading, &cfg, TrayKind::Mouse, 20);
+        assert!(!disabled.contains(crate::tr!("托盘显示")));
+    }
+
+    #[test]
+    fn popup_estimate_label_shows_only_for_connected_matching_phase() {
+        let mut reading = DeviceReading {
+            connected: true,
+            quality: ReadingQuality::Live,
+            battery: Some(Battery {
+                percent: Some(86),
+                charging: Some(false),
+                estimated_percent: None,
+                voltage_mv: None,
+                approximate: false,
+                level: None,
+            }),
+            ..Default::default()
+        };
+        let discharging = Estimate {
+            known: true,
+            percent_per_hour: -5.0,
+            hours: 14.0,
+            ..Default::default()
+        };
+        let label = popup_estimate_label(&reading, Some(&discharging)).unwrap();
+        assert!(label.contains("14"));
+
+        // 估算方向与当前充电状态相反时不误展示。
+        let charging_est = Estimate {
+            known: true,
+            percent_per_hour: 40.0,
+            hours: 0.75,
+            ..Default::default()
+        };
+        assert!(popup_estimate_label(&reading, Some(&charging_est)).is_none());
+
+        // 切换到充电中后展示充满预测。
+        reading.battery.as_mut().unwrap().charging = Some(true);
+        let full_label = popup_estimate_label(&reading, Some(&charging_est)).unwrap();
+        assert!(full_label.contains("45"));
+
+        // 未连接或无有效估算时不展示。
+        reading.connected = false;
+        assert!(popup_estimate_label(&reading, Some(&charging_est)).is_none());
+        reading.connected = true;
+        assert!(popup_estimate_label(&reading, Some(&Estimate::default())).is_none());
+    }
 
     #[test]
     fn custom_low_threshold_controls_tray_status_label_consistently() {
@@ -1907,6 +2033,7 @@ fn draw_device_row(
     progress: f32,
     expanded: Option<&str>,
     dpi: &BTreeMap<String, DpiState>,
+    estimate: Option<&crate::history::Estimate>,
     audio: &crate::audio::Snapshot,
     audio_slot: AudioSlot,
     audio_error: &str,
@@ -1962,17 +2089,22 @@ fn draw_device_row(
     );
     let low_threshold = cfg.low_battery_threshold_for(&d.key);
     let is_low = d.is_low_below(low_threshold);
-    let status = device_row_status_with_threshold(d, low_threshold);
-    let mut meta = format!("{} · {status}", if d.is_discovering() {
-        super::feedback::text("已发现", "Discovered")
-    } else { kind.label() });
-    if cfg.tray_device.as_ref() == Some(&d.key) {
-        meta.push_str(" · ");
-        meta.push_str(crate::tr!("托盘显示"));
-    }
+    let meta = device_row_meta_text(d, cfg, kind, low_threshold);
+    let estimate_label = popup_estimate_label(d, estimate);
+    let est_w = estimate_label
+        .as_deref()
+        .map(|s| p.measure(s, 10.0, false).0.ceil().min(126.0))
+        .unwrap_or(0.0);
+    let meta_w = if est_w > 0.0 {
+        ((w - 35.0 - est_w - 8.0) - (r.x + 67.0))
+            .min(w - 188.0 - label_reserve)
+            .max(60.0)
+    } else {
+        w - 188.0 - label_reserve
+    };
     p.text(
         &meta,
-        R::new(r.x + 67.0, r.y + 33.0, w - 188.0 - label_reserve, 17.0),
+        R::new(r.x + 67.0, r.y + 33.0, meta_w, 17.0),
         10.0,
         false,
         if is_low {
@@ -1990,10 +2122,15 @@ fn draw_device_row(
         t.text
     };
     let text = d.battery_text(false);
+    let (num_y, num_h, pct_y, pct_h, bolt_y) = if estimate_label.is_some() {
+        (r.y + 6.0, 29.0, r.y + 11.0, 22.0, r.y + 14.0)
+    } else {
+        (r.y, r.h, r.y + 4.0, r.h - 4.0, r.cy() - 6.5)
+    };
     p.text(
         &text,
-        R::new(w - if approximate { 103.0 } else { 94.0 }, r.y,
-            if approximate { 58.0 } else { 49.0 }, r.h),
+        R::new(w - if approximate { 103.0 } else { 94.0 }, num_y,
+            if approximate { 58.0 } else { 49.0 }, num_h),
         if approximate { 18.0 } else { 20.0 },
         true,
         color,
@@ -2002,7 +2139,7 @@ fn draw_device_row(
     if displayed.is_some() {
         p.text(
             "%",
-            R::new(w - 45.0, r.y + 4.0, 13.0, r.h - 4.0),
+            R::new(w - 45.0, pct_y, 13.0, pct_h),
             10.0,
             false,
             t.text3,
@@ -2013,9 +2150,19 @@ fn draw_device_row(
         panel_icons::draw(
             p,
             Icon::Bolt,
-            R::new(w - if approximate { 118.0 } else { 109.0 }, r.cy() - 6.5, 12.0, 13.0),
+            R::new(w - if approximate { 118.0 } else { 109.0 }, bolt_y, 12.0, 13.0),
             super::theme::CHARGING_GREEN,
             0.0,
+        );
+    }
+    if let Some(est) = &estimate_label {
+        p.text(
+            est,
+            R::new(w - 35.0 - est_w, r.y + 36.0, est_w, 17.0),
+            10.0,
+            false,
+            t.text3,
+            Align::Right,
         );
     }
     let open_fraction = panel_kind
@@ -2105,6 +2252,7 @@ struct PopupDrawCtx<'a> {
     expanded: Option<&'a str>,
     panel_progress: &'a BTreeMap<String, f32>,
     dpi: &'a BTreeMap<String, DpiState>,
+    estimates: &'a BTreeMap<String, crate::history::Estimate>,
     audio: &'a crate::audio::Snapshot,
     audio_slot: AudioSlot,
     audio_error: &'a str,
@@ -2127,6 +2275,7 @@ fn draw(p: &mut Painter, ctx: PopupDrawCtx<'_>) {
         expanded,
         panel_progress,
         dpi,
+        estimates,
         audio,
         audio_slot,
         audio_error,
@@ -2229,6 +2378,7 @@ fn draw(p: &mut Painter, ctx: PopupDrawCtx<'_>) {
                 progress,
                 expanded,
                 dpi,
+                estimates.get(&d.key),
                 audio,
                 audio_slot,
                 audio_error,
@@ -2262,6 +2412,7 @@ fn draw(p: &mut Painter, ctx: PopupDrawCtx<'_>) {
                     0.0,
                     None,
                     dpi,
+                    estimates.get(&d.key),
                     audio,
                     audio_slot,
                     audio_error,

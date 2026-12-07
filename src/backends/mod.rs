@@ -85,6 +85,7 @@ pub mod via_keyboard;
 pub mod readonly_table;
 pub mod steelseries_mouse;
 pub mod corsair_mouse;
+pub mod zowie;
 
 pub use crate::device::{Battery, BatteryLevel, Dpi};
 use crate::{device::DeviceFamily, hid::HidInterface, win32::HidApi};
@@ -169,9 +170,10 @@ pub enum BackendId {
     ReadonlyTable,
     SteelSeriesMouse,
     CorsairMouse,
+    Zowie,
 }
 
-pub const ADDITIONAL_BACKENDS: [BackendId; 77] = [
+pub const ADDITIONAL_BACKENDS: [BackendId; 78] = [
     BackendId::Logitech, BackendId::LogitechHeadset, BackendId::Rapoo, BackendId::Vgn, BackendId::VgnBeiying, BackendId::VgnDragonfly3, BackendId::VgnKeyboard, BackendId::CompX, BackendId::Razer,
     BackendId::PageCommand, BackendId::Headset, BackendId::Keyboard20, BackendId::MchoseQhw, BackendId::MchoseMouse, BackendId::MchoseGlw, BackendId::Edifier, BackendId::EweadnS9, BackendId::EweadnS9Pro, BackendId::Dareu, BackendId::GearHub, BackendId::G3m, BackendId::Cherry, BackendId::Lofree, BackendId::Nova,
     BackendId::EightBitDo, BackendId::Flydigi, BackendId::GameSir, BackendId::Aula, BackendId::Inzone, BackendId::HyperX, BackendId::DualSense, BackendId::XInput, BackendId::Bluetooth,
@@ -181,7 +183,7 @@ pub const ADDITIONAL_BACKENDS: [BackendId; 77] = [
     BackendId::AtkHoltek, BackendId::FifineHt6, BackendId::MchoseK87s,
     BackendId::Lingbao, BackendId::AulaF108,
     BackendId::RapooMt560, BackendId::MchoseR9, BackendId::AulaV9Pro,
-    BackendId::DareuEm901, BackendId::AulaHfdMechanical, BackendId::Thunderobot, BackendId::Akg, BackendId::LangtuT98, BackendId::Pulsar, BackendId::Inphic, BackendId::InphicIn9, BackendId::Mojhon, BackendId::Delux, BackendId::HecateWireless, BackendId::HecateG5m, BackendId::AulaG9, BackendId::AulaL9, BackendId::MchoseA5, BackendId::RazerKraken, BackendId::ViaKeyboard, BackendId::SteelSeriesMouse, BackendId::CorsairMouse, BackendId::ReadonlyTable, BackendId::StandardHid,
+    BackendId::DareuEm901, BackendId::AulaHfdMechanical, BackendId::Thunderobot, BackendId::Akg, BackendId::LangtuT98, BackendId::Pulsar, BackendId::Inphic, BackendId::InphicIn9, BackendId::Mojhon, BackendId::Delux, BackendId::HecateWireless, BackendId::HecateG5m, BackendId::AulaG9, BackendId::AulaL9, BackendId::MchoseA5, BackendId::RazerKraken, BackendId::ViaKeyboard, BackendId::SteelSeriesMouse, BackendId::CorsairMouse, BackendId::Zowie, BackendId::ReadonlyTable, BackendId::StandardHid,
 ];
 
 impl BackendId {
@@ -265,11 +267,12 @@ impl BackendId {
             Self::ReadonlyTable => "Read-only protocol table",
             Self::SteelSeriesMouse => "SteelSeries mouse",
             Self::CorsairMouse => "Corsair Bragi mouse",
+            Self::Zowie => "ZOWIE wireless mouse",
         }
     }
 
     pub fn precedes_standard(self) -> bool {
-        if matches!(self, Self::Thunderobot | Self::Akg | Self::LangtuT98 | Self::Pulsar | Self::Inphic | Self::InphicIn9 | Self::Mojhon | Self::Delux | Self::HecateWireless | Self::HecateG5m | Self::AulaG9 | Self::AulaL9 | Self::MchoseA5 | Self::RazerKraken | Self::ViaKeyboard | Self::SteelSeriesMouse | Self::CorsairMouse | Self::ReadonlyTable) { return true; }
+        if matches!(self, Self::Thunderobot | Self::Akg | Self::LangtuT98 | Self::Pulsar | Self::Inphic | Self::InphicIn9 | Self::Mojhon | Self::Delux | Self::HecateWireless | Self::HecateG5m | Self::AulaG9 | Self::AulaL9 | Self::MchoseA5 | Self::RazerKraken | Self::ViaKeyboard | Self::SteelSeriesMouse | Self::CorsairMouse | Self::Zowie | Self::ReadonlyTable) { return true; }
         if matches!(self, Self::MchoseK99 | Self::Moondrop | Self::RapooLegacy
             | Self::RapooOffice | Self::AulaHfd | Self::MchoseMc | Self::AulaF99
             | Self::AtkNano | Self::EweadnX23 | Self::EweadnX87 | Self::Xiberia
@@ -290,7 +293,7 @@ impl BackendId {
         std::time::Duration::from_secs(match self {
             Self::Thunderobot | Self::LangtuT98 | Self::Pulsar | Self::HecateWireless | Self::HecateG5m => 120,
             Self::Akg | Self::RazerKraken => 180,
-            Self::AulaL9 | Self::MchoseA5 | Self::ViaKeyboard | Self::SteelSeriesMouse | Self::CorsairMouse | Self::ReadonlyTable => 120,
+            Self::AulaL9 | Self::MchoseA5 | Self::ViaKeyboard | Self::SteelSeriesMouse | Self::CorsairMouse | Self::Zowie | Self::ReadonlyTable => 120,
             Self::Inphic => inphic::SAMPLE_LIFETIME.as_secs(),
             Self::InphicIn9 => inphic_in9::SAMPLE_LIFETIME.as_secs(),
             Self::Mojhon => mojhon::SAMPLE_LIFETIME.as_secs(),
@@ -330,7 +333,7 @@ impl BackendId {
                 | Self::DareuEm901 => Some(10_000),
             Self::EweadnX23 => Some(5_000),
             Self::AulaF108 | Self::LangtuT98 | Self::ViaKeyboard | Self::ReadonlyTable => Some(15_000),
-            Self::SteelSeriesMouse | Self::CorsairMouse => Some(10_000),
+            Self::SteelSeriesMouse | Self::CorsairMouse | Self::Zowie => Some(10_000),
             Self::AulaHfdMechanical => Some(30_000),
             Self::Rapoo | Self::RapooMt560 | Self::DualSense | Self::XInput => Some(2_000),
             Self::Bluetooth => Some(30_000),
@@ -752,6 +755,7 @@ fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
         BackendId::ReadonlyTable => &readonly_table::ReadonlyTable,
         BackendId::SteelSeriesMouse => &steelseries_mouse::SteelSeriesMouse,
         BackendId::CorsairMouse => &corsair_mouse::CorsairMouse,
+        BackendId::Zowie => &zowie::Zowie,
     }
 }
 

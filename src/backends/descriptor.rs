@@ -200,6 +200,14 @@ impl Descriptor {
                 && ids.iter().all(|id| allowed.contains(id)))
     }
 
+    /// 校验输出集合的报告长度与全部报告 ID 均落在协议允许列表内（用于读写分离的厂商集合）。
+    pub fn output_report_ids(&self, interface: &HidInterface, length: u16, allowed: &[u8]) -> bool {
+        self.caps.usage_page == interface.usage_page && self.caps.usage == interface.usage
+            && length > 0 && self.caps.output_report_byte_length == length
+            && self.report_ids(1).is_some_and(|ids| !ids.is_empty()
+                && ids.iter().all(|id| allowed.contains(id)))
+    }
+
     /// Return the sole input and output report IDs after proving both Windows
     /// capacities. Repeated caps for one report ID are one report, not several.
     pub fn single_input_output_report_ids(

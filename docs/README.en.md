@@ -115,7 +115,7 @@
 
 | Category | Integrated Brands &amp; Protocols |
 | :--- | :--- |
-| **Mice** | Logitech, Razer, Rapoo, ASUS / ROG, Corsair, SteelSeries, HyperX, Keychron, Glorious, WLmouse, G-Wolves, LAMZU, Ninjutso, Hitscan, Endgame Gear, Finalmouse, NZXT, MSI, VAXEE, Cooler Master, CHERRY, HP, Xiaomi, Redragon, Zebronics, i-Rocks, Darmoshark, Waizowl, CHAOS, RAWM, CROCIRIS, INCOTT, WOB, Valkyrie, Machenike, Lenovo Legion, VGN, VXE, ATK, MCHOSE, AULA, AJAZZ, Dareu, EWEADN, DELUX, Lingbao, HECATE, Pulsar, Scyrox, ThundeRobot, Inphic |
+| **Mice** | Logitech, Razer, BenQ ZOWIE, Rapoo, ASUS / ROG, Corsair, SteelSeries, HyperX, Keychron, Glorious, WLmouse, G-Wolves, LAMZU, Ninjutso, Hitscan, Endgame Gear, Finalmouse, NZXT, MSI, VAXEE, Cooler Master, CHERRY, HP, Xiaomi, Redragon, Zebronics, i-Rocks, Darmoshark, Waizowl, CHAOS, RAWM, CROCIRIS, INCOTT, WOB, Valkyrie, Machenike, Lenovo Legion, VGN, VXE, ATK, MCHOSE, AULA, AJAZZ, Dareu, EWEADN, DELUX, Lingbao, HECATE, Pulsar, Scyrox, ThundeRobot, Inphic |
 | **Keyboards** | Logitech HID++, Corsair, SteelSeries, Alienware, Keychron, Akko / MonsGeek, VGN / VXE, MCHOSE, AULA, AJAZZ, ASUS / ROG, EWEADN, Veekos, CHERRY, Lofree, GANSS, LANGTU, and generic VIA / QMK wireless keyboards supporting battery queries |
 | **Headsets** | Logitech / Astro, Razer, Corsair, HyperX, SteelSeries Arctis / Nova / GameBuds, Sony INZONE / PULSE 3D, ASUS ROG Pelta / Strix Go 2.4 / TUF H3, Audeze, JBL, Jabra, EPOS, Lenovo, AKG, EDIFIER, MOONDROP, ATK, MCHOSE, AULA, XIBERIA, FIFINE, Jieli 2.4 GHz headsets |
 | **Controllers** | Sony DualSense / DualSense Edge / DualShock 4, Nintendo Switch Pro / Joy-Con, Valve Steam Controller 2025, NVIDIA SHIELD, Amazon Luna, SInput controllers, Beitong KP40D, 8BitDo, Flydigi, GameSir, MOJHON, ASUS / ROG, and Windows XInput controllers exposing battery status |
@@ -141,10 +141,10 @@
 2. **Quick view &amp; controls**: Click the taskbar battery strip or numeric tray icon to open quick view, or double-click for the main window. Left-click any device to expand its inline controls/drawer, or right-click to jump straight to Device Details.
 3. **Customize**: Rename devices, override icons, toggle taskbar visibility and set per-device low-battery thresholds in device details; adjust taskbar side (Left / Right), global low-battery threshold, full-charge alerts, theme, language (Follow system / 简体中文 / English), refresh interval and startup behavior in **Settings**.
 
-### Latest Release `v1.5.13`
+### Latest Release `v1.5.14`
 
-- Add sensor sampling mode selection (Basic / Competitive / Competitive MAX) in the Performance page for ATK A9 Ultimate, ATK F1/X1/Z1/U2/MAD R, VXE R1, and ATK Dragonfly A9 Pro Max 2.0 mice.
-- Add Microsoft Store mandatory update support, automatic update check & notification toggles, developer feedback reply notifications, and DAREU AE6 V2 / AE6 / Ultra 07 support. See the [full changelog](../CHANGELOG.md).
+- Add multi-monitor taskbar battery strip support (Primary / Secondary / All displays), fix left-docked overlap with Windows 11 Widgets, and show runtime/time-to-full estimates under the percentage in the tray popup.
+- Add BenQ ZOWIE wireless mouse (DW / U2 / EC-CW) read-only battery support, hide redundant tray badges in App Icon mode, and fix English tab pill clipping. See the [full changelog](../CHANGELOG.md).
 
 <a id="requirements"></a>
 

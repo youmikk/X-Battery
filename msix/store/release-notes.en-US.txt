@@ -1,4 +1,8 @@
-1.5.13
+1.5.14
 
-- Add sensor sampling mode selection in the Performance page for ATK A9 Ultimate, ATK F1/X1/Z1/U2/MAD R, VXE R1, and ATK Dragonfly A9 Pro Max 2.0 mice, supporting Basic, Competitive, and Competitive MAX modes.
-- Add Microsoft Store mandatory update support so critical fixes can download, install, and restart automatically in the background.
+- Add multi-monitor support for the taskbar battery strip, allowing display on the primary monitor, a specific secondary monitor, or all monitors.
+- Fix an overlap between the left-docked taskbar battery strip and the Windows 11 Widgets button.
+- Add remaining battery life and time-to-full estimates directly below the battery percentage in the tray quick-view popup.
+- Fix the tray device indicator still appearing in the popup and device settings when the tray icon is set to the app icon.
+- Fix clipped text on the "Battery & settings" tab pill in the English device details view.
+- Add read-only battery and charging status support for BenQ ZOWIE wireless mice (DW series, U2, and EC-CW series).

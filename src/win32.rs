@@ -344,6 +344,84 @@ pub struct MonitorInfo {
     pub flags: u32,
 }
 
+/// `MONITORINFOF_PRIMARY`：主显示器标志位。
+pub const MONITORINFOF_PRIMARY: u32 = 1;
+
+/// `MONITORINFOEXW`：包含 Windows 显示器设备名（如 `\\.\DISPLAY1`）。
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MonitorInfoEx {
+    pub info: MonitorInfo,
+    pub device: [u16; 32],
+}
+
+/// 已枚举到的显示器元数据（主屏排在首位，其余按从左到右、从上到下排序）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisplayMonitor {
+    pub device: String,
+    pub primary: bool,
+    pub rect: Rect,
+}
+
+/// 读取指定 `HMONITOR` 的矩形与 Windows 设备名（如 `\\.\DISPLAY1`）。
+pub fn monitor_info_ex(monitor: Handle) -> Option<(MonitorInfo, String)> {
+    if monitor.is_null() {
+        return None;
+    }
+    let mut ex = MonitorInfoEx {
+        info: MonitorInfo {
+            cb_size: core::mem::size_of::<MonitorInfoEx>() as u32,
+            ..Default::default()
+        },
+        device: [0; 32],
+    };
+    let ok = unsafe {
+        GetMonitorInfoW(monitor, (&mut ex as *mut MonitorInfoEx).cast::<MonitorInfo>())
+    };
+    if ok == 0 {
+        return None;
+    }
+    let len = ex.device.iter().position(|&c| c == 0).unwrap_or(ex.device.len());
+    let device = String::from_utf16_lossy(&ex.device[..len]).trim().to_string();
+    Some((ex.info, device))
+}
+
+/// 枚举当前系统中的所有活动显示器（主显示器固定排在第一位）。
+pub fn enumerate_monitors() -> Vec<DisplayMonitor> {
+    unsafe extern "system" fn enum_proc(
+        monitor: Handle,
+        _hdc: Handle,
+        _rect: *mut Rect,
+        lparam: isize,
+    ) -> i32 {
+        let list = unsafe { &mut *(lparam as *mut Vec<DisplayMonitor>) };
+        if let Some((info, device)) = monitor_info_ex(monitor) {
+            if !device.is_empty() {
+                list.push(DisplayMonitor {
+                    device,
+                    primary: info.flags & MONITORINFOF_PRIMARY != 0,
+                    rect: info.rc_monitor,
+                });
+            }
+        }
+        1
+    }
+
+    let mut monitors: Vec<DisplayMonitor> = Vec::new();
+    let ptr = (&mut monitors as *mut Vec<DisplayMonitor>) as isize;
+    unsafe {
+        EnumDisplayMonitors(core::ptr::null_mut(), core::ptr::null(), enum_proc, ptr);
+    }
+    monitors.sort_by(|a, b| {
+        b.primary
+            .cmp(&a.primary)
+            .then_with(|| a.rect.left.cmp(&b.rect.left))
+            .then_with(|| a.rect.top.cmp(&b.rect.top))
+            .then_with(|| a.device.cmp(&b.device))
+    });
+    monitors
+}
+
 // ============ Toolhelp（父进程探测）============
 
 /// `TH32CS_SNAPPROCESS`
@@ -688,6 +766,13 @@ extern "system" {    /// 查找顶层窗口（单实例检测用）。
     pub fn MonitorFromWindow(hwnd: Handle, flags: u32) -> Handle;
     /// 读显示器信息。**`MonitorInfo.cb_size` 必须先填**，否则返回 0。
     pub fn GetMonitorInfoW(monitor: Handle, out: *mut MonitorInfo) -> i32;
+    /// 枚举当前系统所有活动显示器。
+    pub fn EnumDisplayMonitors(
+        hdc: Handle,
+        clip: *const Rect,
+        callback: unsafe extern "system" fn(Handle, Handle, *mut Rect, isize) -> i32,
+        lparam: isize,
+    ) -> i32;
 
     // ---- 自绘（托盘图标）----
     //

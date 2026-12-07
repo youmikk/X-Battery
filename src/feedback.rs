@@ -306,6 +306,7 @@ pub fn collect_probe() -> Result<String, String> {
             super::backends::BackendId::Bluetooth => unreachable!("Bluetooth is queried without HID"),
             super::backends::BackendId::StandardHid => &super::backends::standard::StandardHid,
             super::backends::BackendId::Rog => &super::backends::rog::Rog,
+            super::backends::BackendId::Zowie => &super::backends::zowie::Zowie,
         };
         let Ok(targets) = provider.discover(&api, &interfaces) else {
             let _ = writeln!(output, "{}: discovery-failed", backend.name());

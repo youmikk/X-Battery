@@ -54,3 +54,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## zowie-battery-tray & Wireless-Device-Battery-Monitor
+
+- Repository: https://github.com/IgnacioBarb/zowie-battery-tray (MIT License)
+- Repository: https://github.com/ferloom/Wireless-Device-Battery-Monitor (GPL-3.0-or-later)
+
+BenQ ZOWIE wireless mouse read-only battery protocol research (DW series `04A5:800A`, U2 `04A5:8008`, and EC-CW series `04A5:8005` / `04A5:8006` report layouts, LED voltage curve, and dock charging heuristic) references public findings from `zowie-battery-tray` and `Wireless-Device-Battery-Monitor`. X-Battery's `src/backends/zowie.rs` transport, descriptor admission, dual-receiver isolation, silent backoff, and lifecycle integration are independently implemented.
+
