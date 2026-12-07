@@ -331,10 +331,52 @@ pub const BUTTON_TARGETS: [u16; 9] = [
     0x0000, 0x01F0, 0x01F1, 0x01F2, 0x01E4, 0x01E5, 0x01E6, 0x01E8, 0x01E9,
 ];
 
-/// 构建「任务栏电量条显示显示器」动态选项列表：主显示器、各副显示器、全部显示器。
-pub fn taskbar_monitor_choices() -> Vec<(String, crate::settings::TaskbarMonitor)> {
+fn monitor_direction(
+    mon: &crate::win32::DisplayMonitor,
+    primary: Option<&crate::win32::DisplayMonitor>,
+    en: bool,
+) -> Option<&'static str> {
+    let p = primary?;
+    if mon.rect.right <= p.rect.left {
+        return Some(if en { "Left" } else { "左侧" });
+    }
+    if mon.rect.left >= p.rect.right {
+        return Some(if en { "Right" } else { "右侧" });
+    }
+    if mon.rect.bottom <= p.rect.top {
+        return Some(if en { "Top" } else { "上方" });
+    }
+    if mon.rect.top >= p.rect.bottom {
+        return Some(if en { "Bottom" } else { "下方" });
+    }
+    let dx = (mon.rect.left + mon.rect.right) / 2 - (p.rect.left + p.rect.right) / 2;
+    let dy = (mon.rect.top + mon.rect.bottom) / 2 - (p.rect.top + p.rect.bottom) / 2;
+    if dx == 0 && dy == 0 {
+        None
+    } else if dx.abs() >= dy.abs() {
+        Some(if dx < 0 {
+            if en { "Left" } else { "左侧" }
+        } else if en {
+            "Right"
+        } else {
+            "右侧"
+        })
+    } else {
+        Some(if dy < 0 {
+            if en { "Top" } else { "上方" }
+        } else if en {
+            "Bottom"
+        } else {
+            "下方"
+        })
+    }
+}
+
+fn build_taskbar_monitor_choices(
+    monitors: &[crate::win32::DisplayMonitor],
+    en: bool,
+) -> Vec<(String, crate::settings::TaskbarMonitor)> {
     use crate::settings::TaskbarMonitor;
-    let en = crate::i18n::english();
     let mut items: Vec<(String, TaskbarMonitor)> = Vec::new();
     items.push((
         if en {
@@ -344,17 +386,18 @@ pub fn taskbar_monitor_choices() -> Vec<(String, crate::settings::TaskbarMonitor
         },
         TaskbarMonitor::Primary,
     ));
-    let monitors = crate::win32::enumerate_monitors();
+    let primary = monitors.iter().find(|m| m.primary);
     for (idx, mon) in monitors.iter().enumerate() {
         if mon.primary {
             continue;
         }
         let w = (mon.rect.right - mon.rect.left).max(0);
         let h = (mon.rect.bottom - mon.rect.top).max(0);
-        let label = if en {
-            format!("Display {} ({w}×{h})", idx + 1)
-        } else {
-            format!("副显示器 {} ({w}×{h})", idx + 1)
+        let label = match (en, monitor_direction(mon, primary, en)) {
+            (true, Some(dir)) => format!("Display {} ({dir}, {w}×{h})", idx + 1),
+            (true, None) => format!("Display {} ({w}×{h})", idx + 1),
+            (false, Some(dir)) => format!("副显示器 {} ({dir}, {w}×{h})", idx + 1),
+            (false, None) => format!("副显示器 {} ({w}×{h})", idx + 1),
         };
         items.push((label, TaskbarMonitor::Display(mon.device.clone())));
     }
@@ -369,9 +412,17 @@ pub fn taskbar_monitor_choices() -> Vec<(String, crate::settings::TaskbarMonitor
     items
 }
 
-fn taskbar_monitor_label(target: &crate::settings::TaskbarMonitor) -> String {
+/// 构建「任务栏电量条显示显示器」动态选项列表：主显示器、各副显示器、全部显示器。
+pub fn taskbar_monitor_choices() -> Vec<(String, crate::settings::TaskbarMonitor)> {
+    build_taskbar_monitor_choices(&crate::win32::enumerate_monitors(), crate::i18n::english())
+}
+
+fn taskbar_monitor_label_from_choices(
+    target: &crate::settings::TaskbarMonitor,
+    choices: &[(String, crate::settings::TaskbarMonitor)],
+    en: bool,
+) -> String {
     use crate::settings::TaskbarMonitor;
-    let en = crate::i18n::english();
     match target {
         TaskbarMonitor::Primary => {
             if en {
@@ -388,19 +439,24 @@ fn taskbar_monitor_label(target: &crate::settings::TaskbarMonitor) -> String {
             }
         }
         TaskbarMonitor::Display(dev) => {
-            if let Some((label, _)) = taskbar_monitor_choices()
-                .into_iter()
+            if let Some((label, _)) = choices
+                .iter()
                 .find(|(_, m)| matches!(m, TaskbarMonitor::Display(d) if d.eq_ignore_ascii_case(dev)))
             {
-                return label;
+                return label.clone();
             }
             if en {
-                format!("{dev} (disconnected)")
+                format!("{dev} (disconnected -> Primary)")
             } else {
-                format!("{dev} (未连接)")
+                format!("{dev} (未连接，回退主屏)")
             }
         }
     }
+}
+
+fn taskbar_monitor_label(target: &crate::settings::TaskbarMonitor) -> String {
+    let choices = taskbar_monitor_choices();
+    taskbar_monitor_label_from_choices(target, &choices, crate::i18n::english())
 }
 
 /// 某个下拉框的候选项（文字, 值）。
@@ -438,4 +494,77 @@ pub fn options(drop: Drop, d: &Data) -> std::borrow::Cow<'static, [(String, usiz
         return std::borrow::Cow::Owned(items);
     }
     std::borrow::Cow::Borrowed(raw_options(drop))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::TaskbarMonitor;
+    use crate::win32::{DisplayMonitor, Rect};
+
+    #[test]
+    fn monitor_choices_include_direction_and_disconnected_fallback_label() {
+        let monitors = vec![
+            DisplayMonitor {
+                device: r"\\.\DISPLAY1".into(),
+                primary: true,
+                rect: Rect::new(0, 0, 2560, 1440),
+            },
+            DisplayMonitor {
+                device: r"\\.\DISPLAY2".into(),
+                primary: false,
+                rect: Rect::new(-1920, 0, 0, 1080),
+            },
+            DisplayMonitor {
+                device: r"\\.\DISPLAY3".into(),
+                primary: false,
+                rect: Rect::new(2560, 0, 4480, 1080),
+            },
+        ];
+
+        let zh = build_taskbar_monitor_choices(&monitors, false);
+        assert_eq!(zh[0], ("主显示器".into(), TaskbarMonitor::Primary));
+        assert_eq!(
+            zh[1],
+            (
+                "副显示器 2 (左侧, 1920×1080)".into(),
+                TaskbarMonitor::Display(r"\\.\DISPLAY2".into())
+            )
+        );
+        assert_eq!(
+            zh[2],
+            (
+                "副显示器 3 (右侧, 1920×1080)".into(),
+                TaskbarMonitor::Display(r"\\.\DISPLAY3".into())
+            )
+        );
+        assert_eq!(zh[3], ("全部显示器".into(), TaskbarMonitor::All));
+
+        let en = build_taskbar_monitor_choices(&monitors, true);
+        assert_eq!(en[1].0, "Display 2 (Left, 1920×1080)");
+        assert_eq!(
+            taskbar_monitor_label_from_choices(
+                &TaskbarMonitor::Display(r"\\.\display2".into()),
+                &en,
+                true,
+            ),
+            "Display 2 (Left, 1920×1080)"
+        );
+        assert_eq!(
+            taskbar_monitor_label_from_choices(
+                &TaskbarMonitor::Display(r"\\.\DISPLAY9".into()),
+                &zh,
+                false,
+            ),
+            r"\\.\DISPLAY9 (未连接，回退主屏)"
+        );
+        assert_eq!(
+            taskbar_monitor_label_from_choices(
+                &TaskbarMonitor::Display(r"\\.\DISPLAY9".into()),
+                &en,
+                true,
+            ),
+            r"\\.\DISPLAY9 (disconnected -> Primary)"
+        );
+    }
 }

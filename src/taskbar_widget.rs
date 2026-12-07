@@ -9,8 +9,12 @@ use core::ffi::c_void;
 mod render;
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     ptr,
-    sync::atomic::{AtomicU32, AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicU32, AtomicUsize, Ordering},
+        Condvar, Mutex, OnceLock,
+    },
 };
 
 const CLASS_NAME: &str = "RBatteryTaskbarStrip";
@@ -668,6 +672,7 @@ unsafe extern "system" fn window_proc(hwnd: Handle, msg: u32, wp: usize, lp: isi
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED | WM_THEMECHANGED | WM_DWMCOMPOSITIONCHANGED
         | WM_DWMCOLORIZATIONCOLORCHANGED => {
+            invalidate_uia_spans();
             REPAINT_REQUESTED.store(1, Ordering::Release);
             0
         }
@@ -822,6 +827,17 @@ impl TaskbarWidget {
             instances.push(StripInstance::new(hwnd, host.hwnd, host.is_primary));
         }
 
+        let uia_targets: Vec<usize> = instances
+            .iter()
+            .filter(|inst| {
+                !inst.is_primary
+                    && find_tray_notify(inst.taskbar).is_none()
+                    && has_win11_xaml_taskbar(inst.taskbar)
+            })
+            .map(|inst| inst.taskbar as usize)
+            .collect();
+        update_uia_targets(uia_targets);
+
         if instances.is_empty() && matches!(target, crate::settings::TaskbarMonitor::Primary) {
             crate::diagnostics::event_once(
                 "taskbar_widget_unavailable",
@@ -842,6 +858,7 @@ impl TaskbarWidget {
     }
 
     fn destroy(&self) {
+        update_uia_targets(Vec::new());
         let mut instances = self.instances.borrow_mut();
         for inst in instances.iter_mut() {
             inst.destroy();
@@ -898,11 +915,40 @@ fn select_taskbar_hosts(
             hosts.into_iter().filter(|h| h.is_primary).collect()
         }
         crate::settings::TaskbarMonitor::All => hosts,
-        crate::settings::TaskbarMonitor::Display(device) => hosts
-            .into_iter()
-            .filter(|h| !h.device.is_empty() && h.device.eq_ignore_ascii_case(device))
-            .collect(),
+        crate::settings::TaskbarMonitor::Display(device) => {
+            let matched: Vec<TaskbarHost> = hosts
+                .iter()
+                .filter(|h| !h.device.is_empty() && h.device.eq_ignore_ascii_case(device))
+                .cloned()
+                .collect();
+            if !matched.is_empty() {
+                matched
+            } else {
+                // 所选副屏未连接或 Windows 重编号时回退到主屏任务栏，避免电量条静默消失。
+                hosts.into_iter().filter(|h| h.is_primary).collect()
+            }
+        }
     }
+}
+
+/// 查找任务栏内的 `TrayNotifyWnd` 子窗口（主屏与 StartAllBack 等经典副屏共用）。
+fn find_tray_notify(taskbar: Handle) -> Option<(Handle, Rect)> {
+    let tray = unsafe {
+        FindWindowExW(
+            taskbar,
+            ptr::null_mut(),
+            crate::win32::to_wide("TrayNotifyWnd").as_ptr(),
+            ptr::null(),
+        )
+    };
+    if tray.is_null() {
+        return None;
+    }
+    let mut tray_rect = Rect::default();
+    if unsafe { GetWindowRect(tray, &mut tray_rect) } == 0 {
+        return None;
+    }
+    Some((tray, tray_rect))
 }
 
 /// 在副屏任务栏内寻找右侧时钟子窗口（Windows 10 为 `ClockButton` / `TrayClockWClass`）。
@@ -944,6 +990,193 @@ fn find_secondary_clock(taskbar: Handle, bar: Rect) -> Option<(Handle, Rect)> {
     search.found
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SecondarySpan {
+    measured: bool,
+    clock_left: Option<i32>,
+}
+
+#[derive(Default)]
+struct UiaState {
+    targets: Vec<usize>,
+    spans: HashMap<usize, SecondarySpan>,
+    dirty: bool,
+}
+
+fn uia_hub() -> &'static (Mutex<UiaState>, Condvar) {
+    static HUB: OnceLock<(Mutex<UiaState>, Condvar)> = OnceLock::new();
+    HUB.get_or_init(|| (Mutex::new(UiaState::default()), Condvar::new()))
+}
+
+fn start_uia_thread_once() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        let _ = std::thread::Builder::new()
+            .name("x-battery-taskbar-uia".into())
+            .spawn(uia_worker_loop);
+    });
+}
+
+fn update_uia_targets(targets: Vec<usize>) {
+    if targets.is_empty() && uia_hub().0.lock().is_ok_and(|g| g.targets.is_empty()) {
+        return;
+    }
+    if !targets.is_empty() {
+        start_uia_thread_once();
+    }
+    if let Ok(mut state) = uia_hub().0.lock() {
+        let changed = state.targets != targets;
+        state.targets = targets.clone();
+        state.spans.retain(|k, _| targets.contains(k));
+        if changed && !state.targets.is_empty() {
+            state.dirty = true;
+            uia_hub().1.notify_all();
+        }
+    }
+}
+
+fn invalidate_uia_spans() {
+    if let Ok(mut state) = uia_hub().0.lock() {
+        if !state.targets.is_empty() {
+            state.dirty = true;
+            uia_hub().1.notify_all();
+        }
+    }
+}
+
+fn uia_span_for(bar: usize) -> Option<SecondarySpan> {
+    let state = uia_hub().0.lock().ok()?;
+    state.spans.get(&bar).copied()
+}
+
+fn uia_worker_loop() {
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_MULTITHREADED,
+    };
+    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
+
+    struct ComGuard;
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() };
+        }
+    }
+    let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+    let _guard = com_ok.then_some(ComGuard);
+    let uia: Option<IUIAutomation> = if com_ok {
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok()
+    } else {
+        None
+    };
+
+    let (lock, cv) = uia_hub();
+    loop {
+        let targets = {
+            let mut state = match lock.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            while !state.dirty || state.targets.is_empty() {
+                state = match cv.wait(state) {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+            }
+            state.dirty = false;
+            state.targets.clone()
+        };
+        let mut updates = Vec::with_capacity(targets.len());
+        for bar in targets {
+            let span = measure_secondary_clock(uia.as_ref(), bar as Handle);
+            updates.push((bar, span));
+        }
+        let mut notify_repaint = false;
+        if let Ok(mut state) = lock.lock() {
+            for (bar, span) in updates {
+                if state.targets.contains(&bar) {
+                    let prev = state.spans.insert(bar, span);
+                    if prev != Some(span) {
+                        notify_repaint = true;
+                    }
+                }
+            }
+        }
+        if notify_repaint {
+            request_hover_repaint();
+        }
+    }
+}
+
+fn measure_secondary_clock(
+    uia: Option<&windows::Win32::UI::Accessibility::IUIAutomation>,
+    bar: Handle,
+) -> SecondarySpan {
+    use windows::core::BSTR;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::{TreeScope_Descendants, UIA_AutomationIdPropertyId};
+
+    let mut br = Rect::default();
+    if unsafe { GetWindowRect(bar, &mut br) } == 0 || br.right <= br.left {
+        return SecondarySpan {
+            measured: false,
+            clock_left: None,
+        };
+    }
+    let Some(uia) = uia else {
+        return SecondarySpan {
+            measured: true,
+            clock_left: None,
+        };
+    };
+    let Ok(root) = (unsafe { uia.ElementFromHandle(HWND(bar)) }) else {
+        return SecondarySpan {
+            measured: false,
+            clock_left: None,
+        };
+    };
+    let prop = VARIANT::from(BSTR::from("SystemTrayIcon"));
+    let Ok(cond) = (unsafe { uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &prop) })
+    else {
+        return SecondarySpan {
+            measured: true,
+            clock_left: None,
+        };
+    };
+    let mut clock_left: Option<i32> = None;
+    if let Ok(all) = unsafe { root.FindAll(TreeScope_Descendants, &cond) } {
+        let len = unsafe { all.Length() }.unwrap_or(0);
+        for i in 0..len {
+            if let Ok(el) = unsafe { all.GetElement(i) } {
+                if let Ok(r) = unsafe { el.CurrentBoundingRectangle() } {
+                    if r.right > r.left && r.left > br.left && r.right <= br.right + 16 {
+                        clock_left = Some(clock_left.map_or(r.left, |cur| cur.min(r.left)));
+                    }
+                }
+            }
+        }
+    }
+    SecondarySpan {
+        measured: true,
+        clock_left,
+    }
+}
+
+/// 将 Win11 UIA 测量结果换算为 `secondary_taskbar_tray_anchor` 的实测矩形：
+/// 尚未完成测量时返回 `None`（沿用 92px 缩放边距兜底），测得无时钟时贴近右侧边缘。
+fn win11_secondary_uia_clock_rect(bar: Rect, scale: f32, span: SecondarySpan) -> Option<Rect> {
+    if !span.measured {
+        return None;
+    }
+    let edge_margin = (scale * 8.0).round().max(4.0) as i32;
+    let right = span
+        .clock_left
+        .filter(|&left| left > bar.left && left <= bar.right)
+        .unwrap_or_else(|| (bar.right - edge_margin).max(bar.left + 1));
+    Some(Rect::new(right, bar.top, bar.right, bar.bottom))
+}
+
 /// 计算副屏任务栏右侧锚点矩形：优先使用实测时钟区，否则为 Win11 XAML 副屏时钟预留安全边距。
 fn secondary_taskbar_tray_anchor(bar: Rect, scale: f32, clock_rect: Option<Rect>) -> Rect {
     if let Some(clock) = clock_rect {
@@ -956,7 +1189,7 @@ fn secondary_taskbar_tray_anchor(bar: Rect, scale: f32, clock_rect: Option<Rect>
     Rect::new(left, bar.top, bar.right, bar.bottom)
 }
 
-/// 解析目标任务栏的右侧停靠锚点（主屏使用 `TrayNotifyWnd`，副屏使用时钟或安全边距）。
+/// 解析目标任务栏的右侧停靠锚点（主屏使用 `TrayNotifyWnd`，副屏优先匹配 `TrayNotifyWnd` / 经典时钟 / Win11 XAML UIA 实测时钟，兜底安全边距）。
 fn resolve_taskbar_anchor(
     taskbar: Handle,
     is_primary: bool,
@@ -964,31 +1197,21 @@ fn resolve_taskbar_anchor(
     scale: f32,
 ) -> Option<(Handle, Rect)> {
     if is_primary {
-        let tray = unsafe {
-            FindWindowExW(
-                taskbar,
-                ptr::null_mut(),
-                crate::win32::to_wide("TrayNotifyWnd").as_ptr(),
-                ptr::null(),
-            )
-        };
-        if tray.is_null() {
-            return None;
-        }
-        let mut tray_rect = Rect::default();
-        if unsafe { GetWindowRect(tray, &mut tray_rect) } == 0 {
-            return None;
-        }
-        return Some((tray, tray_rect));
+        return find_tray_notify(taskbar);
     }
-    let clock = find_secondary_clock(taskbar, bar);
-    let (clock_hwnd, clock_rect) = match clock {
-        Some((h, r)) => (h, Some(r)),
-        None => (ptr::null_mut(), None),
-    };
+    if let Some(tray) = find_tray_notify(taskbar) {
+        return Some(tray);
+    }
+    if let Some((h, r)) = find_secondary_clock(taskbar, bar) {
+        return Some((h, secondary_taskbar_tray_anchor(bar, scale, Some(r))));
+    }
+    let uia_rect = has_win11_xaml_taskbar(taskbar)
+        .then(|| uia_span_for(taskbar as usize))
+        .flatten()
+        .and_then(|span| win11_secondary_uia_clock_rect(bar, scale, span));
     Some((
-        clock_hwnd,
-        secondary_taskbar_tray_anchor(bar, scale, clock_rect),
+        ptr::null_mut(),
+        secondary_taskbar_tray_anchor(bar, scale, uia_rect),
     ))
 }
 
@@ -1815,7 +2038,55 @@ mod tests {
             hosts,
             &TaskbarMonitor::Display(r"\\.\DISPLAY9".into()),
         );
-        assert!(missing.is_empty());
+        assert_eq!(missing.len(), 1);
+        assert!(missing[0].is_primary);
+    }
+
+    #[test]
+    fn win11_secondary_uia_clock_rect_handles_pending_present_and_hidden_clock() {
+        let bar = Rect::new(1920, 1032, 3840, 1080);
+
+        // 尚未测得结果时返回 None，继续沿用 92px 安全边距兜底，不隐藏也不抖动。
+        let pending = win11_secondary_uia_clock_rect(
+            bar,
+            1.0,
+            SecondarySpan {
+                measured: false,
+                clock_left: None,
+            },
+        );
+        assert_eq!(
+            secondary_taskbar_tray_anchor(bar, 1.0, pending),
+            Rect::new(3840 - 92, 1032, 3840, 1080)
+        );
+
+        // 测得更宽的日期时间区域时精确贴合实测左边界。
+        let wide_clock = win11_secondary_uia_clock_rect(
+            bar,
+            1.0,
+            SecondarySpan {
+                measured: true,
+                clock_left: Some(3690),
+            },
+        );
+        assert_eq!(
+            secondary_taskbar_tray_anchor(bar, 1.0, wide_clock),
+            Rect::new(3690, 1032, 3840, 1080)
+        );
+
+        // 副屏关闭系统时钟后不再浪费 92px 空白，仅保留边缘边距。
+        let hidden_clock = win11_secondary_uia_clock_rect(
+            bar,
+            1.0,
+            SecondarySpan {
+                measured: true,
+                clock_left: None,
+            },
+        );
+        assert_eq!(
+            secondary_taskbar_tray_anchor(bar, 1.0, hidden_clock),
+            Rect::new(3840 - 8, 1032, 3840, 1080)
+        );
     }
 
     #[test]
