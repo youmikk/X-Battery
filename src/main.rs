@@ -111,6 +111,22 @@ fn main() -> ExitCode {
         };
     }
 
+    let mut cleanup_old: Option<std::path::PathBuf> = None;
+    let mut filtered_args: Vec<String> = Vec::with_capacity(args.len());
+    {
+        let mut iter = args.iter();
+        while let Some(arg) = iter.next() {
+            if arg == store::portable::CLEANUP_OLD_ARG {
+                if let Some(path) = iter.next() {
+                    cleanup_old = Some(std::path::PathBuf::from(path));
+                }
+            } else {
+                filtered_args.push(arg.clone());
+            }
+        }
+    }
+    let args = filtered_args;
+
     if let Some(action) = NotificationAction::parse(&args) {
         unsafe { win32::FreeConsole(); }
         return dispatch_notification_action(action);
@@ -122,6 +138,9 @@ fn main() -> ExitCode {
         // SAFETY: `FreeConsole` 只影响本进程的控制台关联，无指针参数。
         unsafe {
             win32::FreeConsole();
+        }
+        if let Some(old_path) = cleanup_old {
+            store::portable::spawn_cleanup_old(old_path);
         }
         return run_gui(launch);
     }
@@ -451,6 +470,16 @@ fn wake_existing() -> bool {
 }
 
 fn check_single_instance(launch: GuiLaunch) -> Instance {
+    // 绿色版或商店版更新重启时，旧进程可能仍在收尾释放互斥锁，短暂等待交接后再判定多开。
+    if matches!(launch, GuiLaunch::AfterUpdate | GuiLaunch::AfterUpdateBackground) {
+        for _ in 0..50 {
+            let inst = check_instance_named(single_instance_mutex_name(), launch, || false);
+            if !matches!(inst, Instance::AlreadyRunning { .. }) {
+                return inst;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
     check_instance_named(single_instance_mutex_name(), launch, wake_existing)
 }
 

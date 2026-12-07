@@ -133,7 +133,7 @@
 | Edition | Download | Highlights |
 | :--- | :--- | :--- |
 | **Microsoft Store (Recommended)** | [Install from Microsoft Store](https://apps.microsoft.com/detail/9nrc8hcd4bz7?hl=en-US) | Silent daily update check, one-click update with live progress bar, Windows low/full battery notifications and clean uninstall |
-| **Portable Build** | [Download from GitHub Releases](https://github.com/youmikk/X-Battery/releases/latest) | Single standalone executable; exit and replace to upgrade (no auto-update checks or system notifications) |
+| **Portable Build** | [Download from GitHub Releases](https://github.com/youmikk/X-Battery/releases/latest) | Single standalone executable with GitHub Releases update checks, SHA-256 verified one-click self-update, and Windows notifications |
 
 ### Three Steps to Start
 
@@ -141,10 +141,10 @@
 2. **Quick view &amp; controls**: Click the taskbar battery strip or numeric tray icon to open quick view, or double-click for the main window. Left-click any device to expand its inline controls/drawer, or right-click to jump straight to Device Details.
 3. **Customize**: Rename devices, override icons, toggle taskbar visibility and set per-device low-battery thresholds in device details; adjust taskbar side (Left / Right), global low-battery threshold, full-charge alerts, theme, language (Follow system / 简体中文 / English), refresh interval and startup behavior in **Settings**.
 
-### Latest Release `v1.5.14`
+### Latest Release `v1.5.15`
 
-- Add multi-monitor taskbar battery strip support (Primary / Secondary / All displays), fix left-docked overlap with Windows 11 Widgets, and show runtime/time-to-full estimates under the percentage in the tray popup.
-- Add BenQ ZOWIE wireless mouse (DW / U2 / EC-CW) read-only battery support, hide redundant tray badges in App Icon mode, and fix English tab pill clipping. See the [full changelog](../CHANGELOG.md).
+- Add native Windows Toast notifications and GitHub Releases update checks with SHA-256 verified one-click self-update for the Portable edition.
+- Enhance multi-monitor taskbar battery strip support (hardware display IDs, relative direction labels, StartAllBack and accurate Win11 secondary clock avoidance), alongside Win11 Widgets avoidance, tray popup battery forecasts, and BenQ ZOWIE wireless mouse support. See the [full changelog](../CHANGELOG.md).
 
 <a id="requirements"></a>
 

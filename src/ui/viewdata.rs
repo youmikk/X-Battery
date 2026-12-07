@@ -40,4 +40,6 @@ pub struct Data<'a> {
     pub store: crate::store::View,
     /// 本地存在未读开发者回复的反馈条数（用于设置图标、关于标签与“我的反馈”未读红点）。
     pub feedback_unread: usize,
+    /// 当前可用的副屏任务栏显示器列表（供设置页「显示显示器」下拉使用）。
+    pub taskbar_monitors: Vec<crate::taskbar_widget::MonitorOption>,
 }

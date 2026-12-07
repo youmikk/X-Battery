@@ -4,7 +4,41 @@ use super::pages::button;
 use super::widget::{Act, Ui};
 use crate::store::{Failure, InstallProgress, InstallStage, Phase, View};
 
-fn title(view: &View) -> &'static str {
+fn title(view: &View) -> String {
+    if view.portable {
+        return match view.phase {
+            Phase::Unsupported => text("版本更新", "App updates").into(),
+            Phase::Idle => text("尚未检查更新", "Not checked yet").into(),
+            Phase::Checking => text("正在检查新版本…", "Checking for updates…").into(),
+            Phase::Available => match view.latest_version.as_deref() {
+                Some(ver) if !ver.is_empty() => {
+                    let v = ver.trim_start_matches(['v', 'V']);
+                    if crate::i18n::english() {
+                        format!("New version v{v} available")
+                    } else {
+                        format!("发现新版本 v{v}")
+                    }
+                }
+                _ => text("发现新版本", "New version available").into(),
+            },
+            Phase::Current => text("当前已是最新版本", "You're up to date").into(),
+            Phase::CheckFailed => text("暂时无法检查更新", "Unable to check for updates").into(),
+            Phase::Downloading => text("正在下载更新…", "Downloading update…").into(),
+            Phase::AwaitingPreparation | Phase::Preparing => {
+                text("正在准备更新…", "Preparing update…").into()
+            }
+            Phase::Installing => match view.progress.map(|p| p.stage) {
+                Some(InstallStage::Deploying) => {
+                    text("正在替换并重启…", "Applying update & restarting…").into()
+                }
+                _ => text("正在下载更新…", "Downloading update…").into(),
+            },
+            Phase::Installed | Phase::Restarting => text("正在重启…", "Restarting…").into(),
+            Phase::RestartFailed => text("更新已完成，重启失败", "Update applied; restart failed").into(),
+            Phase::Canceled => text("本次更新操作已取消", "Update operation canceled").into(),
+            Phase::UpdateFailed => text("本次更新未完成", "Update did not complete").into(),
+        };
+    }
     match view.phase {
         Phase::Unsupported => text("微软商店更新", "Microsoft Store updates"),
         Phase::Idle => text("尚未检查更新", "Not checked yet"),
@@ -49,6 +83,7 @@ fn title(view: &View) -> &'static str {
         Phase::Canceled => text("本次更新操作已取消", "Update operation canceled"),
         Phase::UpdateFailed => text("本次更新未完成", "Update did not complete"),
     }
+    .into()
 }
 
 fn progress_bar(view: &View) -> Option<(f32, String)> {
@@ -102,7 +137,13 @@ fn description(view: &View) -> String {
         Phase::Idle => text("点击「检查更新」查看最新版本。", "Select Check for updates to check the latest version.").into(),
         Phase::Checking | Phase::Current => String::new(),
         Phase::Available => {
-            if view.mandatory {
+            if view.portable {
+                text(
+                    "将下载新版程序并校验 SHA-256，完成后自动替换并重启。",
+                    "Downloads the latest release, verifies SHA-256, replaces the executable, and restarts.",
+                )
+                .into()
+            } else if view.mandatory {
                 text(
                     "微软商店已发布重要修复更新，建议立即更新，完成后自动重启。",
                     "An important fix is available in Microsoft Store. Update now and restart automatically.",
@@ -149,7 +190,23 @@ fn description(view: &View) -> String {
     let detail = match view.failure {
         Some(Failure::Windows(code)) => format!(" (0x{:08X})", code as u32),
         Some(Failure::TimedOut) => {
-            format!(" {}", text("连接微软商店超时，请检查网络后重试。", "The Store connection timed out. Check your network and try again."))
+            if view.portable {
+                format!(
+                    " {}",
+                    text(
+                        "连接 GitHub 超时，请检查网络或手动前往发布页下载。",
+                        "Connection to GitHub timed out. Check your network or open Releases.",
+                    )
+                )
+            } else {
+                format!(
+                    " {}",
+                    text(
+                        "连接微软商店超时，请检查网络后重试。",
+                        "The Store connection timed out. Check your network and try again.",
+                    )
+                )
+            }
         }
         Some(Failure::LowBattery) => format!(
             " {}",
@@ -196,13 +253,22 @@ fn actions(view: &View, home: bool) -> Vec<(&'static str, Act, bool)> {
         view.phase,
         Phase::Downloading | Phase::Preparing | Phase::Installing | Phase::Installed | Phase::Restarting
     ) {
-        actions.push((
-            text("商店更新说明", "Store release information"),
-            Act::OpenStore,
-            false,
-        ));
+        if view.portable {
+            actions.push((
+                text("查看发布页", "GitHub Releases"),
+                Act::OpenRepo,
+                false,
+            ));
+        } else {
+            actions.push((
+                text("商店更新说明", "Store release information"),
+                Act::OpenStore,
+                false,
+            ));
+        }
     }
-    if !home
+    if !view.portable
+        && !home
         && !view.phase.busy()
         && matches!(
             view.phase,
@@ -334,7 +400,7 @@ pub fn card(painter: &mut Painter, ui: &mut Ui, view: &View, area: R, home: bool
         let left_w = (right_edge - (card.x + 18.0)).max(60.0);
         if let Some(ref checked_text) = checked {
             painter.text(
-                title_str,
+                &title_str,
                 R::new(card.x + 18.0, card.y + 15.0, left_w, 22.0),
                 14.0,
                 true,
@@ -351,7 +417,7 @@ pub fn card(painter: &mut Painter, ui: &mut Ui, view: &View, area: R, home: bool
             );
         } else {
             painter.text(
-                title_str,
+                &title_str,
                 R::new(card.x + 18.0, card.y, left_w, height),
                 14.0,
                 true,
@@ -363,7 +429,7 @@ pub fn card(painter: &mut Painter, ui: &mut Ui, view: &View, area: R, home: bool
     }
 
     let dot_offset = if status_dot.is_some() { 15.0 } else { 0.0 };
-    let title_w = painter.measure(title_str, 14.0, true).0 + dot_offset;
+    let title_w = painter.measure(&title_str, 14.0, true).0 + dot_offset;
     let checked_w = checked
         .as_deref()
         .map(|s| painter.measure(s, 11.5, false).0 + 4.0)
@@ -442,7 +508,7 @@ pub fn card(painter: &mut Painter, ui: &mut Ui, view: &View, area: R, home: bool
         text_width
     };
     painter.text(
-        title_str,
+        &title_str,
         R::new(card.x + 18.0 + dot_offset, title_y, (title_box_w - dot_offset).max(60.0), 22.0),
         14.0,
         true,
@@ -517,6 +583,8 @@ mod tests {
             progress: None,
             downloaded: false,
             restart_wait_secs: None,
+            portable: false,
+            latest_version: None,
         }
     }
 

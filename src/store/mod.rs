@@ -1,8 +1,10 @@
 mod api;
+pub mod portable;
 mod state;
 pub mod restart;
 
 use api::{Api, Completion, Pending, TransferStart};
+use portable::{PortableCompletion, PortablePending, PortableRelease};
 use state::{CheckKind, Record, State};
 pub use state::{local_day, Failure, InstallProgress, InstallStage, Phase, View};
 use std::cell::{Cell, RefCell};
@@ -65,11 +67,14 @@ struct Inner {
     state: State,
     pending: Option<Pending>,
     updates: Vec<StorePackageUpdate>,
+    portable_pending: Option<PortablePending>,
+    portable_release: Option<PortableRelease>,
     installed_at: Option<Instant>,
 }
 
 pub struct Controller {
     hwnd: crate::win32::Handle,
+    is_portable: bool,
     path: PathBuf,
     pending_actions: RefCell<PendingActionConsumer>,
     inner: RefCell<Inner>,
@@ -238,10 +243,11 @@ pub struct DismissOfflineOutcome {
 pub fn dismiss_offline() -> DismissOfflineOutcome {
     let day = local_day();
     let queued_action = save_pending_action(PendingAction::Dismiss(day)).is_ok();
-    let supported = crate::autostart::is_packaged() && !crate::mock::enabled();
+    let packaged = crate::autostart::is_packaged();
+    let supported = !crate::mock::enabled();
     let saved_cache = if supported {
         let path = cache_path();
-        let version = installed_version_key(true);
+        let version = installed_version_key(packaged);
         dismiss_offline_at(&path, &version, day).is_ok()
     } else {
         false
@@ -264,6 +270,7 @@ impl Controller {
     pub(crate) fn for_test() -> Self {
         Self {
             hwnd: std::ptr::null_mut(),
+            is_portable: false,
             path: PathBuf::new(),
             pending_actions: RefCell::new(PendingActionConsumer::new(PathBuf::new())),
             inner: RefCell::new(Inner {
@@ -273,6 +280,8 @@ impl Controller {
                 ),
                 pending: None,
                 updates: Vec::new(),
+                portable_pending: None,
+                portable_release: None,
                 installed_at: None,
             }),
             api: RefCell::new(None),
@@ -285,19 +294,23 @@ impl Controller {
     }
 
     pub fn new(hwnd: crate::win32::Handle) -> Self {
-        let supported = crate::autostart::is_packaged() && !crate::mock::enabled();
+        let packaged = crate::autostart::is_packaged();
+        let supported = !crate::mock::enabled();
         let path = cache_path();
         let pending_actions_dir = pending_actions_dir();
-        let version = installed_version_key(supported);
+        let version = installed_version_key(packaged);
         let record = load_record(&path, &version);
         Self {
             hwnd,
+            is_portable: !packaged,
             path,
             pending_actions: RefCell::new(PendingActionConsumer::new(pending_actions_dir)),
             inner: RefCell::new(Inner {
                 state: State::new(record, supported),
                 pending: None,
                 updates: Vec::new(),
+                portable_pending: None,
+                portable_release: None,
                 installed_at: None,
             }),
             api: RefCell::new(None),
@@ -311,6 +324,7 @@ impl Controller {
 
     pub fn view(&self) -> View {
         let mut view = self.inner.borrow().state.view(local_day());
+        view.portable = self.is_portable;
         if matches!(view.phase, Phase::AwaitingPreparation | Phase::Preparing) {
             view.restart_wait_secs = self.restart_wait_secs();
         }
@@ -354,6 +368,10 @@ impl Controller {
             return;
         }
         self.save();
+        if self.is_portable {
+            self.inner.borrow_mut().portable_pending = Some(portable::start_check());
+            return;
+        }
         match self.with_api(Api::check) {
             Ok(pending) => self.inner.borrow_mut().pending = Some(pending),
             Err(error) => self
@@ -458,7 +476,12 @@ impl Controller {
             return false;
         }
         let mut inner = self.inner.borrow_mut();
-        if inner.state.phase != Phase::AwaitingPreparation || inner.updates.is_empty() {
+        let has_target = if self.is_portable {
+            inner.portable_release.is_some()
+        } else {
+            !inner.updates.is_empty()
+        };
+        if inner.state.phase != Phase::AwaitingPreparation || !has_target {
             return false;
         }
         inner.state.phase = Phase::Preparing;
@@ -478,6 +501,22 @@ impl Controller {
             return;
         }
         self.restart_hidden.set(hidden);
+        if self.is_portable {
+            let release = self.inner.borrow().portable_release.clone();
+            let Some(release) = release else {
+                self.preparation_failed();
+                return;
+            };
+            let mut inner = self.inner.borrow_mut();
+            inner.state.phase = Phase::Installing;
+            inner.state.failure = None;
+            inner.state.progress = Some(InstallProgress {
+                stage: InstallStage::Downloading,
+                percent: 0,
+            });
+            inner.portable_pending = Some(portable::start_install(release, hidden));
+            return;
+        }
         if let Err(error) = api::register_restart(hidden) {
             crate::diagnostics::event("store_restart_registration_failed", &error.diagnostic());
             let mut inner = self.inner.borrow_mut();
@@ -489,6 +528,9 @@ impl Controller {
     }
 
     pub fn restart_wait_secs(&self) -> Option<u8> {
+        if self.is_portable {
+            return None;
+        }
         let elapsed = self.created_at.elapsed();
         if elapsed >= RESTART_MIN_UPTIME {
             return None;
@@ -573,6 +615,10 @@ impl Controller {
         if let Some(pending) = pending {
             pending.cancel();
         }
+        let portable_pending = self.inner.borrow_mut().portable_pending.take();
+        if let Some(pending) = portable_pending {
+            pending.cancel();
+        }
         let mut inner = self.inner.borrow_mut();
         inner.state.phase = Phase::Canceled;
         inner.state.retry_at = None;
@@ -624,6 +670,66 @@ impl Controller {
                 if let Ok(code) = usize::try_from(number) {
                     unsafe {
                         let _ = crate::win32::PostMessageW(self.hwnd, WM_FEEDBACK_OPEN, code, 0);
+                    }
+                }
+            }
+        }
+        let portable_pending = self.inner.borrow_mut().portable_pending.take();
+        if let Some(pending) = portable_pending {
+            match pending.poll() {
+                Ok(None) => {
+                    let progress = pending.progress();
+                    let mut inner = self.inner.borrow_mut();
+                    if let Some(progress) = progress {
+                        inner.state.progress = Some(progress);
+                    }
+                    inner.portable_pending = Some(pending);
+                }
+                Ok(Some(PortableCompletion::Checked(release))) => {
+                    let available = release.is_some();
+                    {
+                        let mut inner = self.inner.borrow_mut();
+                        inner.state.record.latest_version =
+                            release.as_ref().map(|r| r.version.clone());
+                        inner.portable_release = release;
+                        inner
+                            .state
+                            .checked_with_mandatory(available, false, false, local_day());
+                    }
+                    self.save();
+                }
+                Ok(Some(PortableCompletion::Restarting)) => {
+                    crate::diagnostics::event("store_update_installed", "Portable update applied");
+                    {
+                        let mut inner = self.inner.borrow_mut();
+                        inner.state.phase = Phase::Restarting;
+                        inner.state.record.available = false;
+                        inner.state.record.mandatory = false;
+                        inner.state.record.latest_version = None;
+                        inner.state.progress = Some(InstallProgress {
+                            stage: InstallStage::Deploying,
+                            percent: 100,
+                        });
+                    }
+                    self.save();
+                }
+                Ok(Some(PortableCompletion::Canceled)) => {
+                    crate::diagnostics::event("store_update_canceled", "Portable operation canceled");
+                    let mut inner = self.inner.borrow_mut();
+                    inner.state.phase = Phase::Canceled;
+                    inner.state.retry_at = None;
+                    inner.state.failure = None;
+                    inner.state.progress = None;
+                }
+                Err(error) => {
+                    crate::diagnostics::event("store_update_failed", &error.diagnostic());
+                    let mut inner = self.inner.borrow_mut();
+                    if inner.state.phase == Phase::Checking {
+                        inner.state.check_failed(error, Instant::now());
+                    } else {
+                        inner.state.phase = Phase::UpdateFailed;
+                        inner.state.failure = Some(error);
+                        inner.state.progress = None;
                     }
                 }
             }
@@ -775,6 +881,12 @@ impl Controller {
         self.restart.replace(None);
         let pending = self.inner.borrow_mut().pending.take();
         if let Some(pending) = pending {
+            if !self.installing() {
+                pending.cancel();
+            }
+        }
+        let portable_pending = self.inner.borrow_mut().portable_pending.take();
+        if let Some(pending) = portable_pending {
             if !self.installing() {
                 pending.cancel();
             }

@@ -81,6 +81,8 @@ pub struct View {
     pub progress: Option<InstallProgress>,
     pub downloaded: bool,
     pub restart_wait_secs: Option<u8>,
+    pub portable: bool,
+    pub latest_version: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -95,6 +97,7 @@ pub struct Record {
     pub dismissed_day: Option<u32>,
     pub prompted_day: Option<u32>,
     pub notified_day: Option<u32>,
+    pub latest_version: Option<String>,
 }
 
 impl Record {
@@ -372,6 +375,8 @@ impl State {
             progress: self.progress,
             downloaded: self.downloaded,
             restart_wait_secs: None,
+            portable: false,
+            latest_version: self.record.latest_version.clone(),
         }
     }
 }

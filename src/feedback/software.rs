@@ -215,7 +215,7 @@ fn known_source(path: &str) -> bool {
         "src/feedback" => &["capture", "client", "export", "inventory", "local_files", "software"],
         "src/diagnostics" => &["readings"],
         "src/history" => &["devices", "format", "predict", "store", "tracker"],
-        "src/store" => &["api", "mod", "restart", "state"],
+        "src/store" => &["api", "mod", "portable", "restart", "state"],
         "src/autostart" => &["startup"],
         "src/cli" => &["quick"],
         "src/i18n" => &["catalog"],

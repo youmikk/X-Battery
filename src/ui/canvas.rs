@@ -1535,8 +1535,10 @@ mod animation_tests {
                         phase: crate::store::Phase::Unsupported, available: false, mandatory: false,
                         home_visible: false, failure: None, last_checked_day: None,
                         progress: None, downloaded: false, restart_wait_secs: None,
+                        portable: false, latest_version: None,
                     },
                     feedback_unread: 0,
+                    taskbar_monitors: Vec::new(),
                 };
                 draw_frame(inner, fonts, ui, args, &crate::ui::theme::LIGHT, &data)
             }));
@@ -1807,8 +1809,10 @@ mod animation_tests {
                     phase: crate::store::Phase::Unsupported, available: false, mandatory: false,
                     home_visible: false, failure: None, last_checked_day: None,
                     progress: None, downloaded: false, restart_wait_secs: None,
+                    portable: false, latest_version: None,
                 },
                 feedback_unread: 0,
+                taskbar_monitors: Vec::new(),
             };
             draw_frame(inner, fonts, ui, args, &crate::ui::theme::LIGHT, &data)
         }));
@@ -1837,9 +1841,83 @@ mod animation_tests {
             let has_switches = fixture.canvas.with_ui(|ui| {
                 ui.hots.iter().any(|h| h.act == Act::Toggle(Pref::TrayEnabled))
                     && ui.hots.iter().any(|h| h.act == Act::Toggle(Pref::TaskbarWidget))
+                    && ui.hots.iter().any(|h| h.act == Act::OpenDrop(crate::ui::widget::Drop::TaskbarMonitor))
             });
             assert_eq!(has_tray_drop, enabled);
             assert!(has_switches);
         }
+    }
+
+    #[test]
+    fn settings_battery_taskbar_monitor_dropdown_opens_and_lists_secondary_displays() {
+        use crate::ui::widget::{Act, Drop, Page, SettingsSection};
+        let fixture = TestCanvas::new();
+        let readings = vec![crate::device::DeviceReading {
+            key: "0123456789abcdef".into(),
+            name: "ROG Mouse".into(),
+            family: crate::device::DeviceFamily::Mouse,
+            connected: true,
+            battery: Some(crate::device::Battery {
+                percent: Some(80),
+                charging: Some(false),
+                estimated_percent: None,
+                voltage_mv: None,
+                approximate: false,
+                level: None,
+            }),
+            ..Default::default()
+        }];
+        fixture.canvas.with_ui_mut(|ui| {
+            ui.sync_devices(&readings);
+            ui.page = Page::Settings;
+            ui.settings_section = SettingsSection::Battery;
+        });
+        let estimate = crate::history::Estimate::default();
+        let audio = crate::audio::Snapshot::default();
+        fixture.canvas.set_painter(Box::new(move |inner, fonts, ui, args| {
+            let cfg = crate::settings::Settings::default();
+            let data = Data {
+                discovery_pending: false,
+                selected: Some(&readings[0]), state: None, ident: None, link_mode: "",
+                status: String::new(), plot: None, estimate: &estimate, rows: 0,
+                cfg: &cfg, autostart_text: "", autostart_on: false,
+                autostart_state: crate::autostart::AutoStartState::Unknown,
+                native_notifications_supported: false, version: "test",
+                readings: &readings, audio: &audio, basic: None,
+                store: crate::store::View {
+                    phase: crate::store::Phase::Unsupported, available: false, mandatory: false,
+                    home_visible: false, failure: None, last_checked_day: None,
+                    progress: None, downloaded: false, restart_wait_secs: None,
+                    portable: false, latest_version: None,
+                },
+                feedback_unread: 0,
+                taskbar_monitors: vec![crate::taskbar_widget::MonitorOption {
+                    id: r"\\?\DISPLAY#SAM0001#4&123#{mon}".into(),
+                    label: "显示器 2（左侧）".into(),
+                }],
+            };
+            draw_frame(inner, fonts, ui, args, &crate::ui::theme::LIGHT, &data)
+        }));
+        fixture.canvas.repaint_now();
+        let open_hit = fixture.canvas.with_ui(|ui| {
+            ui.hots.iter().find(|h| h.act == Act::OpenDrop(Drop::TaskbarMonitor)).map(|h| h.rect)
+        });
+        assert!(open_hit.is_some(), "TaskbarMonitor dropdown trigger missing");
+
+        fixture.canvas.with_ui_mut(|ui| ui.set_open_drop(Some(Drop::TaskbarMonitor)));
+        fixture.canvas.repaint_now();
+        let picks: Vec<usize> = fixture.canvas.with_ui(|ui| {
+            ui.hots.iter().filter_map(|h| match h.act {
+                Act::PickDrop(Drop::TaskbarMonitor, i) => Some(i),
+                _ => None,
+            }).collect()
+        });
+        assert_eq!(picks, vec![0, 1, 2]);
+        let choices = fixture.canvas.with_ui(|ui| ui.taskbar_monitor_options.clone());
+        assert_eq!(choices, vec![
+            crate::settings::TaskbarMonitor::All,
+            crate::settings::TaskbarMonitor::Primary,
+            crate::settings::TaskbarMonitor::Display(r"\\?\DISPLAY#SAM0001#4&123#{mon}".into()),
+        ]);
     }
 }

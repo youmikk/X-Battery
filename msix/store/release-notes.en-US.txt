@@ -1,6 +1,6 @@
-1.5.14
+1.5.15
 
-- Add multi-monitor support for the taskbar battery strip, allowing display on the primary monitor, a specific secondary monitor, or all monitors.
+- Add multi-monitor support for the taskbar battery strip across all monitors, main monitor only, or a specific secondary display, with accurate Windows 11 secondary clock avoidance and StartAllBack compatibility.
 - Fix an overlap between the left-docked taskbar battery strip and the Windows 11 Widgets button.
 - Add remaining battery life and time-to-full estimates directly below the battery percentage in the tray quick-view popup.
 - Fix the tray device indicator still appearing in the popup and device settings when the tray icon is set to the app icon.

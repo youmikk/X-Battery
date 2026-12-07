@@ -9,8 +9,13 @@ use core::ffi::c_void;
 mod render;
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     ptr,
-    sync::atomic::{AtomicU32, AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicU32, AtomicUsize, Ordering},
+        Condvar, Mutex, OnceLock,
+    },
+    time::Duration,
 };
 
 const CLASS_NAME: &str = "RBatteryTaskbarStrip";
@@ -109,6 +114,35 @@ static CLICK_MESSAGE: AtomicU32 = AtomicU32::new(0);
 static CLASS_REGISTERED: AtomicU32 = AtomicU32::new(0);
 static REPAINT_REQUESTED: AtomicU32 = AtomicU32::new(0);
 static HOVERED: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MonitorOption {
+    pub id: String,
+    pub label: String,
+}
+
+const EDD_GET_DEVICE_INTERFACE_NAME: u32 = 0x0000_0001;
+const MONITOR_DEFAULTTONULL: u32 = 0;
+const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
+
+#[repr(C)]
+struct MonitorInfoExW {
+    cb_size: u32,
+    rc_monitor: Rect,
+    rc_work: Rect,
+    flags: u32,
+    sz_device: [u16; 32],
+}
+
+#[repr(C)]
+struct DisplayDeviceW {
+    cb: u32,
+    device_name: [u16; 32],
+    device_string: [u16; 128],
+    state_flags: u32,
+    device_id: [u16; 128],
+    device_key: [u16; 128],
+}
 
 #[repr(C)]
 struct TrackMouseEventInfo {
@@ -225,6 +259,13 @@ extern "system" {
         blend: *const BlendFunction,
         flags: u32,
     ) -> i32;
+    fn MonitorFromPoint(point: Point, flags: u32) -> Handle;
+    fn EnumDisplayDevicesW(
+        device: *const u16,
+        dev_num: u32,
+        display_device: *mut DisplayDeviceW,
+        flags: u32,
+    ) -> i32;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,13 +286,6 @@ pub struct StripItem {
     pub charging: bool,
     pub kind: crate::tray_prefs::TrayKind,
     pub low_threshold: u8,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct TaskbarHost {
-    hwnd: Handle,
-    is_primary: bool,
-    device: String,
 }
 
 struct StripInstance {
@@ -343,13 +377,15 @@ impl StripInstance {
         {
             return false;
         }
-        let dpi = unsafe { GetDpiForWindow(taskbar) };
-        let scale = (if dpi == 0 { 96 } else { dpi }) as f32 / 96.0;
-        let Some((_, tray_rect)) = resolve_taskbar_anchor(taskbar, self.is_primary, bar, scale)
-        else {
-            return false;
-        };
-        horizontal_taskbar_supported(bar, tray_rect)
+        if self.is_primary {
+            let tray = find_tray_notify(taskbar);
+            let mut tray_rect = Rect::default();
+            !tray.is_null()
+                && unsafe { GetWindowRect(tray, &mut tray_rect) } != 0
+                && horizontal_taskbar_supported(bar, tray_rect)
+        } else {
+            bar.right > bar.left && bar.bottom > bar.top
+        }
     }
 
     fn destroy(&mut self) {
@@ -398,11 +434,11 @@ impl StripInstance {
             self.request_hide(was_visible);
             return;
         }
-        let Some((tray, tray_rect)) = resolve_taskbar_anchor(taskbar, self.is_primary, bar, scale)
-        else {
+        let Some(tray_rect) = detect_tray_rect(taskbar, bar, self.is_primary, scale) else {
             self.request_hide(was_visible);
             return;
         };
+        let tray = find_tray_notify(taskbar);
         if !horizontal_taskbar_exposed(bar, tray_rect, monitor_info.rc_monitor) {
             self.request_hide(was_visible);
             return;
@@ -770,8 +806,24 @@ impl TaskbarWidget {
     }
 
     fn ensure_windows(&self) {
+        let primary_raw = unsafe {
+            crate::win32::FindWindowW(crate::win32::to_wide("Shell_TrayWnd").as_ptr(), ptr::null())
+        };
+        let primary = (!primary_raw.is_null() && !find_tray_notify(primary_raw).is_null())
+            .then_some(primary_raw as usize);
+        let secondaries: Vec<(usize, String)> = secondary_taskbar_handles()
+            .into_iter()
+            .map(|h| (h as usize, monitor_id_for_bar(h)))
+            .collect();
         let target = self.monitor.borrow().clone();
-        let desired = select_taskbar_hosts(discover_taskbar_hosts(), &target);
+        let (desired, _) = select_target_bars(&target, primary, &secondaries);
+        if desired.is_empty() && primary_raw.is_null() {
+            crate::diagnostics::event_once(
+                "taskbar_widget_unavailable",
+                "Shell_TrayWnd or TrayNotifyWnd was not found",
+            );
+        }
+
         let mut instances = self.instances.borrow_mut();
 
         // 先移除不再匹配或已失效的实例。
@@ -780,11 +832,9 @@ impl TaskbarWidget {
                 && unsafe { IsWindow(inst.hwnd) } != 0
                 && !inst.taskbar.is_null()
                 && unsafe { IsWindow(inst.taskbar) } != 0
-                && unsafe { GetParent(inst.hwnd) } == inst.taskbar;
-            let wanted = desired
-                .iter()
-                .any(|host| host.hwnd == inst.taskbar && host.is_primary == inst.is_primary);
-            if alive && wanted {
+                && unsafe { GetParent(inst.hwnd) } == inst.taskbar
+                && desired.contains(&(inst.taskbar as usize));
+            if alive {
                 true
             } else {
                 inst.destroy();
@@ -793,41 +843,30 @@ impl TaskbarWidget {
         });
 
         // 为新出现的目标任务栏创建子窗口。
-        for host in desired {
-            if instances.iter().any(|inst| inst.taskbar == host.hwnd) {
+        for bar_id in desired {
+            let bar = bar_id as Handle;
+            if instances.iter().any(|inst| inst.taskbar == bar) {
                 continue;
             }
-            if host.is_primary
-                && unsafe {
-                    FindWindowExW(
-                        host.hwnd,
-                        ptr::null_mut(),
-                        crate::win32::to_wide("TrayNotifyWnd").as_ptr(),
-                        ptr::null(),
-                    )
-                }
-                .is_null()
-            {
-                crate::diagnostics::event_once(
-                    "taskbar_widget_unavailable",
-                    "Shell_TrayWnd or TrayNotifyWnd was not found",
-                );
-                continue;
-            }
-            let hwnd = create_strip_window(host.hwnd);
+            let is_primary = Some(bar_id) == primary;
+            let hwnd = create_strip_window(bar);
             if hwnd.is_null() {
                 continue;
             }
             crate::win32::disable_window_ime(hwnd);
-            instances.push(StripInstance::new(hwnd, host.hwnd, host.is_primary));
+            instances.push(StripInstance::new(hwnd, bar, is_primary));
         }
 
-        if instances.is_empty() && matches!(target, crate::settings::TaskbarMonitor::Primary) {
-            crate::diagnostics::event_once(
-                "taskbar_widget_unavailable",
-                "Shell_TrayWnd or TrayNotifyWnd was not found",
-            );
-        }
+        let secondary_xaml: Vec<usize> = instances
+            .iter()
+            .filter(|s| {
+                !s.is_primary
+                    && find_tray_notify(s.taskbar).is_null()
+                    && has_win11_xaml_taskbar(s.taskbar)
+            })
+            .map(|s| s.taskbar as usize)
+            .collect();
+        update_uia_targets(secondary_xaml);
     }
 
     fn paint_and_position(&self) {
@@ -842,6 +881,7 @@ impl TaskbarWidget {
     }
 
     fn destroy(&self) {
+        update_uia_targets(Vec::new());
         let mut instances = self.instances.borrow_mut();
         for inst in instances.iter_mut() {
             inst.destroy();
@@ -851,145 +891,422 @@ impl TaskbarWidget {
     }
 }
 
-/// 枚举当前系统中的所有主屏（`Shell_TrayWnd`）与副屏（`Shell_SecondaryTrayWnd`）任务栏窗口。
-fn discover_taskbar_hosts() -> Vec<TaskbarHost> {
-    unsafe extern "system" fn enum_proc(hwnd: Handle, lparam: isize) -> i32 {
-        let list = unsafe { &mut *(lparam as *mut Vec<TaskbarHost>) };
-        let class = window_class_name(hwnd);
-        let is_primary = if class.eq_ignore_ascii_case("Shell_TrayWnd") {
-            true
-        } else if class.eq_ignore_ascii_case("Shell_SecondaryTrayWnd") {
-            false
-        } else {
-            return 1;
-        };
-        let monitor = unsafe { crate::win32::MonitorFromWindow(hwnd, 2) };
-        let device = crate::win32::monitor_info_ex(monitor)
-            .map(|(_, dev)| dev)
-            .unwrap_or_default();
-        list.push(TaskbarHost {
-            hwnd,
-            is_primary,
-            device,
-        });
-        1
-    }
-
-    let mut hosts: Vec<TaskbarHost> = Vec::new();
-    let ptr = (&mut hosts as *mut Vec<TaskbarHost>) as isize;
+fn find_tray_notify(taskbar: Handle) -> Handle {
     unsafe {
-        EnumWindows(enum_proc, ptr);
-    }
-    hosts.sort_by(|a, b| {
-        b.is_primary
-            .cmp(&a.is_primary)
-            .then_with(|| a.device.cmp(&b.device))
-    });
-    hosts
-}
-
-/// 按用户配置的显示器目标筛选应挂载电量条的任务栏宿主。
-fn select_taskbar_hosts(
-    hosts: Vec<TaskbarHost>,
-    target: &crate::settings::TaskbarMonitor,
-) -> Vec<TaskbarHost> {
-    match target {
-        crate::settings::TaskbarMonitor::Primary => {
-            hosts.into_iter().filter(|h| h.is_primary).collect()
-        }
-        crate::settings::TaskbarMonitor::All => hosts,
-        crate::settings::TaskbarMonitor::Display(device) => hosts
-            .into_iter()
-            .filter(|h| !h.device.is_empty() && h.device.eq_ignore_ascii_case(device))
-            .collect(),
+        FindWindowExW(
+            taskbar,
+            ptr::null_mut(),
+            crate::win32::to_wide("TrayNotifyWnd").as_ptr(),
+            ptr::null(),
+        )
     }
 }
 
-/// 在副屏任务栏内寻找右侧时钟子窗口（Windows 10 为 `ClockButton` / `TrayClockWClass`）。
-fn find_secondary_clock(taskbar: Handle, bar: Rect) -> Option<(Handle, Rect)> {
-    struct Search {
-        bar: Rect,
-        found: Option<(Handle, Rect)>,
-    }
-
-    unsafe extern "system" fn enum_child(hwnd: Handle, lparam: isize) -> i32 {
-        let ctx = unsafe { &mut *(lparam as *mut Search) };
-        if unsafe { IsWindowVisible(hwnd) } == 0 {
-            return 1;
-        }
-        let class = window_class_name(hwnd);
-        if !class.eq_ignore_ascii_case("ClockButton")
-            && !class.eq_ignore_ascii_case("TrayClockWClass")
-        {
-            return 1;
-        }
-        let mut rect = Rect::default();
-        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
-            return 1;
-        }
-        let w = rect.right - rect.left;
-        let bar_w = ctx.bar.right - ctx.bar.left;
-        if w >= 24 && w <= bar_w / 3 && rect.right >= ctx.bar.right - 24 && rect.left > ctx.bar.left {
-            ctx.found = Some((hwnd, rect));
-            return 0;
-        }
-        1
-    }
-
-    let mut search = Search { bar, found: None };
-    let ptr = (&mut search as *mut Search) as isize;
-    unsafe {
-        EnumChildWindows(taskbar, enum_child, ptr);
-    }
-    search.found
-}
-
-/// 计算副屏任务栏右侧锚点矩形：优先使用实测时钟区，否则为 Win11 XAML 副屏时钟预留安全边距。
-fn secondary_taskbar_tray_anchor(bar: Rect, scale: f32, clock_rect: Option<Rect>) -> Rect {
-    if let Some(clock) = clock_rect {
-        if horizontal_taskbar_supported(bar, clock) {
-            return clock;
-        }
-    }
-    let reserve = (scale * 92.0).round().max(48.0) as i32;
-    let left = (bar.right - reserve).max(bar.left + 1);
-    Rect::new(left, bar.top, bar.right, bar.bottom)
-}
-
-/// 解析目标任务栏的右侧停靠锚点（主屏使用 `TrayNotifyWnd`，副屏使用时钟或安全边距）。
-fn resolve_taskbar_anchor(
-    taskbar: Handle,
-    is_primary: bool,
-    bar: Rect,
-    scale: f32,
-) -> Option<(Handle, Rect)> {
-    if is_primary {
-        let tray = unsafe {
-            FindWindowExW(
-                taskbar,
-                ptr::null_mut(),
-                crate::win32::to_wide("TrayNotifyWnd").as_ptr(),
-                ptr::null(),
-            )
-        };
-        if tray.is_null() {
-            return None;
-        }
+/// 识别目标任务栏的右侧时钟/通知区边界：
+/// - 主屏或 StartAllBack 副屏：读取 `TrayNotifyWnd`
+/// - Win10 副屏：读取 `ClockButton` / 资讯控件
+/// - Win11 XAML 副屏：复用后台独立 `IUIAutomation` 线程实测的 `SystemTrayIcon` 边界
+fn detect_tray_rect(taskbar: Handle, bar: Rect, is_primary: bool, scale: f32) -> Option<Rect> {
+    let tray = find_tray_notify(taskbar);
+    if !tray.is_null() {
         let mut tray_rect = Rect::default();
-        if unsafe { GetWindowRect(tray, &mut tray_rect) } == 0 {
+        if unsafe { GetWindowRect(tray, &mut tray_rect) } != 0
+            && (is_primary || unsafe { IsWindowVisible(tray) } != 0)
+            && horizontal_taskbar_supported(bar, tray_rect)
+        {
+            return Some(tray_rect);
+        }
+        if is_primary {
             return None;
         }
-        return Some((tray, tray_rect));
+    } else if is_primary {
+        return None;
     }
-    let clock = find_secondary_clock(taskbar, bar);
-    let (clock_hwnd, clock_rect) = match clock {
-        Some((h, r)) => (h, Some(r)),
-        None => (ptr::null_mut(), None),
+
+    let edge_margin = (scale * 8.0).round() as i32;
+    if !has_win11_xaml_taskbar(taskbar) {
+        let mut right = bar.right - edge_margin;
+        for cls in ["ClockButton", "TrayClockWClass", "ShellFeedsTaskbarViewWindow", "DynamicContent2"] {
+            let child = unsafe {
+                FindWindowExW(
+                    taskbar,
+                    ptr::null_mut(),
+                    crate::win32::to_wide(cls).as_ptr(),
+                    ptr::null(),
+                )
+            };
+            let mut r = Rect::default();
+            if !child.is_null()
+                && unsafe { IsWindowVisible(child) } != 0
+                && unsafe { GetWindowRect(child, &mut r) } != 0
+                && r.left > bar.left
+                && r.right <= bar.right + 16
+                && r.right > r.left
+                && r.left < right
+            {
+                right = r.left;
+            }
+        }
+        return Some(Rect::new(right, bar.top, bar.right, bar.bottom));
+    }
+
+    let span = uia_span_for(taskbar as usize)?;
+    if !span.measured {
+        return None;
+    }
+    let right = span
+        .clock_left
+        .filter(|&left| left > bar.left && left <= bar.right)
+        .unwrap_or(bar.right - edge_margin);
+    Some(Rect::new(right, bar.top, bar.right, bar.bottom))
+}
+
+// ---- 多显示器硬件标识与 Win11 副屏时钟后台 UIA 实测 ----
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SecondarySpan {
+    measured: bool,
+    clock_left: Option<i32>,
+}
+
+#[derive(Default)]
+struct UiaState {
+    targets: Vec<usize>,
+    spans: HashMap<usize, SecondarySpan>,
+    dirty: bool,
+}
+
+fn uia_hub() -> &'static (Mutex<UiaState>, Condvar) {
+    static HUB: OnceLock<(Mutex<UiaState>, Condvar)> = OnceLock::new();
+    HUB.get_or_init(|| (Mutex::new(UiaState::default()), Condvar::new()))
+}
+
+fn start_uia_thread_once() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        let _ = std::thread::Builder::new()
+            .name("x-battery-taskbar-uia".into())
+            .spawn(uia_worker_loop);
+    });
+}
+
+fn update_uia_targets(targets: Vec<usize>) {
+    if targets.is_empty() && uia_hub().0.lock().is_ok_and(|g| g.targets.is_empty()) {
+        return;
+    }
+    if !targets.is_empty() {
+        start_uia_thread_once();
+    }
+    if let Ok(mut state) = uia_hub().0.lock() {
+        let changed = state.targets != targets;
+        state.targets = targets.clone();
+        state.spans.retain(|k, _| targets.contains(k));
+        if changed && !state.targets.is_empty() {
+            state.dirty = true;
+            uia_hub().1.notify_all();
+        }
+    }
+}
+
+fn uia_span_for(bar: usize) -> Option<SecondarySpan> {
+    let state = uia_hub().0.lock().ok()?;
+    state.spans.get(&bar).copied()
+}
+
+fn uia_worker_loop() {
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
-    Some((
-        clock_hwnd,
-        secondary_taskbar_tray_anchor(bar, scale, clock_rect),
-    ))
+    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
+
+    struct ComGuard;
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() };
+        }
+    }
+    let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+    let _guard = com_ok.then_some(ComGuard);
+    let uia: Option<IUIAutomation> = if com_ok {
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok()
+    } else {
+        None
+    };
+
+    let (lock, cv) = uia_hub();
+    loop {
+        let targets = {
+            let mut state = match lock.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            while state.targets.is_empty() {
+                state = match cv.wait(state) {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+            }
+            if !state.dirty {
+                let (next, _) = match cv.wait_timeout(state, Duration::from_secs(3)) {
+                    Ok(res) => res,
+                    Err(p) => p.into_inner(),
+                };
+                state = next;
+            }
+            state.dirty = false;
+            state.targets.clone()
+        };
+        if targets.is_empty() {
+            continue;
+        }
+        let mut updates = Vec::with_capacity(targets.len());
+        for bar in targets {
+            let span = measure_secondary_clock(uia.as_ref(), bar as Handle);
+            updates.push((bar, span));
+        }
+        let mut notify_repaint = false;
+        if let Ok(mut state) = lock.lock() {
+            for (bar, span) in updates {
+                if state.targets.contains(&bar) {
+                    let prev = state.spans.insert(bar, span);
+                    if prev != Some(span) {
+                        notify_repaint = true;
+                    }
+                }
+            }
+        }
+        if notify_repaint {
+            request_hover_repaint();
+        }
+    }
+}
+
+fn measure_secondary_clock(
+    uia: Option<&windows::Win32::UI::Accessibility::IUIAutomation>,
+    bar: Handle,
+) -> SecondarySpan {
+    use windows::core::BSTR;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::{TreeScope_Descendants, UIA_AutomationIdPropertyId};
+
+    let mut br = Rect::default();
+    if unsafe { GetWindowRect(bar, &mut br) } == 0 || br.right <= br.left {
+        return SecondarySpan {
+            measured: false,
+            clock_left: None,
+        };
+    }
+    let Some(uia) = uia else {
+        return SecondarySpan {
+            measured: true,
+            clock_left: None,
+        };
+    };
+    let Ok(root) = (unsafe { uia.ElementFromHandle(HWND(bar)) }) else {
+        return SecondarySpan {
+            measured: false,
+            clock_left: None,
+        };
+    };
+    let prop = VARIANT::from(BSTR::from("SystemTrayIcon"));
+    let Ok(cond) = (unsafe { uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &prop) }) else {
+        return SecondarySpan {
+            measured: true,
+            clock_left: None,
+        };
+    };
+    let mut clock_left: Option<i32> = None;
+    if let Ok(all) = unsafe { root.FindAll(TreeScope_Descendants, &cond) } {
+        let len = unsafe { all.Length() }.unwrap_or(0);
+        for i in 0..len {
+            if let Ok(el) = unsafe { all.GetElement(i) } {
+                if let Ok(r) = unsafe { el.CurrentBoundingRectangle() } {
+                    if r.right > r.left && r.left >= br.left && r.right <= br.right + 16 {
+                        clock_left = Some(clock_left.map_or(r.left, |cur| cur.min(r.left)));
+                    }
+                }
+            }
+        }
+    }
+    SecondarySpan {
+        measured: true,
+        clock_left,
+    }
+}
+
+fn wide_to_string(buf: &[u16]) -> String {
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end])
+}
+
+fn secondary_taskbar_handles() -> Vec<Handle> {
+    let mut out = Vec::new();
+    let cls = crate::win32::to_wide("Shell_SecondaryTrayWnd");
+    let mut after = ptr::null_mut();
+    loop {
+        let bar = unsafe { FindWindowExW(ptr::null_mut(), after, cls.as_ptr(), ptr::null()) };
+        if bar.is_null() {
+            break;
+        }
+        if unsafe { IsWindowVisible(bar) } != 0 {
+            out.push(bar);
+        }
+        after = bar;
+    }
+    out
+}
+
+fn monitor_id_for_bar(bar: Handle) -> String {
+    let mon = unsafe { crate::win32::MonitorFromWindow(bar, MONITOR_DEFAULTTONULL) };
+    if mon.is_null() {
+        return String::new();
+    }
+    let mut mi: MonitorInfoExW = unsafe { core::mem::zeroed() };
+    mi.cb_size = core::mem::size_of::<MonitorInfoExW>() as u32;
+    if unsafe {
+        crate::win32::GetMonitorInfoW(mon, (&mut mi as *mut MonitorInfoExW).cast())
+    } == 0
+    {
+        return String::new();
+    }
+    let mut dd: DisplayDeviceW = unsafe { core::mem::zeroed() };
+    dd.cb = core::mem::size_of::<DisplayDeviceW>() as u32;
+    if unsafe {
+        EnumDisplayDevicesW(
+            mi.sz_device.as_ptr(),
+            0,
+            &mut dd,
+            EDD_GET_DEVICE_INTERFACE_NAME,
+        )
+    } != 0
+    {
+        let id = wide_to_string(&dd.device_id);
+        if !id.is_empty() {
+            return id;
+        }
+    }
+    wide_to_string(&mi.sz_device)
+}
+
+fn monitor_label_for_bar(bar: Handle) -> String {
+    let mon = unsafe { crate::win32::MonitorFromWindow(bar, MONITOR_DEFAULTTONULL) };
+    let mut mi: MonitorInfoExW = unsafe { core::mem::zeroed() };
+    mi.cb_size = core::mem::size_of::<MonitorInfoExW>() as u32;
+    if mon.is_null()
+        || unsafe { crate::win32::GetMonitorInfoW(mon, (&mut mi as *mut MonitorInfoExW).cast()) } == 0
+    {
+        return crate::ui::feedback::text("其他显示器", "Other monitor").to_string();
+    }
+    let dev = wide_to_string(&mi.sz_device);
+    let mut label = if let Some(idx) = dev.find("DISPLAY") {
+        let num = &dev[idx + 7..];
+        if crate::i18n::english() {
+            format!("Display {num}")
+        } else {
+            format!("显示器 {num}")
+        }
+    } else {
+        crate::ui::feedback::text("其他显示器", "Other monitor").to_string()
+    };
+    let primary_mon = unsafe { MonitorFromPoint(Point { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+    let mut pm: MonitorInfoExW = unsafe { core::mem::zeroed() };
+    pm.cb_size = core::mem::size_of::<MonitorInfoExW>() as u32;
+    if !primary_mon.is_null()
+        && unsafe {
+            crate::win32::GetMonitorInfoW(primary_mon, (&mut pm as *mut MonitorInfoExW).cast())
+        } != 0
+    {
+        let dx = (mi.rc_monitor.left + mi.rc_monitor.right - pm.rc_monitor.left - pm.rc_monitor.right) / 2;
+        let dy = (mi.rc_monitor.top + mi.rc_monitor.bottom - pm.rc_monitor.top - pm.rc_monitor.bottom) / 2;
+        let side = if dx.abs() >= dy.abs() {
+            if dx < 0 {
+                crate::ui::feedback::text("左侧", "left")
+            } else {
+                crate::ui::feedback::text("右侧", "right")
+            }
+        } else if dy < 0 {
+            crate::ui::feedback::text("上方", "above")
+        } else {
+            crate::ui::feedback::text("下方", "below")
+        };
+        if crate::i18n::english() {
+            label.push_str(&format!(" ({side})"));
+        } else {
+            label.push_str(&format!("（{side}）"));
+        }
+    }
+    label
+}
+
+pub fn available_secondary_monitors() -> Vec<MonitorOption> {
+    let mut out: Vec<MonitorOption> = secondary_taskbar_handles()
+        .into_iter()
+        .filter_map(|bar| {
+            let id = monitor_id_for_bar(bar);
+            (!id.is_empty()).then(|| MonitorOption {
+                id,
+                label: monitor_label_for_bar(bar),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.id.cmp(&b.id)));
+    out
+}
+
+fn monitor_model(id: &str) -> Option<&str> {
+    let start = id.find("DISPLAY#")? + 8;
+    let rest = &id[start..];
+    let end = rest.find('#')?;
+    (end > 0).then_some(&rest[..end])
+}
+
+pub fn match_monitor_index(ids: &[String], target: &str) -> Option<usize> {
+    if let Some(pos) = ids.iter().position(|id| id.eq_ignore_ascii_case(target)) {
+        return Some(pos);
+    }
+    let model = monitor_model(target)?;
+    let mut found: Option<usize> = None;
+    for (i, id) in ids.iter().enumerate() {
+        if monitor_model(id) == Some(model) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(i);
+        }
+    }
+    found
+}
+
+pub fn find_monitor_option<'a>(
+    monitors: &'a [MonitorOption],
+    target: &str,
+) -> Option<&'a MonitorOption> {
+    let ids: Vec<String> = monitors.iter().map(|m| m.id.clone()).collect();
+    match_monitor_index(&ids, target).map(|i| &monitors[i])
+}
+
+fn select_target_bars(
+    monitor: &crate::settings::TaskbarMonitor,
+    primary: Option<usize>,
+    secondaries: &[(usize, String)],
+) -> (Vec<usize>, bool) {
+    match monitor {
+        crate::settings::TaskbarMonitor::Primary => (primary.into_iter().collect(), false),
+        crate::settings::TaskbarMonitor::All => {
+            let mut out: Vec<usize> = primary.into_iter().collect();
+            out.extend(secondaries.iter().map(|(h, _)| *h));
+            (out, false)
+        }
+        crate::settings::TaskbarMonitor::Display(id) => {
+            let ids: Vec<String> = secondaries.iter().map(|(_, s)| s.clone()).collect();
+            if let Some(idx) = match_monitor_index(&ids, id) {
+                (vec![secondaries[idx].0], false)
+            } else {
+                (primary.into_iter().collect(), !id.is_empty())
+            }
+        }
+    }
 }
 
 fn create_strip_window(taskbar: Handle) -> Handle {
@@ -1777,65 +2094,60 @@ mod tests {
     }
 
     #[test]
-    fn select_taskbar_hosts_filters_primary_all_and_specific_display() {
+    fn multi_monitor_selection_targets_main_all_or_specific_display_with_fallback() {
         use crate::settings::TaskbarMonitor;
-        let hosts = vec![
-            TaskbarHost {
-                hwnd: 1usize as Handle,
-                is_primary: true,
-                device: r"\\.\DISPLAY1".into(),
-            },
-            TaskbarHost {
-                hwnd: 2usize as Handle,
-                is_primary: false,
-                device: r"\\.\DISPLAY2".into(),
-            },
-            TaskbarHost {
-                hwnd: 3usize as Handle,
-                is_primary: false,
-                device: r"\\.\DISPLAY3".into(),
-            },
+        let primary = Some(100usize);
+        let sec_left = (200usize, r"\\?\DISPLAY#AUO7EAD#4&111#0001".to_string());
+        let sec_right = (300usize, r"\\?\DISPLAY#DELA1B2#4&222#0002".to_string());
+        let secondaries = [sec_left.clone(), sec_right.clone()];
+
+        assert_eq!(
+            select_target_bars(&TaskbarMonitor::Primary, primary, &secondaries),
+            (vec![100], false)
+        );
+        assert_eq!(
+            select_target_bars(&TaskbarMonitor::All, primary, &secondaries),
+            (vec![100, 200, 300], false)
+        );
+        // 精确硬件设备接口匹配仅选中对应副屏任务栏。
+        assert_eq!(
+            select_target_bars(
+                &TaskbarMonitor::Display(sec_left.1.clone()),
+                primary,
+                &secondaries,
+            ),
+            (vec![200], false)
+        );
+        // 显卡独显直连切换导致实例段变化时，唯一显示器型号兜底匹配。
+        assert_eq!(
+            select_target_bars(
+                &TaskbarMonitor::Display(r"\\?\DISPLAY#DELA1B2#5&999#0002".into()),
+                primary,
+                &secondaries,
+            ),
+            (vec![300], false)
+        );
+        // 存在两台同型号显示器时不误猜，安全回退到主屏。
+        let dup_secondaries = [
+            (200usize, r"\\?\DISPLAY#SAM0001#4&111#0001".to_string()),
+            (300usize, r"\\?\DISPLAY#SAM0001#4&222#0002".to_string()),
         ];
-
-        let primary = select_taskbar_hosts(hosts.clone(), &TaskbarMonitor::Primary);
-        assert_eq!(primary.len(), 1);
-        assert!(primary[0].is_primary);
-
-        let all = select_taskbar_hosts(hosts.clone(), &TaskbarMonitor::All);
-        assert_eq!(all.len(), 3);
-
-        let secondary = select_taskbar_hosts(
-            hosts.clone(),
-            &TaskbarMonitor::Display(r"\\.\display2".into()),
-        );
-        assert_eq!(secondary.len(), 1);
-        assert_eq!(secondary[0].hwnd, 2usize as Handle);
-
-        let missing = select_taskbar_hosts(
-            hosts,
-            &TaskbarMonitor::Display(r"\\.\DISPLAY9".into()),
-        );
-        assert!(missing.is_empty());
-    }
-
-    #[test]
-    fn secondary_taskbar_anchor_prefers_clock_or_reserves_win11_clock_margin() {
-        let bar = Rect::new(1920, 1032, 3840, 1080);
-        // 检测到副屏时钟子窗口时直接使用其矩形作为右侧锚点。
-        let clock = Rect::new(3740, 1032, 3840, 1080);
-        assert_eq!(secondary_taskbar_tray_anchor(bar, 1.0, Some(clock)), clock);
-
-        // Win11 XAML 副屏无独立时钟句柄时，在右侧预留缩放后的时钟安全边距。
-        let synth = secondary_taskbar_tray_anchor(bar, 1.0, None);
-        assert_eq!(synth, Rect::new(3840 - 92, 1032, 3840, 1080));
-        assert!(horizontal_taskbar_supported(bar, synth));
         assert_eq!(
-            place_strip(bar, synth, 120, 1.0, crate::settings::TaskbarPosition::Right, &[]),
-            Some(3840 - 92 - 120 - 2)
+            select_target_bars(
+                &TaskbarMonitor::Display(r"\\?\DISPLAY#SAM0001#5&999#0003".into()),
+                primary,
+                &dup_secondaries,
+            ),
+            (vec![100], true)
         );
+        // 所选副屏断开时回退显示于主屏，避免丢失任务栏入口。
         assert_eq!(
-            place_strip(bar, synth, 120, 1.0, crate::settings::TaskbarPosition::Left, &[]),
-            Some(1920 + 10)
+            select_target_bars(
+                &TaskbarMonitor::Display(r"\\?\DISPLAY#MISSING#4&111#0001".into()),
+                primary,
+                &secondaries,
+            ),
+            (vec![100], true)
         );
     }
 

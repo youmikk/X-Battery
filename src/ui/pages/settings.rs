@@ -145,7 +145,7 @@ fn settings_general(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     }
     c.y = card.bottom();
 
-    // 仅微软商店打包版展示自动检查更新与通知开关；关闭后仍可在“关于”页手动检查。
+    // 商店版与绿色版均展示自动检查更新与通知开关；关闭后仍可在“关于”页手动检查。
     if d.store.phase != crate::store::Phase::Unsupported {
         c.h2(p, crate::tr!("应用更新"), false);
         let rows = 1 + usize::from(d.cfg.auto_check_updates);
@@ -153,11 +153,19 @@ fn settings_general(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
         let mut y = card.y;
         {
             let area = row_area(card, y);
+            let auto_desc = if d.store.portable {
+                crate::ui::feedback::text(
+                    "每天自动检查 GitHub Releases 新版本，关闭后仍可在“关于”页手动检查",
+                    "Check GitHub Releases daily; you can still check manually in About",
+                )
+            } else {
+                crate::tr!("每天自动检查微软商店新版本，关闭后仍可在“关于”页手动检查")
+            };
             let ctl = row_label(
                 p,
                 area,
                 crate::tr!("自动检查更新"),
-                Some(crate::tr!("每天自动检查微软商店新版本，关闭后仍可在“关于”页手动检查")),
+                Some(auto_desc),
                 40.0,
             );
             let sw = R::new(ctl.x + 4.0, ctl.cy() - 10.0, 40.0, 20.0);
@@ -170,11 +178,19 @@ fn settings_general(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
         }
         if d.cfg.auto_check_updates {
             let area = row_area(card, y);
+            let notify_desc = if d.store.portable {
+                crate::ui::feedback::text(
+                    "检测到新版本时发送系统通知，支持一键更新或稍后提醒",
+                    "Send a Windows notification when a new release is available",
+                )
+            } else {
+                crate::tr!("检测到新版本时发送系统通知，支持直接静默更新或稍后")
+            };
             let ctl = row_label(
                 p,
                 area,
                 crate::tr!("更新通知提醒"),
-                Some(crate::tr!("检测到新版本时发送系统通知，支持直接静默更新或稍后")),
+                Some(notify_desc),
                 40.0,
             );
             let sw = R::new(ctl.x + 4.0, ctl.cy() - 10.0, 40.0, 20.0);

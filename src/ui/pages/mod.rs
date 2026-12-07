@@ -832,7 +832,7 @@ fn drop_button(p: &mut Painter, ui: &mut Ui, r: R, drop: Drop, d: &Data) {
         .iter()
         .map(|(label, _)| p.measure(label, 12.5, true).0 + 32.0)
         .fold(r.w, f32::max)
-        .min(240.0);
+        .min(if drop == Drop::TaskbarMonitor { 280.0 } else { 240.0 });
     let width = if drop == Drop::TrayDevice {
         r.w
     } else {
@@ -845,7 +845,7 @@ fn drop_button(p: &mut Painter, ui: &mut Ui, r: R, drop: Drop, d: &Data) {
     // 记下这个下拉框的位置，弹层要贴着它开
     if open {
         let menu_w = widest.max(160.0);
-        let menu_x = if drop == Drop::TrayDevice {
+        let menu_x = if matches!(drop, Drop::TrayDevice | Drop::TaskbarMonitor) {
             r.right() - menu_w
         } else {
             r.x
@@ -905,7 +905,7 @@ fn draw_drop(p: &mut Painter, ui: &mut Ui, d: &Data, drop: Drop, view_h: f32) {
     if drop == Drop::TrayDevice {
         ui.tray_device_keys = d.readings.iter().map(|r| r.key.clone()).collect();
     } else if drop == Drop::TaskbarMonitor {
-        ui.taskbar_monitor_options = super::dropdown::taskbar_monitor_choices()
+        ui.taskbar_monitor_options = super::dropdown::taskbar_monitor_entries(d)
             .into_iter()
             .map(|(_, monitor)| monitor)
             .collect();

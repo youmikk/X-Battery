@@ -2356,6 +2356,7 @@ pub fn run(
         lock_shared(&shared).replace_mock_readings(readings);
     }
     let signal = Arc::new(Signal::new(cfg.refresh_interval_sec));
+    crate::notifications::init_portable_identity();
     let store_updates = Rc::new(StoreUpdates::new(hwnd));
     let initial_feedback_open =
         open_feedback.or_else(|| store_updates.controller.consume_pending_action());
@@ -2458,6 +2459,7 @@ pub fn run(
                 basic: snapshot.record.as_ref().and_then(|record| record.basic.as_ref()),
                 store: store_p.view(),
                 feedback_unread: snapshot.feedback_unread,
+                taskbar_monitors: crate::taskbar_widget::available_secondary_monitors(),
             };
             canvas::draw_frame(inner, fonts, ui, args, &theme, &data)
         }));
@@ -2933,11 +2935,14 @@ pub fn run(
                         && crate::notifications::supported()
                         && store_min.controller.take_notification(main_active)
                     {
+                        let latest_version = store_min.view().latest_version;
                         std::thread::spawn(move || {
                             let res = if mandatory {
                                 crate::notifications::show_mandatory_update_available()
                             } else {
-                                crate::notifications::show_update_available()
+                                crate::notifications::show_update_available(
+                                    latest_version.as_deref(),
+                                )
                             };
                             if let Err(error) = res {
                                 crate::diagnostics::event_once("store_update_notification_failed", &error);

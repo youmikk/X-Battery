@@ -188,7 +188,31 @@ pub fn drop_current(drop: Drop, d: &Data) -> String {
                 }
             }
         }
-        Drop::TaskbarMonitor => taskbar_monitor_label(&d.cfg.taskbar_widget_monitor),
+        Drop::TaskbarMonitor => match &d.cfg.taskbar_widget_monitor {
+            crate::settings::TaskbarMonitor::All => {
+                crate::ui::feedback::text("所有显示器", "All monitors").to_string()
+            }
+            crate::settings::TaskbarMonitor::Primary => {
+                crate::ui::feedback::text("仅主显示器", "Main monitor only").to_string()
+            }
+            crate::settings::TaskbarMonitor::Display(id) => {
+                if let Some(m) =
+                    crate::taskbar_widget::find_monitor_option(&d.taskbar_monitors, id)
+                {
+                    if crate::i18n::english() {
+                        format!("{} only", m.label)
+                    } else {
+                        format!("仅 {}", m.label)
+                    }
+                } else {
+                    crate::ui::feedback::text(
+                        "所选显示器（未连接，暂显示于主显示器）",
+                        "Chosen monitor (disconnected, shown on main)",
+                    )
+                    .to_string()
+                }
+            }
+        },
         Drop::TrayDevice => d
             .cfg
             .tray_device
@@ -263,13 +287,16 @@ pub fn drop_selected(drop: Drop, d: &Data) -> usize {
             .and_then(|r| d.cfg.device_low_threshold(&r.key))
             .map(usize::from)
             .unwrap_or(0),
-        Drop::TaskbarMonitor => {
-            let choices = taskbar_monitor_choices();
-            choices
-                .iter()
-                .position(|(_, m)| m == &d.cfg.taskbar_widget_monitor)
-                .unwrap_or(0)
-        }
+        Drop::TaskbarMonitor => match &d.cfg.taskbar_widget_monitor {
+            crate::settings::TaskbarMonitor::All => 0,
+            crate::settings::TaskbarMonitor::Primary => 1,
+            crate::settings::TaskbarMonitor::Display(id) => {
+                let ids: Vec<String> = d.taskbar_monitors.iter().map(|m| m.id.clone()).collect();
+                crate::taskbar_widget::match_monitor_index(&ids, id)
+                    .map(|i| i + 2)
+                    .unwrap_or(2 + d.taskbar_monitors.len())
+            }
+        },
         Drop::TrayDevice => d
             .readings
             .iter()
@@ -331,83 +358,47 @@ pub const BUTTON_TARGETS: [u16; 9] = [
     0x0000, 0x01F0, 0x01F1, 0x01F2, 0x01E4, 0x01E5, 0x01E6, 0x01E8, 0x01E9,
 ];
 
-/// 构建「任务栏电量条显示显示器」动态选项列表：主显示器、各副显示器、全部显示器。
-pub fn taskbar_monitor_choices() -> Vec<(String, crate::settings::TaskbarMonitor)> {
+/// 构建「任务栏电量条显示显示器」动态选项列表：所有显示器、仅主显示器、各副显示器。
+pub fn taskbar_monitor_entries(d: &Data) -> Vec<(String, crate::settings::TaskbarMonitor)> {
     use crate::settings::TaskbarMonitor;
-    let en = crate::i18n::english();
-    let mut items: Vec<(String, TaskbarMonitor)> = Vec::new();
-    items.push((
-        if en {
-            "Primary display".into()
+    let mut items = vec![
+        (
+            crate::ui::feedback::text("所有显示器", "All monitors").to_string(),
+            TaskbarMonitor::All,
+        ),
+        (
+            crate::ui::feedback::text("仅主显示器", "Main monitor only").to_string(),
+            TaskbarMonitor::Primary,
+        ),
+    ];
+    for m in &d.taskbar_monitors {
+        let label = if crate::i18n::english() {
+            format!("{} only", m.label)
         } else {
-            "主显示器".into()
-        },
-        TaskbarMonitor::Primary,
-    ));
-    let monitors = crate::win32::enumerate_monitors();
-    for (idx, mon) in monitors.iter().enumerate() {
-        if mon.primary {
-            continue;
-        }
-        let w = (mon.rect.right - mon.rect.left).max(0);
-        let h = (mon.rect.bottom - mon.rect.top).max(0);
-        let label = if en {
-            format!("Display {} ({w}×{h})", idx + 1)
-        } else {
-            format!("副显示器 {} ({w}×{h})", idx + 1)
+            format!("仅 {}", m.label)
         };
-        items.push((label, TaskbarMonitor::Display(mon.device.clone())));
+        items.push((label, TaskbarMonitor::Display(m.id.clone())));
     }
-    items.push((
-        if en {
-            "All displays".into()
-        } else {
-            "全部显示器".into()
-        },
-        TaskbarMonitor::All,
-    ));
+    if let TaskbarMonitor::Display(id) = &d.cfg.taskbar_widget_monitor {
+        if crate::taskbar_widget::find_monitor_option(&d.taskbar_monitors, id).is_none() {
+            items.push((
+                crate::ui::feedback::text(
+                    "所选显示器（未连接）",
+                    "Chosen monitor (disconnected)",
+                )
+                .to_string(),
+                TaskbarMonitor::Display(id.clone()),
+            ));
+        }
+    }
     items
-}
-
-fn taskbar_monitor_label(target: &crate::settings::TaskbarMonitor) -> String {
-    use crate::settings::TaskbarMonitor;
-    let en = crate::i18n::english();
-    match target {
-        TaskbarMonitor::Primary => {
-            if en {
-                "Primary display".into()
-            } else {
-                "主显示器".into()
-            }
-        }
-        TaskbarMonitor::All => {
-            if en {
-                "All displays".into()
-            } else {
-                "全部显示器".into()
-            }
-        }
-        TaskbarMonitor::Display(dev) => {
-            if let Some((label, _)) = taskbar_monitor_choices()
-                .into_iter()
-                .find(|(_, m)| matches!(m, TaskbarMonitor::Display(d) if d.eq_ignore_ascii_case(dev)))
-            {
-                return label;
-            }
-            if en {
-                format!("{dev} (disconnected)")
-            } else {
-                format!("{dev} (未连接)")
-            }
-        }
-    }
 }
 
 /// 某个下拉框的候选项（文字, 值）。
 pub fn options(drop: Drop, d: &Data) -> std::borrow::Cow<'static, [(String, usize)]> {
     if drop == Drop::TaskbarMonitor {
         return std::borrow::Cow::Owned(
-            taskbar_monitor_choices()
+            taskbar_monitor_entries(d)
                 .into_iter()
                 .enumerate()
                 .map(|(i, (label, _))| (label, i))

@@ -39,7 +39,7 @@ pub enum TaskbarMonitor {
     Primary,
     /// 所有启用了任务栏的显示器同时显示。
     All,
-    /// 指定某一块显示器（Windows 设备名，如 `\\.\DISPLAY2`）。
+    /// 指定某一块显示器（Windows 硬件设备接口 ID，如 `\\?\DISPLAY#AUO7EAD#...`）。
     Display(String),
 }
 
@@ -56,12 +56,12 @@ impl TaskbarMonitor {
         let trimmed = value.trim();
         if trimmed.is_empty()
             || trimmed.chars().any(char::is_control)
-            || trimmed.chars().count() > 64
+            || trimmed.chars().count() > 256
         {
             return None;
         }
         match trimmed.to_ascii_lowercase().as_str() {
-            "primary" => Some(Self::Primary),
+            "primary" | "main" => Some(Self::Primary),
             "all" => Some(Self::All),
             _ => Some(Self::Display(trimmed.to_string())),
         }
@@ -980,13 +980,18 @@ mod preset_tests {
         assert!(warnings.is_empty());
         assert_eq!(loaded.taskbar_widget_monitor, TaskbarMonitor::All);
 
-        cfg.taskbar_widget_monitor = TaskbarMonitor::Display(r"\\.\DISPLAY2".into());
+        cfg.taskbar_widget_monitor =
+            TaskbarMonitor::Display(r"\\?\DISPLAY#AUO7EAD#4&123#{id}".into());
         let (loaded, warnings) = Settings::parse_collect(&cfg.to_text());
         assert!(warnings.is_empty());
         assert_eq!(
             loaded.taskbar_widget_monitor,
-            TaskbarMonitor::Display(r"\\.\DISPLAY2".into())
+            TaskbarMonitor::Display(r"\\?\DISPLAY#AUO7EAD#4&123#{id}".into())
         );
+
+        let (main_alias, warnings) = Settings::parse_collect("taskbar_widget_monitor=main");
+        assert!(warnings.is_empty());
+        assert_eq!(main_alias.taskbar_widget_monitor, TaskbarMonitor::Primary);
 
         let (fallback, warnings) = Settings::parse_collect("taskbar_widget_monitor=");
         assert_eq!(fallback.taskbar_widget_monitor, TaskbarMonitor::Primary);
