@@ -63,6 +63,14 @@ fn update_toast_xml() -> &'static str {
     }
 }
 
+fn mandatory_update_toast_xml() -> &'static str {
+    if crate::i18n::english() {
+        "<toast><visual><binding template=\"ToastGeneric\"><text>Important update available</text><text>An important fix for X-Battery is ready in Microsoft Store. Update now to stay protected.</text></binding></visual><actions><action content=\"Update now\" arguments=\"xbattery-action://update-now\" activationType=\"protocol\"/></actions><audio silent=\"false\"/></toast>"
+    } else {
+        "<toast><visual><binding template=\"ToastGeneric\"><text>发现重要修复更新</text><text>X-Battery 在微软商店发布了重要修复更新，建议立即更新。</text></binding></visual><actions><action content=\"立即更新\" arguments=\"xbattery-action://update-now\" activationType=\"protocol\"/></actions><audio silent=\"false\"/></toast>"
+    }
+}
+
 fn feedback_reply_toast_xml(number: u64, device_name: &str) -> String {
     let name = escape_xml(device_name);
     let uri = feedback_action_uri(number);
@@ -101,11 +109,16 @@ fn full_notification(device_key: &str, device_name: &str) -> windows::core::Resu
     Ok(toast)
 }
 
-fn update_notification() -> windows::core::Result<ToastNotification> {
+fn update_notification(mandatory: bool) -> windows::core::Result<ToastNotification> {
     let document: XmlDocument = unsafe {
         windows::Win32::System::WinRT::RoActivateInstance(&HSTRING::from("Windows.Data.Xml.Dom.XmlDocument"))
     }?.cast()?;
-    document.LoadXml(&HSTRING::from(update_toast_xml()))?;
+    let xml = if mandatory {
+        mandatory_update_toast_xml()
+    } else {
+        update_toast_xml()
+    };
+    document.LoadXml(&HSTRING::from(xml))?;
     let toast = ToastNotification::CreateToastNotification(&document)?;
     toast.SetTag(&HSTRING::from("store-update"))?;
     toast.SetGroup(&HSTRING::from("app-update"))?;
@@ -155,7 +168,20 @@ pub fn show_update_available() -> Result<(), String> {
     }
     let _apartment = crate::winrt::Apartment::open()?;
     let result = (|| -> windows::core::Result<()> {
-        let toast = update_notification()?;
+        let toast = update_notification(false)?;
+        ToastNotificationManager::CreateToastNotifier()?.Show(&toast)
+    })();
+    result.map_err(|error| format!("显示系统通知失败：0x{:08X}", error.code().0 as u32))
+}
+
+/// 检测到微软商店重要强制更新且当前无法静默安装时发送系统 Toast 通知。
+pub fn show_mandatory_update_available() -> Result<(), String> {
+    if !supported() {
+        return Err("当前非微软商店版，暂不支持触发 Windows 更新系统通知".into());
+    }
+    let _apartment = crate::winrt::Apartment::open()?;
+    let result = (|| -> windows::core::Result<()> {
+        let toast = update_notification(true)?;
         ToastNotificationManager::CreateToastNotifier()?.Show(&toast)
     })();
     result.map_err(|error| format!("显示系统通知失败：0x{:08X}", error.code().0 as u32))
@@ -208,13 +234,18 @@ mod tests {
             let full_xml = full.Content().unwrap().GetXml().unwrap().to_string_lossy();
             assert!(full_xml.contains("&lt;"));
             assert!(full_xml.contains("100%"));
-            let update = update_notification().unwrap();
+            let update = update_notification(false).unwrap();
             assert_eq!(update.Tag().unwrap().to_string_lossy(), "store-update");
             assert_eq!(update.Group().unwrap().to_string_lossy(), "app-update");
             let update_xml = update.Content().unwrap().GetXml().unwrap().to_string_lossy();
             assert!(update_xml.contains("X-Battery"));
             assert!(update_xml.contains(UPDATE_ACTION_URI));
             assert!(update_xml.contains(DISMISS_ACTION_URI));
+            let mandatory = update_notification(true).unwrap();
+            let mandatory_xml = mandatory.Content().unwrap().GetXml().unwrap().to_string_lossy();
+            assert!(mandatory_xml.contains("X-Battery"));
+            assert!(mandatory_xml.contains(UPDATE_ACTION_URI));
+            assert!(!mandatory_xml.contains(DISMISS_ACTION_URI));
             let fb = feedback_reply_notification(18, "DAREU <&> AE6").unwrap();
             assert_eq!(fb.Tag().unwrap().to_string_lossy(), "fb-18");
             assert_eq!(fb.Group().unwrap().to_string_lossy(), "feedback-reply");

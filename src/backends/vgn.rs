@@ -88,6 +88,7 @@ impl DeviceBackend for Vgn {
             dpi: Dpi::default(),
             connected: true,
             battery_unavailable: false, battery_at: Some(std::time::Instant::now()), polling_rate: Default::default(),
+ sensor_mode: Default::default(),
         })
     }
 }

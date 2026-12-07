@@ -192,7 +192,8 @@ fn read_with(t: &Target, mut exchange: impl FnMut(Page, &[u8]) -> Option<Vec<u8>
     Ok(Snapshot { target, battery: Some(Battery { percent: Some(data[17]), estimated_percent: None,
         charging: None, voltage_mv: None, approximate: false, level: None }),
         battery_at: measured, battery_unavailable: false, connected: true,
-        dpi: Dpi::default(), polling_rate: Default::default() })
+        dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
 }
 
 impl DeviceBackend for AulaHfdMechanical {

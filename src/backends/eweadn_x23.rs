@@ -128,6 +128,7 @@ fn snapshot(target: &Target, level: u8, measured_at: Instant) -> Snapshot {
         }),
         dpi: Dpi::default(),
         polling_rate: Default::default(),
+        sensor_mode: Default::default(),
         connected: true,
         battery_at: Some(measured_at),
         battery_unavailable: false,

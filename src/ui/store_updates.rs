@@ -9,10 +9,19 @@ fn title(view: &View) -> &'static str {
         Phase::Unsupported => text("微软商店更新", "Microsoft Store updates"),
         Phase::Idle => text("尚未检查更新", "Not checked yet"),
         Phase::Checking => text("正在检查微软商店更新…", "Checking Microsoft Store…"),
-        Phase::Available => text(
-            "微软商店有可用更新",
-            "An update is available in Microsoft Store",
-        ),
+        Phase::Available => {
+            if view.mandatory {
+                text(
+                    "微软商店有重要修复更新",
+                    "Important update available in Microsoft Store",
+                )
+            } else {
+                text(
+                    "微软商店有可用更新",
+                    "An update is available in Microsoft Store",
+                )
+            }
+        }
         Phase::Current => text(
             "微软商店暂无可用更新",
             "No updates available in Microsoft Store",
@@ -92,7 +101,17 @@ fn description(view: &View) -> String {
         Phase::Unsupported => String::new(),
         Phase::Idle => text("点击「检查更新」查看最新版本。", "Select Check for updates to check the latest version.").into(),
         Phase::Checking | Phase::Current => String::new(),
-        Phase::Available => text("更新完成后自动重启。", "Restarts automatically after updating.").into(),
+        Phase::Available => {
+            if view.mandatory {
+                text(
+                    "微软商店已发布重要修复更新，建议立即更新，完成后自动重启。",
+                    "An important fix is available in Microsoft Store. Update now and restart automatically.",
+                )
+                .into()
+            } else {
+                text("更新完成后自动重启。", "Restarts automatically after updating.").into()
+            }
+        }
         Phase::CheckFailed | Phase::UpdateFailed | Phase::RestartFailed => text("请稍后重试。", "Try again later.").into(),
         Phase::Downloading => match view.progress.map(|p| p.stage) {
             Some(InstallStage::Downloading | InstallStage::Deploying) => {
@@ -165,7 +184,10 @@ fn actions(view: &View, home: bool) -> Vec<(&'static str, Act, bool)> {
                 true,
             ));
         }
-        Phase::Checking | Phase::Downloading | Phase::AwaitingPreparation | Phase::Preparing => {
+        Phase::Checking => {
+            actions.push((text("取消", "Cancel"), Act::CancelUpdate, false));
+        }
+        Phase::Downloading | Phase::AwaitingPreparation | Phase::Preparing if !view.mandatory => {
             actions.push((text("取消", "Cancel"), Act::CancelUpdate, false));
         }
         _ => {}
@@ -196,7 +218,12 @@ fn actions(view: &View, home: bool) -> Vec<(&'static str, Act, bool)> {
             false,
         ));
     }
-    if home && view.home_visible && !view.phase.busy() && view.phase != Phase::Installed {
+    if home
+        && view.home_visible
+        && !view.mandatory
+        && !view.phase.busy()
+        && view.phase != Phase::Installed
+    {
         actions.push((text("稍后", "Later"), Act::DismissUpdate, false));
     }
     actions
@@ -209,16 +236,29 @@ fn dialog_actions() -> [(&'static str, Act, bool); 2] {
     ]
 }
 
-pub fn dialog(painter: &mut Painter, ui: &mut Ui, width: f32, height: f32) {
+pub fn dialog(painter: &mut Painter, ui: &mut Ui, width: f32, height: f32, mandatory: bool) {
     let theme = painter.t;
     painter.rect(R::new(0.0, 0.0, width, height), 0x7500_0000);
     let dialog_width = if crate::i18n::english() { 480.0 } else { 400.0 };
     let area = R::new((width - dialog_width) / 2.0, (height - 190.0) / 2.0, dialog_width, 190.0);
     painter.card(area, 12.0, theme.card, theme.border);
-    painter.text(text("发现新版本", "Update available"),
+    let heading = if mandatory {
+        text("发现重要修复更新", "Important update available")
+    } else {
+        text("发现新版本", "Update available")
+    };
+    let body = if mandatory {
+        text(
+            "微软商店已发布重要修复更新，建议立即更新，完成后自动重启。",
+            "An important fix is available in Microsoft Store. Update now and restart automatically.",
+        )
+    } else {
+        text("立即更新 X-Battery，完成后自动重启。", "Update X-Battery and restart automatically.")
+    };
+    painter.text(heading,
         R::new(area.x + 24.0, area.y + 22.0, area.w - 48.0, 26.0),
         16.0, true, theme.text, Align::Left);
-    painter.text_wrap(text("立即更新 X-Battery，完成后自动重启。", "Update X-Battery and restart automatically."),
+    painter.text_wrap(body,
         R::new(area.x + 24.0, area.y + 60.0, area.w - 48.0, 48.0),
         13.0, theme.text2);
     let update = R::new(area.right() - 140.0, area.bottom() - 58.0, 116.0, 34.0);
@@ -470,6 +510,7 @@ mod tests {
         View {
             phase,
             available,
+            mandatory: false,
             home_visible: available,
             failure: None,
             last_checked_day: None,
@@ -601,5 +642,22 @@ mod tests {
         assert_eq!(estimate_desc_height(400.0, 500.0), 36.0);
         assert_eq!(estimate_desc_height(400.0, 2000.0), 72.0);
         assert!(format_last_checked(20261207).contains("2026-12-07"));
+    }
+
+    #[test]
+    fn mandatory_update_hides_later_and_in_progress_cancel_actions() {
+        let mut available = view(Phase::Available, true);
+        available.mandatory = true;
+        let home_actions = actions(&available, true);
+        assert!(home_actions.iter().any(|(_, action, _)| *action == Act::UpdateNow));
+        assert!(!home_actions.iter().any(|(_, action, _)| *action == Act::DismissUpdate));
+
+        for phase in [Phase::Downloading, Phase::AwaitingPreparation, Phase::Preparing] {
+            let mut active = view(phase, true);
+            active.mandatory = true;
+            assert!(!actions(&active, false)
+                .iter()
+                .any(|(_, action, _)| *action == Act::CancelUpdate));
+        }
     }
 }

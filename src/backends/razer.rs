@@ -331,6 +331,7 @@ impl<C: Channel> Session<C> {
                 battery_at: Some(battery_at),
                 dpi: Dpi::default(),
                 polling_rate: PollingRate::default(),
+                sensor_mode: Default::default(),
                 connected: true,
             });
         }
@@ -377,7 +378,8 @@ impl<C: Channel> Session<C> {
             }
         }
         Ok(Snapshot { target, battery, battery_unavailable: false, battery_at,
-            dpi, polling_rate, connected: true })
+            dpi, polling_rate,
+ sensor_mode: Default::default(), connected: true })
     }
     fn check(&mut self, target: &Target) -> Result<Capabilities, String> {
         let caps = razer_capabilities::for_product(self.interface.product_id)

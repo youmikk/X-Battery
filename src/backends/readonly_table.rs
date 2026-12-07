@@ -4250,6 +4250,7 @@ impl DeviceBackend for ReadonlyTable {
                 connected: true,
                 dpi: Dpi::default(),
                 polling_rate: Default::default(),
+                sensor_mode: Default::default(),
             }),
             Parsed::Offline => Ok(Snapshot {
                 target: out_target,
@@ -4259,6 +4260,7 @@ impl DeviceBackend for ReadonlyTable {
                 connected: false,
                 dpi: Dpi::default(),
                 polling_rate: Default::default(),
+                sensor_mode: Default::default(),
             }),
         }
     }

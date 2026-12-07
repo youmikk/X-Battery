@@ -113,6 +113,7 @@ fn read_with(t: &Target, exchange: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Res
         connected: true,
         dpi: Dpi::default(),
         polling_rate: Default::default(),
+        sensor_mode: Default::default(),
     })
 }
 

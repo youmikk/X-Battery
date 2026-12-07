@@ -365,6 +365,7 @@ mod tests {
                 writable: true, ..Default::default() },
             polling_rate: PollingRate { current: Some(1000), values: vec![500, 1000], writable: true,
                 ..Default::default() },
+            sensor_mode: Default::default(),
             battery_at: Some(Instant::now()), battery_unavailable: false, connected: true }
     }
 

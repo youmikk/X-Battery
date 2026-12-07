@@ -1136,7 +1136,8 @@ use super::store_updates::StorePreparation;
                 path: key.into(), serial: String::new(), product: "Test mouse".into(),
                 vendor_id: 0, product_id: 0, usage_page: 1, usage: 2,
                 input_len: 20, output_len: 20, feature_len: 0,
-            }) }, connected: true, battery_unavailable: false, battery_at: Some(std::time::Instant::now()), polling_rate: Default::default(), dpi: Dpi::default(), battery: Some(Battery { estimated_percent: None, percent: Some(percent),
+            }) }, connected: true, battery_unavailable: false, battery_at: Some(std::time::Instant::now()), polling_rate: Default::default(),
+ sensor_mode: Default::default(), dpi: Dpi::default(), battery: Some(Battery { estimated_percent: None, percent: Some(percent),
                 charging: Some(false), voltage_mv: None, approximate: false, level: None }) }
     }
 

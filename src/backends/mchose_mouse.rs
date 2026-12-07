@@ -237,7 +237,7 @@ impl<C: Channel> Session<C> {
             }
         }
         Ok(Snapshot { target: self.target(Some(&state)), battery: state.battery, battery_at,
-            battery_unavailable: false, connected: true, dpi: dpi_reading, polling_rate: Default::default() })
+            battery_unavailable: false, connected: true, dpi: dpi_reading, polling_rate: Default::default(), sensor_mode: Default::default() })
     }
     fn target(&self, state: Option<&State>) -> Target {
         let mut t = candidate(&self.interface);
@@ -250,7 +250,7 @@ impl<C: Channel> Session<C> {
     }
     fn offline(&self, state: Option<&State>) -> Snapshot {
         Snapshot { target: self.target(state), battery: None, battery_at: None, battery_unavailable: true,
-            connected: false, dpi: Dpi::default(), polling_rate: Default::default() }
+            connected: false, dpi: Dpi::default(), polling_rate: Default::default(), sensor_mode: Default::default() }
     }
     fn switch(&mut self, target: &Target, stage: DpiStage, token: u64) -> Result<(), String> {
         let is_wireless = wireless(&self.interface);

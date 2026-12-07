@@ -117,7 +117,8 @@ fn read_with(original: &Target, prove: impl FnOnce(&HidInterface) -> bool,
     let mut target = target(interface);
     target.verified_identity = true;
     Ok(Snapshot { target, battery: Some(battery), battery_at: Some(Instant::now()),
-        battery_unavailable: false, connected: true, dpi: Dpi::default(), polling_rate: Default::default() })
+        battery_unavailable: false, connected: true, dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
 }
 
 impl DeviceBackend for Thunderobot {

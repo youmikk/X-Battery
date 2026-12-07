@@ -117,7 +117,8 @@ fn read_with(t: &Target, exchange: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Res
     target.verified_identity = true;
     Ok(Snapshot { target, battery_at: battery.as_ref().map(|_| Instant::now()), battery,
         battery_unavailable: state == Reply::Sleeping, connected: state != Reply::Sleeping,
-        dpi: Dpi::default(), polling_rate: Default::default() })
+        dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
 }
 
 impl DeviceBackend for MchoseMc {

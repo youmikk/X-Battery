@@ -85,7 +85,8 @@ fn query_with(interface: &HidInterface, deadline: Instant, mut now: impl FnMut()
         else { trace::Outcome::NoReply });
     Ok(Snapshot { target: target(interface), battery: Some(sample.ok_or(UNAVAILABLE)?),
         battery_at: Some(measured), connected: true, battery_unavailable: false,
-        dpi: Dpi::default(), polling_rate: Default::default() })
+        dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
 }
 
 #[derive(Default)]

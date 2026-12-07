@@ -89,6 +89,7 @@ fn snapshot(target: &Target, reading: Option<Reading>) -> Snapshot {
         battery,
         dpi: Dpi::default(),
         polling_rate: Default::default(),
+        sensor_mode: Default::default(),
         connected: true,
         battery_at: Some(std::time::Instant::now()),
         battery_unavailable,

@@ -111,6 +111,7 @@ fn read_value(api: &HidApi, original: &Target) -> Result<Snapshot, String> {
         }),
         dpi: Dpi::default(),
         polling_rate: Default::default(),
+        sensor_mode: Default::default(),
         connected: true,
         battery_at: Some(std::time::Instant::now()),
         battery_unavailable: false,
@@ -195,7 +196,8 @@ mod tests {
                 for targets in [vec![first.clone(), second.clone()], vec![second.clone(), first.clone()]] {
                     let snapshots = super::super::read_targets(targets, |target| Ok(Snapshot {
                         target: target.clone(), battery: None, dpi: Dpi::default(),
-                        polling_rate: Default::default(), connected: true,
+                        polling_rate: Default::default(),
+                        sensor_mode: Default::default(), connected: true,
                         battery_at: None, battery_unavailable: true,
                     }));
                     assert_eq!(snapshots.len(), 2);

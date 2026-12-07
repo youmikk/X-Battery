@@ -6,8 +6,8 @@
 
 ## ATK / VXE 鼠标（CompX `0xFF02` 与 `0xFF05` V2 扩展）
 
-- **CompX `0xFF02`（17 字节）**：基于 MIT 协议上游 `atk-control` 的 CID/MID 与传感器规格，补齐 `ATK A9 Ultimate`（`1,3`，`PAW3950Ultra` 10–42000 DPI，`373B:11B6 / 11D9` 开放 8000 Hz）、`ATK MAD R / MAJOR / MAJOR+ / Ultra`、`VXE R1 Pro / Pro Max / Ultra`、`ATK F1 / X1 / Z1 / U2 / A9` 等运行时型号映射与 X/Y DPI 读写。`ATK F1 V3 Ultimate+`（`1,62`）目前仅识别型号名称，传感器编码待实机抓包确认，暂不开放 DPI 读写。
-- **ATK `0xFF05` V2（64 字节）**：在原有 `373B:1216` 接收器基础上，扩展 `373B:11DC`（8K NANO 接收器）及 `373B:1264 / 124C` 有线鼠标；补齐在线状态查询（`0x81`）、充电状态（`0x0F`）、毫伏电压（`0x07` 长包）、身份识别（`0x4A`），并为已确认传感器的 `ATK Dragonfly A9 Pro Max 2.0`（`2,1 / 2,14 / 2,27`）与 `VXE R1 NK`（`2,8`）提供 DPI 档位读写、切档与回报率设置（`0x17 / 0x02 / 0x09 / 0x01`，写后回读校验）。`ATK A9 Plus 3.0`（`2,34`）与 `VXE Dragonfly R2`（`2,19`）传感器规格尚未确认，仅识别名称并保持只读；`373B:1216` 1K 接收器限制最高回报率为 1000 Hz。
+- **CompX `0xFF02`（17 字节）**：基于 MIT 协议上游 `atk-control` 的 CID/MID 与传感器规格，补齐 `ATK A9 Ultimate`（`1,3`，`PAW3950Ultra` 10–42000 DPI，`373B:11B6 / 11D9` 开放 8000 Hz）、`ATK MAD R / MAJOR / MAJOR+ / Ultra`、`VXE R1 Pro / Pro Max / Ultra`、`ATK F1 / X1 / Z1 / U2 / A9` 等运行时型号映射、X/Y DPI 读写，以及已暴露 `0x00B5` 性能行的型号的传感器采样率模式读写（基础模式 / 竞技模式 / 竞技 MAX，写前保留前缀并回读校验；若固件上报模式 3「竞技 MAX 13K」则保持只读展示）。`ATK F1 V3 Ultimate+`（`1,62`）目前仅识别型号名称，传感器编码待实机抓包确认，暂不开放 DPI 读写。
+- **ATK `0xFF05` V2（64 字节）**：在原有 `373B:1216` 接收器基础上，扩展 `373B:11DC`（8K NANO 接收器）及 `373B:1264 / 124C` 有线鼠标；补齐在线状态查询（`0x81`）、充电状态（`0x0F`）、毫伏电压（`0x07` 长包）、身份识别（`0x4A`），并为已确认传感器的 `ATK Dragonfly A9 Pro Max 2.0`（`2,1 / 2,14 / 2,27`）与 `VXE R1 NK`（`2,8`）提供 DPI 档位读写、切档与回报率设置（`0x17 / 0x02 / 0x09 / 0x01`，写后回读校验），其中 `ATK Dragonfly A9 Pro Max 2.0` 另支持传感器采样率模式读写（内存偏移 `74` / 命令 `0x1F`）。`ATK A9 Plus 3.0`（`2,34`）与 `VXE Dragonfly R2`（`2,19`）传感器规格尚未确认，仅识别名称并保持只读；`373B:1216` 1K 接收器限制最高回报率为 1000 Hz。
 
 以上新增型号已完成本地协议回放与边界回归测试，其中 `ATK A9 Ultimate`、`ATK MAD R+`、`VXE R1 Pro` 与 `ATK Dragonfly A9 Pro Max 2.0` 有上游实机抓包依据，但本项目尚未在本地真机完成全量验收；休眠唤醒、多接收器共存及官方驱动共存仍待实机反馈验证。
 

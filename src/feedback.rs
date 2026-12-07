@@ -457,7 +457,8 @@ mod tests {
         let target = crate::backends::xinput::target(1);
         let reading = crate::backends::Snapshot { target: target.clone(), battery: None,
             battery_at: None, battery_unavailable: true, connected: true,
-            dpi: Default::default(), polling_rate: Default::default() };
+            dpi: Default::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),};
         let mut output = String::new();
         append_probe_result(&mut output, &target, Some(&reading));
         assert!(output.contains("XInput slot=2 result=no-valid-reading"));
@@ -502,7 +503,7 @@ mod tests {
                 stages: vec![crate::device::DpiStage { index: 1, value: 800 },
                     crate::device::DpiStage { index: 4, value: 3200 }],
                 active_stage: Some(1), profile: Some(1), stage_writable: true,
-                ..Default::default() }, polling_rate: Default::default(), connected: true, battery_unavailable: false, battery_at: Some(std::time::Instant::now()) };
+                ..Default::default() }, polling_rate: Default::default(), sensor_mode: Default::default(), connected: true, battery_unavailable: false, battery_at: Some(std::time::Instant::now()) };
         let mut output = String::new();
         append_probe_result(&mut output, &target, Some(&snapshot));
         assert!(output.contains("Battery: 75%; charging: unknown"));

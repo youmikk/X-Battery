@@ -2,7 +2,7 @@ mod api;
 mod state;
 pub mod restart;
 
-use api::{Api, Completion, Pending};
+use api::{Api, Completion, Pending, TransferStart};
 use state::{CheckKind, Record, State};
 pub use state::{local_day, Failure, InstallProgress, InstallStage, Phase, View};
 use std::cell::{Cell, RefCell};
@@ -221,7 +221,9 @@ fn save_record(path: &std::path::Path, record: &Record) {
 
 fn dismiss_offline_at(path: &std::path::Path, version: &str, day: u32) -> Result<(), String> {
     let mut record = load_record(path, version);
-    record.dismissed_day = Some(day);
+    if !record.mandatory {
+        record.dismissed_day = Some(day);
+    }
     let bytes = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
     crate::paths::write_atomic(path, &bytes)
 }
@@ -320,10 +322,10 @@ impl Controller {
         save_record(&self.path, &record);
     }
 
-    fn with_api(
+    fn with_api<T>(
         &self,
-        action: impl FnOnce(&Api) -> Result<Pending, Failure>,
-    ) -> Result<Pending, Failure> {
+        action: impl FnOnce(&Api) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
         self.in_api.set(true);
         let cached = self.api.borrow_mut().take();
         let api = match cached.map(Ok).unwrap_or_else(|| Api::new(self.hwnd)) {
@@ -337,6 +339,14 @@ impl Controller {
         self.api.replace(Some(api));
         self.in_api.set(false);
         result
+    }
+
+    fn can_silently_download(&self) -> bool {
+        if self.in_api.get() {
+            return false;
+        }
+        self.with_api(|api| Ok(api.can_silently_download()))
+            .unwrap_or(false)
     }
 
     fn start_check(&self, kind: CheckKind) {
@@ -384,7 +394,7 @@ impl Controller {
 
     /// 当应用运行时长尚未满 60 秒时，先仅下载更新包，边下载边自然消耗重启等待窗口。
     fn start_download(&self) {
-        let updates = {
+        let (updates, silent_only) = {
             let mut inner = self.inner.borrow_mut();
             inner.state.phase = Phase::Downloading;
             inner.state.failure = None;
@@ -392,10 +402,13 @@ impl Controller {
                 stage: InstallStage::Pending,
                 percent: 0,
             });
-            inner.updates.clone()
+            (inner.updates.clone(), inner.state.auto_mandatory_active)
         };
-        match self.with_api(|api| api.download(&updates)) {
-            Ok(pending) => self.inner.borrow_mut().pending = Some(pending),
+        match self.with_api(|api| api.download(&updates, silent_only)) {
+            Ok(TransferStart::Pending(pending)) => self.inner.borrow_mut().pending = Some(pending),
+            Ok(TransferStart::SilentUnavailable) => {
+                self.inner.borrow_mut().state.fallback_mandatory_to_prompt();
+            }
             Err(error) => {
                 crate::diagnostics::event("store_update_failed", &error.diagnostic());
                 let mut inner = self.inner.borrow_mut();
@@ -403,12 +416,13 @@ impl Controller {
                 inner.state.failure = Some(error);
                 inner.state.progress = None;
                 inner.state.downloaded = false;
+                inner.state.auto_mandatory_active = false;
             }
         }
     }
 
     fn start_transfer(&self) {
-        let updates = {
+        let (updates, silent_only) = {
             let mut inner = self.inner.borrow_mut();
             inner.state.phase = Phase::Installing;
             inner.state.failure = None;
@@ -417,10 +431,14 @@ impl Controller {
                 stage: InstallStage::Pending,
                 percent: 0,
             });
-            inner.updates.clone()
+            (inner.updates.clone(), inner.state.auto_mandatory_active)
         };
-        match self.with_api(|api| api.update(&updates)) {
-            Ok(pending) => self.inner.borrow_mut().pending = Some(pending),
+        match self.with_api(|api| api.update(&updates, silent_only)) {
+            Ok(TransferStart::Pending(pending)) => self.inner.borrow_mut().pending = Some(pending),
+            Ok(TransferStart::SilentUnavailable) => {
+                self.inner.borrow_mut().state.fallback_mandatory_to_prompt();
+                api::unregister_restart();
+            }
             Err(error) => {
                 crate::diagnostics::event("store_update_failed", &error.diagnostic());
                 let mut inner = self.inner.borrow_mut();
@@ -428,6 +446,7 @@ impl Controller {
                 inner.state.failure = Some(error);
                 inner.state.progress = None;
                 inner.state.downloaded = false;
+                inner.state.auto_mandatory_active = false;
                 drop(inner);
                 api::unregister_restart();
             }
@@ -488,6 +507,7 @@ impl Controller {
         inner.state.phase = Phase::UpdateFailed;
         inner.state.progress = None;
         inner.state.downloaded = false;
+        inner.state.auto_mandatory_active = false;
     }
 
     pub fn preparation_canceled(&self) {
@@ -496,6 +516,7 @@ impl Controller {
         inner.state.phase = Phase::Canceled;
         inner.state.progress = None;
         inner.state.downloaded = false;
+        inner.state.auto_mandatory_active = false;
     }
 
     pub fn restart(&self) {
@@ -559,6 +580,7 @@ impl Controller {
         inner.state.progress = None;
         inner.state.downloaded = false;
         inner.state.pending_update = false;
+        inner.state.auto_mandatory_active = false;
     }
 
     /// 按 FIFO 顺序消费队列目录中所有就绪的待处理通知动作；
@@ -620,13 +642,39 @@ impl Controller {
                     }
                     inner.pending = Some(pending);
                 }
-                Ok(Some(Completion::Checked(updates))) => {
-                    let start_download = {
-                        let mut inner = self.inner.borrow_mut();
-                        inner.state.checked(!updates.is_empty(), local_day());
-                        inner.updates = updates;
-                        inner.state.phase == Phase::AwaitingPreparation && !self.restart_ready()
+                Ok(Some(Completion::Checked { updates, mandatory })) => {
+                    let available = !updates.is_empty();
+                    let can_silent = if available && mandatory {
+                        self.can_silently_download()
+                    } else {
+                        false
                     };
+                    let (auto_started, start_download) = {
+                        let mut inner = self.inner.borrow_mut();
+                        let auto_started = inner.state.checked_with_mandatory(
+                            available,
+                            mandatory,
+                            can_silent,
+                            local_day(),
+                        );
+                        inner.updates = updates;
+                        (
+                            auto_started,
+                            inner.state.phase == Phase::AwaitingPreparation && !self.restart_ready(),
+                        )
+                    };
+                    if available && mandatory {
+                        crate::diagnostics::event(
+                            "store_mandatory_update_detected",
+                            if auto_started {
+                                "auto_silent"
+                            } else if can_silent {
+                                "already_attempted"
+                            } else {
+                                "prompt_only"
+                            },
+                        );
+                    }
                     self.save();
                     if start_download {
                         self.start_download();
@@ -644,6 +692,8 @@ impl Controller {
                     let mut inner = self.inner.borrow_mut();
                     inner.state.phase = Phase::Installed;
                     inner.state.record.available = false;
+                    inner.state.record.mandatory = false;
+                    inner.state.auto_mandatory_active = false;
                     inner.state.downloaded = false;
                     inner.state.progress = Some(InstallProgress {
                         stage: InstallStage::Deploying,
@@ -664,6 +714,7 @@ impl Controller {
                     inner.state.failure = None;
                     inner.state.progress = None;
                     inner.state.downloaded = false;
+                    inner.state.auto_mandatory_active = false;
                     drop(inner);
                     if installing {
                         api::unregister_restart();
@@ -674,6 +725,7 @@ impl Controller {
                     let mut inner = self.inner.borrow_mut();
                     let installing = inner.state.phase == Phase::Installing;
                     inner.state.downloaded = false;
+                    inner.state.auto_mandatory_active = false;
                     if inner.state.phase == Phase::Checking {
                         inner.state.check_failed(error, Instant::now());
                     } else {

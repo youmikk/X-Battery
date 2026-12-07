@@ -141,6 +141,7 @@ impl DeviceBackend for VgnDragonfly3 {
             connected: true,
             dpi: Dpi::default(),
             polling_rate: Default::default(),
+            sensor_mode: Default::default(),
         })
     }
 }

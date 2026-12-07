@@ -208,7 +208,7 @@ impl<C: Channel> Session<C> {
     }
     fn offline(&self, id: Option<u32>) -> Snapshot {
         Snapshot { target: self.target(id), connected: false, battery: None, battery_at: None,
-            battery_unavailable: true, dpi: Dpi::default(), polling_rate: Default::default() }
+            battery_unavailable: true, dpi: Dpi::default(), polling_rate: Default::default(), sensor_mode: Default::default() }
     }
     #[cfg(test)]
     fn snapshot(&mut self) -> Result<Snapshot, String> {
@@ -227,7 +227,8 @@ impl<C: Channel> Session<C> {
         } else { (None, None) };
         Ok(Snapshot { target: self.target(Some(id)), connected: true, battery, battery_at,
             battery_unavailable: !is_wireless, dpi: config.as_ref().map_or_else(Dpi::default, Config::dpi),
-            polling_rate: config.as_ref().map_or_else(PollingRate::default, Config::rate) })
+            polling_rate: config.as_ref().map_or_else(PollingRate::default, Config::rate),
+            sensor_mode: Default::default() })
     }
     fn switch(&mut self, target: &Target, stage: DpiStage, token: u64) -> Result<(), String> {
         let id = self.id().ok_or(UNAVAILABLE)?;

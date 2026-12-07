@@ -246,7 +246,8 @@ impl<C: Channel> Session<C> {
         } else { Dpi::default() };
         if battery.is_none() && dpi.current.is_none() { return Err(UNAVAILABLE.into()); }
         Ok(Snapshot { target: self.target(identity), battery, battery_at, battery_unavailable: false,
-            connected: true, dpi, polling_rate: Default::default() })
+            connected: true, dpi, polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
     }
     fn switch(&mut self, target: &Target, stage: DpiStage, token: u64) -> Result<(), String> {
         self.active()?;

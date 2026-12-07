@@ -113,7 +113,8 @@ fn read_with(original: &Target, interfaces: &[HidInterface], mut now: impl FnMut
     if !prove(interface) || now().saturating_duration_since(measured) >= SAMPLE_LIFETIME { return Err(UNAVAILABLE.into()); }
     Ok(Snapshot { target: target(interface), battery_unavailable: battery.percent.is_none() && battery.charging.is_none(),
         battery: Some(battery), battery_at: Some(measured), connected: true,
-        dpi: Dpi::default(), polling_rate: Default::default() })
+        dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
 }
 
 impl DeviceBackend for AulaG9 {

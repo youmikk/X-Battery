@@ -211,7 +211,8 @@ fn read_with(original: &Target, interfaces: &[HidInterface], filter: &mut Charge
     let battery = filter.apply(sample, received);
     Ok(Snapshot { target: target(interface), battery_at: Some(received), connected: true,
         battery_unavailable: battery.percent.is_none() && battery.charging.is_none(),
-        battery: Some(battery), dpi: Dpi::default(), polling_rate: Default::default() })
+        battery: Some(battery), dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
 }
 
 impl DeviceBackend for Delux {

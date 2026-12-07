@@ -122,6 +122,7 @@ pub(crate) enum Cmd {
     BasicDpiEdit { target: crate::backends::Target, stage: crate::device::DpiStage, context: crate::device::StageContext, expected_y: u16, x: u16, y: u16 },
     BasicDpiPreset { target: crate::backends::Target, stage: crate::device::DpiStage, context: crate::device::StageContext, expected_y: u16, value: u16 },
     BasicPollingRate { target: crate::backends::Target, hz: u16 },
+    BasicSensorMode { target: crate::backends::Target, mode: crate::device::SensorSamplingMode },
     Poll(i32),
     Dpi {
         stage: usize,
@@ -169,7 +170,8 @@ impl Cmd {
             Self::BasicDpi { target, .. } | Self::BasicDpiStage { target, .. }
                 | Self::BasicDpiStageAdd { target, .. } | Self::BasicDpiStageRemove { target, .. }
                 | Self::BasicDpiEdit { target, .. } | Self::BasicDpiPreset { target, .. }
-                | Self::BasicPollingRate { target, .. } => Some(target),
+                | Self::BasicPollingRate { target, .. }
+                | Self::BasicSensorMode { target, .. } => Some(target),
             _ => None,
         }
     }
@@ -179,6 +181,7 @@ impl Cmd {
             Cmd::BasicDpi { dpi, .. } => format!("DPI {dpi}"),
             Cmd::BasicDpiPreset { value, .. } => format!("DPI {value}"),
             Cmd::BasicPollingRate { hz, .. } => crate::trf!("回报率 {hz} Hz", hz = hz),
+            Cmd::BasicSensorMode { mode, .. } => crate::trf!("传感器模式 {}", mode.label()),
             Cmd::BasicDpiEdit { stage, x, y, .. } => format!("DPI {} · X {x} / Y {y}", stage.index + 1),
             Cmd::BasicDpiStage { stage, .. } => crate::trf!("DPI 档 {stage} → {dpi}",
                 stage = usize::from(stage.index) + 1, dpi = stage.value),
@@ -737,6 +740,7 @@ fn preserve_configuration(snapshot: &mut crate::backends::Snapshot, previous: &D
     }
     if live.active_stage.is_some() { snapshot.dpi.active_stage = live.active_stage; }
     snapshot.polling_rate = stored.polling_rate.clone();
+    snapshot.sensor_mode = stored.sensor_mode.clone();
     if now.saturating_duration_since(previous.full_at) >= Duration::from_secs(30) {
         snapshot.disable_writes();
     }
@@ -2906,7 +2910,8 @@ pub fn run(
                         unsafe { win32::SetTimer(hwnd, STORE_TIMER, if fast { 200 } else { 1000 }, 0); }
                     }
                     let home_active = canvas_min.with_ui(|ui| ui.can_prompt_update(main_active));
-                    if auto_check && store_min.controller.take_prompt(home_active) {
+                    let mandatory = store_min.controller.view().mandatory;
+                    if (auto_check || mandatory) && store_min.controller.take_prompt(home_active) {
                         canvas_min.with_ui_mut(|ui| {
                             ui.cancel_press();
                             ui.dialog_hots.clear();
@@ -2915,13 +2920,17 @@ pub fn run(
                         canvas_min.focus();
                         canvas_min.invalidate();
                     }
-                    if auto_check
-                        && notify_updates
+                    if ((auto_check && notify_updates) || mandatory)
                         && crate::notifications::supported()
                         && store_min.controller.take_notification(main_active)
                     {
-                        std::thread::spawn(|| {
-                            if let Err(error) = crate::notifications::show_update_available() {
+                        std::thread::spawn(move || {
+                            let res = if mandatory {
+                                crate::notifications::show_mandatory_update_available()
+                            } else {
+                                crate::notifications::show_update_available()
+                            };
+                            if let Err(error) = res {
                                 crate::diagnostics::event_once("store_update_notification_failed", &error);
                             }
                         });

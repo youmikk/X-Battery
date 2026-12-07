@@ -117,6 +117,7 @@ impl DeviceBackend for G3m {
             connected: true,
             dpi: Dpi::default(),
             polling_rate: Default::default(),
+            sensor_mode: Default::default(),
         })
     }
 }

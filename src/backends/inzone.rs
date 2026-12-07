@@ -66,7 +66,7 @@ fn snapshot(target: &Target, report: Report, received: Instant) -> Snapshot {
     };
     Snapshot { target: target.clone(), connected, battery_unavailable: !connected,
         battery_at: battery.as_ref().map(|_| received), battery,
-        dpi: Dpi::default(), polling_rate: Default::default() }
+        dpi: Dpi::default(), polling_rate: Default::default(), sensor_mode: Default::default() }
 }
 
 impl DeviceBackend for Inzone {

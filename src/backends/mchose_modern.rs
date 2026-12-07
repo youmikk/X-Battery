@@ -210,7 +210,8 @@ fn read_with(t: &Target, exchange: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Res
     target.verified_identity = true;
     Ok(Snapshot { target, battery_at: battery.as_ref().map(|_| Instant::now()), battery,
         battery_unavailable: state == Reply::Offline, connected: state != Reply::Offline,
-        dpi: Dpi::default(), polling_rate: Default::default() })
+        dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
 }
 
 fn query_with(interface: &HidInterface, mut exchange: impl FnMut(&[u8], u32,

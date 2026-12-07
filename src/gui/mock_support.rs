@@ -34,7 +34,13 @@ pub(super) fn mock_rog_state() -> proto::State {
     }
 }
 
+pub(super) fn is_mock_atk_mouse(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.contains("ATK") || upper.contains("VXE")
+}
+
 pub(super) fn mock_basic_snapshot(reading: &crate::device::DeviceReading) -> crate::backends::Snapshot {
+    let is_atk = is_mock_atk_mouse(&reading.name);
     let stages = vec![
         crate::device::DpiStage { index: 0, value: 400 },
         crate::device::DpiStage { index: 1, value: 800 },
@@ -50,7 +56,11 @@ pub(super) fn mock_basic_snapshot(reading: &crate::device::DeviceReading) -> cra
             key: reading.key.clone(),
             name: reading.name.clone(),
             family: crate::device::DeviceFamily::Mouse,
-            backend: crate::backends::BackendId::Logitech,
+            backend: if is_atk {
+                crate::backends::BackendId::CompX
+            } else {
+                crate::backends::BackendId::Logitech
+            },
             endpoint: crate::backends::Endpoint::XInput(0),
             address: 0,
             verified_identity: true,
@@ -61,7 +71,11 @@ pub(super) fn mock_basic_snapshot(reading: &crate::device::DeviceReading) -> cra
             current_y: Some(800),
             values,
             writable: true,
-            write_effect: Some(crate::device::DpiWriteEffect::Current),
+            write_effect: Some(if is_atk {
+                crate::device::DpiWriteEffect::Stored
+            } else {
+                crate::device::DpiWriteEffect::Current
+            }),
             stages,
             active_stage: Some(1),
             profile: Some(1),
@@ -72,10 +86,23 @@ pub(super) fn mock_basic_snapshot(reading: &crate::device::DeviceReading) -> cra
             stage_y,
         },
         polling_rate: crate::device::PollingRate {
-            current: Some(1000),
+            current: Some(if is_atk { 8000 } else { 1000 }),
             values: vec![125, 250, 500, 1000, 2000, 4000, 8000],
             writable: true,
             ..Default::default()
+        },
+        sensor_mode: if is_atk {
+            crate::device::SensorMode {
+                current: Some(crate::device::SensorSamplingMode::Competitive),
+                values: vec![
+                    crate::device::SensorSamplingMode::Basic,
+                    crate::device::SensorSamplingMode::Competitive,
+                    crate::device::SensorSamplingMode::CompetitiveMax,
+                ],
+                writable: true,
+            }
+        } else {
+            Default::default()
         },
         connected: reading.connected,
         battery_at: Some(std::time::Instant::now()),
@@ -174,6 +201,15 @@ pub(super) fn apply_mock_cmd(state: &mut Shared, cmd: &Cmd) {
                 if let Some(device) = state.devices.get_mut(key) {
                     if let Some(basic) = &mut device.basic {
                         basic.polling_rate.current = Some(*hz);
+                    }
+                }
+            }
+        }
+        Cmd::BasicSensorMode { mode, .. } => {
+            if let Some(key) = target_key.as_ref() {
+                if let Some(device) = state.devices.get_mut(key) {
+                    if let Some(basic) = &mut device.basic {
+                        basic.sensor_mode.current = Some(*mode);
                     }
                 }
             }

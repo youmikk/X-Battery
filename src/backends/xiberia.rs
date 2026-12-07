@@ -90,7 +90,8 @@ fn read_with(t: &Target, exchange: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Res
         battery: Some(Battery { percent: Some(percent), charging: None,
             estimated_percent: None, voltage_mv: None, approximate: false, level: None }),
         battery_at: Some(Instant::now()), battery_unavailable: false, connected: true,
-        dpi: Dpi::default(), polling_rate: Default::default() })
+        dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
 }
 
 impl DeviceBackend for Xiberia {

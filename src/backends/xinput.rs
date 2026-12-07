@@ -98,7 +98,8 @@ fn collect(mut sample: impl FnMut(u8) -> Sample, now: Instant) -> Poll {
                 present.insert(target.channel_key());
                 snapshots.push(Snapshot { target, connected: true,
                     battery_at: battery.as_ref().map(|_| now), battery_unavailable: clear, battery,
-                    dpi: Dpi::default(), polling_rate: Default::default() });
+                    dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),});
             }
         }
     }

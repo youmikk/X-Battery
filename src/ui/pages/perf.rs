@@ -382,6 +382,59 @@ pub(super) fn perf(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
                 c.y = top + height;
             }
         }
+        if basic.sensor_mode.current.is_some() || !basic.sensor_mode.values.is_empty() {
+            c.h2(p, crate::tr!("传感器采样率模式"), false);
+            let mode = &basic.sensor_mode;
+            let card = c.card(p, layout::ROW_H);
+            let area = row_area(card, card.y);
+            let labels: Vec<&str> = mode.values.iter().map(|value| value.label()).collect();
+            let selected = mode
+                .current
+                .and_then(|current| mode.values.iter().position(|&value| value == current))
+                .unwrap_or(usize::MAX);
+            let segment_width = labels
+                .iter()
+                .map(|label| p.measure(label, 12.0, true).0 + 24.0)
+                .sum::<f32>()
+                .clamp(210.0, 360.0);
+            let control = row_label(
+                p,
+                area,
+                crate::tr!("性能模式"),
+                Some(crate::tr!("高采样率响应更快，也更耗电")),
+                segment_width,
+            );
+            if !mode.values.is_empty() && basic.connected && mode.writable {
+                let values = mode.values.clone();
+                segmented(
+                    p,
+                    ui,
+                    R::new(control.x, control.cy() - 15.0, segment_width, 30.0),
+                    &labels,
+                    selected,
+                    move |index| Act::BasicSensorMode(values[index]),
+                );
+            } else {
+                let text = mode
+                    .current
+                    .map(|current| current.label())
+                    .unwrap_or("—");
+                p.text(text, control, font::BODY, true, p.t.text, Align::Right);
+            }
+            c.y = card.bottom();
+            if basic.connected
+                && mode.current == Some(crate::device::SensorSamplingMode::CompetitiveMax13k)
+            {
+                let top = c.y + 10.0;
+                let height = note(
+                    p,
+                    R::new(c.x, top, c.w, 0.0),
+                    crate::tr!("当前为竞技 MAX 13K 模式（固件只读），可切换至其他模式或通过官方驱动调整。"),
+                    false,
+                );
+                c.y = top + height;
+            }
+        }
         return;
     }
     let t = p.t;

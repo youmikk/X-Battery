@@ -1305,6 +1305,7 @@ pub fn poll() -> Result<Poll, String> {
             }),
             dpi: Dpi::default(),
             polling_rate: Default::default(),
+            sensor_mode: Default::default(),
             connected: true,
             battery_at: battery_times.get(&device.address).copied(),
             battery_unavailable: false,

@@ -115,7 +115,8 @@ fn pixiu_read_with(target: &Target,
         });
     let battery = battery.ok_or_else(|| crate::i18n::translate("设备暂未响应，请唤醒或检查连接后重试"))?;
     Ok(Snapshot { target: target.clone(), battery: Some(battery), battery_at: Some(Instant::now()),
-        battery_unavailable: false, connected: true, dpi: Dpi::default(), polling_rate: Default::default() })
+        battery_unavailable: false, connected: true, dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
 }
 
 fn read_pixiu(api: &HidApi, target: &Target) -> Result<Snapshot, String> {
@@ -157,7 +158,8 @@ impl DeviceBackend for Cherry {
         let battery = response.as_deref().and_then(battery)
             .ok_or_else(|| crate::i18n::translate("设备暂未响应，请唤醒或检查连接后重试"))?;
         Ok(Snapshot { target: target.clone(), battery: Some(battery), battery_at: Some(Instant::now()),
-            battery_unavailable: false, connected: true, dpi: Dpi::default(), polling_rate: Default::default() })
+            battery_unavailable: false, connected: true, dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
     }
 }
 

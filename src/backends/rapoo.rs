@@ -374,6 +374,7 @@ fn offline_snapshot(target: &Target) -> Snapshot {
     Snapshot {
         target: target.clone(), battery: None, dpi: Dpi::default(), connected: false,
         battery_unavailable: true, battery_at: None, polling_rate: Default::default(),
+ sensor_mode: Default::default(),
     }
 }
 
@@ -388,6 +389,7 @@ fn read_with_detail(target: &Target, detail: bool,
         return Ok(Snapshot {
             target: target.clone(), battery: Some(battery), dpi: status, connected: true,
             battery_unavailable: false, battery_at: Some(taken), polling_rate: Default::default(),
+ sensor_mode: Default::default(),
         });
     }
     let (mut dpi, mut polling_rate) = read_config(&status).unwrap_or_else(|_| (status.clone(), Default::default()));
@@ -410,6 +412,7 @@ fn read_with_detail(target: &Target, detail: bool,
     Ok(Snapshot {
         target: target.clone(), battery: Some(battery), dpi, connected: true,
         battery_unavailable: false, battery_at: Some(taken), polling_rate,
+ sensor_mode: Default::default(),
     })
 }
 

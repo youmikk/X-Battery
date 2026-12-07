@@ -193,7 +193,7 @@ impl Devices {
 fn rank(snapshot: &Snapshot) -> (bool, bool, bool, Option<std::time::Instant>, bool) {
     (snapshot.connected,
         snapshot.dpi.writable || snapshot.dpi.stage_writable || snapshot.dpi.stage_editable
-            || snapshot.polling_rate.writable,
+            || snapshot.polling_rate.writable || snapshot.sensor_mode.writable,
         snapshot.battery.is_some(), snapshot.battery_at,
         device_signature(&snapshot.target).is_some_and(|signature| signature.role == LinkRole::Wired))
 }

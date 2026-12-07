@@ -29,6 +29,7 @@ pub(crate) fn run_cmd(cmd: &Cmd, target: Option<&RogTarget>) -> CmdResult {
         Cmd::BasicDpiEdit { target, stage, context, expected_y, x, y } => Some(crate::backends::edit_dpi_stage(target, *stage, *context, *expected_y, *x, *y)),
         Cmd::BasicDpiPreset { target, stage, context, expected_y, value } => Some(crate::backends::compx::set_preset(target, *stage, *context, *expected_y, *value)),
         Cmd::BasicPollingRate { target, hz } => Some(crate::backends::set_polling_rate(target, *hz)),
+        Cmd::BasicSensorMode { target, mode } => Some(crate::backends::set_sensor_mode(target, *mode)),
         _ => None,
     };
     if let Some(result) = basic_result {
@@ -141,7 +142,7 @@ pub(crate) fn run_cmd(cmd: &Cmd, target: Option<&RogTarget>) -> CmdResult {
             Cmd::AutoStart(_) => unreachable!("AutoStart 在 open_link 之前已分叉"),
             Cmd::BasicDpi { .. } | Cmd::BasicDpiStage { .. } | Cmd::BasicDpiStageAdd { .. }
                 | Cmd::BasicDpiStageRemove { .. } | Cmd::BasicDpiEdit { .. } | Cmd::BasicDpiPreset { .. }
-                | Cmd::BasicPollingRate { .. } => unreachable!("设备设置由品牌适配器处理"),
+                | Cmd::BasicPollingRate { .. } | Cmd::BasicSensorMode { .. } => unreachable!("设备设置由品牌适配器处理"),
             Cmd::Backup(_) | Cmd::Restore(_) => unreachable!("文件命令单独处理"),
         }
     })();

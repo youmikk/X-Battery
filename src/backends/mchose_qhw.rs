@@ -49,7 +49,8 @@ fn read_with(target: &Target, sequence: u8, mut exchange: impl FnMut(&[u8]) -> O
     let reply = exchange(&request(sequence, i.output_len)).ok_or_else(fail)?;
     let battery = battery(&reply, sequence, i.input_len).ok_or_else(fail)?;
     Ok(Snapshot { target: target.clone(), battery: Some(battery), battery_at: Some(Instant::now()),
-        battery_unavailable: false, connected: true, dpi: Dpi::default(), polling_rate: Default::default() })
+        battery_unavailable: false, connected: true, dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
 }
 
 impl DeviceBackend for MchoseQhw {

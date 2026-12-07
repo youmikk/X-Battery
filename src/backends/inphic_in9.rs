@@ -169,7 +169,8 @@ fn read_sample(interface: &HidInterface, transport: &mut impl Transport, deadlin
     Ok(sample.map(|battery| Snapshot { target: target(interface),
         battery_unavailable: battery.percent.is_none() && battery.charging.is_none(),
         battery: Some(battery), battery_at: Some(measured), connected: true,
-        dpi: Dpi::default(), polling_rate: Default::default() }))
+        dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),}))
 }
 
 fn query_with(interface: &HidInterface, schedule: &mut Schedule,
@@ -466,7 +467,8 @@ mod tests {
         let measured = started + Duration::from_millis(30);
         let sample = Snapshot { target: original.clone(), battery: battery(&frame(RECORDED_CHARGING)),
             battery_at: Some(measured), battery_unavailable: false, connected: true,
-            dpi: Dpi::default(), polling_rate: Default::default() };
+            dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),};
         read_with(&original, std::slice::from_ref(&interface), started + ROUND_BUDGET, || started,
             |_| true, |_, _, _| Ok(sample)).unwrap();
         for seconds in [1, 3, 5, 9] {

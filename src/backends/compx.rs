@@ -1,14 +1,42 @@
 //! Report 8 / 16-byte CompX configuration channel, independent of the keyboard protocol.
 //! Wire format and sensor layouts are documented in docs/PROTOCOLS.md.
 use super::*;
-use crate::{device::{DpiStage, PollingRate}, hid::HidDevice};
+use crate::{
+    device::{DpiStage, PollingRate, SensorMode, SensorSamplingMode},
+    hid::HidDevice,
+};
 use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 pub struct CompX;
 const REPORT: u8 = 8;
 const TIMEOUT: u32 = 700;
+const SENSOR_MODE_ADDR: u16 = 0x00b5;
+const SENSOR_MODE_LEN: usize = 6;
+const SENSOR_MODE_MARKER: [u8; 2] = [0x06, 0x4f];
 const RATES: [(u8, u16); 7] = [(8, 125), (4, 250), (2, 500), (1, 1000),
     (16, 2000), (32, 4000), (64, 8000)];
+
+fn decode_sensor_mode(raw: &[u8]) -> Option<SensorSamplingMode> {
+    if raw.len() != SENSOR_MODE_LEN || raw[2..4] != SENSOR_MODE_MARKER {
+        return None;
+    }
+    match scalar(&raw[4..6])? {
+        0 => Some(SensorSamplingMode::Basic),
+        1 => Some(SensorSamplingMode::Competitive),
+        2 => Some(SensorSamplingMode::CompetitiveMax),
+        3 => Some(SensorSamplingMode::CompetitiveMax13k),
+        _ => None,
+    }
+}
+
+fn encode_sensor_mode(mode: SensorSamplingMode) -> Option<u8> {
+    match mode {
+        SensorSamplingMode::Basic => Some(0),
+        SensorSamplingMode::Competitive => Some(1),
+        SensorSamplingMode::CompetitiveMax => Some(2),
+        SensorSamplingMode::CompetitiveMax13k => None,
+    }
+}
 
 fn control(i: &HidInterface) -> bool {
     matches!(i.vendor_id, 0x3554 | 0x373b) && i.usage_page == 0xff02 && i.usage == 2
@@ -212,7 +240,12 @@ impl Channel for DeviceChannel {
 }
 
 struct Session<C> { channel: C, interface: HidInterface, id: Option<[u8; 2]>, layout: Option<Layout> }
-struct Config { dpi: Dpi, rate: PollingRate, profile: Option<u16> }
+struct Config {
+    dpi: Dpi,
+    rate: PollingRate,
+    sensor_mode: SensorMode,
+    profile: Option<u16>,
+}
 
 impl<C: Channel> Session<C> {
     fn open(channel: C, i: &HidInterface) -> Self {
@@ -236,11 +269,26 @@ impl<C: Channel> Session<C> {
         target.key = target.unverified_key();
         target.verified_identity = false;
         let target = self.target(&target);
-        let (dpi, polling_rate) = config.map(|config| (config.dpi, config.rate)).unwrap_or_default();
-        if battery.is_none() && dpi.current.is_none() && polling_rate.current.is_none() {
+        let (dpi, polling_rate, sensor_mode) = config
+            .map(|config| (config.dpi, config.rate, config.sensor_mode))
+            .unwrap_or_default();
+        if battery.is_none()
+            && dpi.current.is_none()
+            && polling_rate.current.is_none()
+            && sensor_mode.current.is_none()
+        {
             return Err("设备暂未响应，请唤醒或检查连接后重试".into());
         }
-        Ok(Snapshot { target, battery, battery_at, battery_unavailable: false, dpi, polling_rate, connected: true })
+        Ok(Snapshot {
+            target,
+            battery,
+            battery_at,
+            battery_unavailable: false,
+            dpi,
+            polling_rate,
+            sensor_mode,
+            connected: true,
+        })
     }
     fn query(&mut self, command: u8, address: u16, data: &[u8], len: usize) -> Result<Vec<u8>, String> {
         if len > 10 || data.len() > 10 { return Err("请求数据格式超出设备限制".into()); }
@@ -345,8 +393,40 @@ impl<C: Channel> Session<C> {
         let system = self.read(0, 6)?;
         let mut rate = self.read_rate(&system,profile);
         let mut dpi = self.read_stages(layout,profile,&system).unwrap_or_default();
-        if self.profile() != profile { rate.writable = false; dpi.disable_writes(); }
-        Ok(Config { dpi, rate, profile })
+        let mut sensor_mode = self.read_sensor_mode(profile);
+        if self.profile() != profile {
+            rate.writable = false;
+            dpi.disable_writes();
+            sensor_mode.writable = false;
+        }
+        Ok(Config { dpi, rate, sensor_mode, profile })
+    }
+    fn read_sensor_mode(&mut self, profile: Option<u16>) -> SensorMode {
+        if self.live_r1() {
+            return SensorMode::default();
+        }
+        let Ok(raw) = self.read(SENSOR_MODE_ADDR, SENSOR_MODE_LEN) else {
+            return SensorMode::default();
+        };
+        let Some(current) = decode_sensor_mode(&raw) else {
+            return SensorMode::default();
+        };
+        let profile_stable = profile.is_some() && self.profile() == profile;
+        let writable = self.write_supported() && profile_stable;
+        let values = if writable {
+            vec![
+                SensorSamplingMode::Basic,
+                SensorSamplingMode::Competitive,
+                SensorSamplingMode::CompetitiveMax,
+            ]
+        } else {
+            Vec::new()
+        };
+        SensorMode {
+            current: Some(current),
+            values,
+            writable,
+        }
     }
     fn read_stages(&mut self, layout: Layout, profile: Option<u16>, system: &[u8]) -> Result<Dpi,String> {
         let count = scalar(&system[2..4]).filter(|n| (1..=layout.stages).contains(n))
@@ -497,6 +577,31 @@ impl<C: Channel> Session<C> {
         if self.profile() != config.profile { return Err("设备配置已变化，请刷新后检查".into()); }
         Ok(())
     }
+    fn set_sensor_mode(&mut self, target: &Target, mode: SensorSamplingMode) -> Result<(), String> {
+        self.check(target)?;
+        let config = self.config()?;
+        if !config.sensor_mode.writable || !config.sensor_mode.values.contains(&mode) {
+            return Err("此设备暂不支持该传感器采样率模式".into());
+        }
+        let raw_mode = encode_sensor_mode(mode).ok_or("不支持写入该传感器采样率模式")?;
+        let old = self.read(SENSOR_MODE_ADDR, SENSOR_MODE_LEN)?;
+        if decode_sensor_mode(&old) != config.sensor_mode.current || self.profile() != config.profile {
+            return Err("设备配置已变化，请刷新后重试".into());
+        }
+        // 仅改写模式校验对（bytes[4..6]），原样保留前缀字节（bytes[0..4]）。
+        let mut next = old.clone();
+        next[4..6].copy_from_slice(&pair(raw_mode));
+        self.check(target)?;
+        if self.profile() != config.profile {
+            return Err("设备配置已变化，请刷新后重试".into());
+        }
+        self.write_verified(SENSOR_MODE_ADDR, &next, &old)?;
+        self.check(target)?;
+        if self.profile() != config.profile {
+            return Err("设备配置已变化，请刷新后检查".into());
+        }
+        Ok(())
+    }
 }
 
 impl DeviceBackend for CompX {
@@ -533,6 +638,9 @@ impl DeviceBackend for CompX {
     }
     fn set_polling_rate(&self, _: &HidApi, target: &Target, hz:u16) -> Result<(),String> {
         with_session(target, |s| s.rate(target,hz))
+    }
+    fn set_sensor_mode(&self, _: &HidApi, target: &Target, mode: SensorSamplingMode) -> Result<(), String> {
+        with_session(target, |s| s.set_sensor_mode(target, mode))
     }
 }
 pub fn set_preset(target: &Target, stage: DpiStage, context: crate::device::StageContext, expected_y: u16, value: u16) -> Result<(),String> {
@@ -962,5 +1070,63 @@ mod tests {
         assert!(f1_v3.layout.is_none());
         assert!(!f1_v3.write_supported());
         assert!(f1_v3.config().is_err());
+    }
+
+    #[test]
+    fn atk_a9_ultimate_reads_writes_and_preserves_sensor_mode_row() {
+        let mut a9_dongle = interface();
+        a9_dongle.product_id = 0x11d9;
+        let mut reports = Reports::new([1, 3]);
+        reports.memory.insert(0, 64);
+        reports.memory.insert(1, 0x55u8.wrapping_sub(64));
+        for (offset, byte) in [0x4f, 0x4f, 0x00, 0xb7, 0x9f, 0x9f, 0x00, 0x17].into_iter().enumerate() {
+            reports.memory.insert(12 + offset as u16, byte);
+        }
+        // 未编程的 0x00B5（无 [0x06, 0x4F] 标记）不显示也不允许写入传感器模式。
+        let mut without_row = Session::open(reports, &a9_dongle);
+        without_row.identify();
+        let target = without_row.target(&candidate(&a9_dongle));
+        let cfg_none = without_row.config().unwrap();
+        assert!(cfg_none.sensor_mode.current.is_none() && !cfg_none.sensor_mode.writable);
+        assert!(without_row.set_sensor_mode(&target, SensorSamplingMode::Competitive).is_err());
+
+        // 写入有效 0x00B5 行（保留实时前缀 [0x01, 0x54, 0x06, 0x4F]）。
+        let mut reports = Reports::new([1, 3]);
+        reports.memory.insert(0, 64);
+        reports.memory.insert(1, 0x55u8.wrapping_sub(64));
+        for (offset, byte) in [0x4f, 0x4f, 0x00, 0xb7, 0x9f, 0x9f, 0x00, 0x17].into_iter().enumerate() {
+            reports.memory.insert(12 + offset as u16, byte);
+        }
+        for (offset, byte) in [0x01, 0x54, 0x06, 0x4f, 0x00, 0x55].into_iter().enumerate() {
+            reports.memory.insert(SENSOR_MODE_ADDR + offset as u16, byte);
+        }
+        let mut s = Session::open(reports, &a9_dongle);
+        s.identify();
+        let target = s.target(&candidate(&a9_dongle));
+        let cfg = s.config().unwrap();
+        assert_eq!(cfg.sensor_mode.current, Some(SensorSamplingMode::Basic));
+        assert!(cfg.sensor_mode.writable);
+        assert_eq!(
+            cfg.sensor_mode.values,
+            vec![
+                SensorSamplingMode::Basic,
+                SensorSamplingMode::Competitive,
+                SensorSamplingMode::CompetitiveMax,
+            ]
+        );
+
+        s.set_sensor_mode(&target, SensorSamplingMode::CompetitiveMax).unwrap();
+        assert_eq!(s.config().unwrap().sensor_mode.current, Some(SensorSamplingMode::CompetitiveMax));
+        // 验证前缀 4 字节完整保留，且模式对正确更新为 [2, 0x53]。
+        assert_eq!(
+            s.channel.bytes(SENSOR_MODE_ADDR, SENSOR_MODE_LEN),
+            vec![0x01, 0x54, 0x06, 0x4f, 0x02, 0x53]
+        );
+        // 模式 3（竞技 MAX 13K）允许只读解码展示，但禁止主动写入。
+        assert!(s.set_sensor_mode(&target, SensorSamplingMode::CompetitiveMax13k).is_err());
+        assert_eq!(
+            decode_sensor_mode(&[0x01, 0x54, 0x06, 0x4f, 0x03, 0x52]),
+            Some(SensorSamplingMode::CompetitiveMax13k)
+        );
     }
 }

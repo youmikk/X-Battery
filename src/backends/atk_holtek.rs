@@ -179,7 +179,8 @@ fn read_with(t: &Target, transport: &mut impl Transport) -> Result<Snapshot, Str
         target.verified_identity = true;
         return Ok(Snapshot { target, battery_at: battery.as_ref().map(|_| Instant::now()),
             battery, battery_unavailable: state == Reply::NoLink,
-            connected: state != Reply::NoLink, dpi: Dpi::default(), polling_rate: Default::default() });
+            connected: state != Reply::NoLink, dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),});
     }
     trace::record(i, BackendId::AtkHoltek, "query-battery", COMMAND.into(), 0,
         usize::from(FEATURE_LENGTH), last_length, started,

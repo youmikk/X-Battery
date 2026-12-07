@@ -217,7 +217,8 @@ fn snapshot(target: &Target, selected: Model, parsed: Reading) -> Snapshot {
         battery_unavailable: selected == Model::MchoseX9 && parsed == Reading::Offline,
         // Charge-only samples carry their own time and no old percentage.
         battery_at: connected.then(Instant::now),
-        dpi: Dpi::default(), polling_rate: Default::default(), connected,
+        dpi: Dpi::default(), polling_rate: Default::default(),
+ sensor_mode: Default::default(), connected,
     }
 }
 

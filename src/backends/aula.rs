@@ -288,6 +288,7 @@ impl<C: Channel> Session<C> {
             polling_rate: config
                 .as_ref()
                 .map_or_else(PollingRate::default, Config::rate),
+            sensor_mode: Default::default(),
         })
     }
     fn switch(&mut self, target: &Target, stage: DpiStage, token: u64) -> Result<(), String> {

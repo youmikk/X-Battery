@@ -160,7 +160,8 @@ fn read_with(t: &Target, input_id: u8,
     target.verified_identity = true;
     Ok(Snapshot { target, battery: Some(battery), battery_at: Some(measured),
         battery_unavailable: false, connected: true, dpi: Dpi::default(),
-        polling_rate: Default::default() })
+        polling_rate: Default::default() ,
+        sensor_mode: Default::default(),})
 }
 
 impl DeviceBackend for MchoseK87s {

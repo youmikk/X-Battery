@@ -272,7 +272,8 @@ fn read_with(original: &Target, query: impl FnOnce() -> Option<u8>) -> Result<Sn
     Ok(Snapshot { target, battery: Some(Battery { percent: Some(percent), charging: None,
         estimated_percent: None, voltage_mv: None, approximate: false, level: None }),
         battery_at: Some(Instant::now()), connected: true, battery_unavailable: false,
-        dpi: Dpi::default(), polling_rate: Default::default() })
+        dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
 }
 
 impl DeviceBackend for Akg {

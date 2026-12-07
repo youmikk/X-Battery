@@ -84,6 +84,7 @@ fn read_with(t: &Target, mut exchange: impl FnMut(&[u8], u8) -> Option<Vec<u8>>)
         connected: true,
         dpi: Dpi::default(),
         polling_rate: Default::default(),
+        sensor_mode: Default::default(),
     })
 }
 

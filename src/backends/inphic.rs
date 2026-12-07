@@ -159,6 +159,7 @@ fn read_with(original: &Target, interfaces: &[HidInterface],
         target: target(interface), battery: Some(battery), battery_at: Some(received),
         connected: true, battery_unavailable: false,
         dpi: Dpi::default(), polling_rate: Default::default(),
+ sensor_mode: Default::default(),
     })
 }
 

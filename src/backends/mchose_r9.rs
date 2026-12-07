@@ -199,7 +199,8 @@ fn read_with(t: &Target, transport: &mut impl Transport) -> Result<Snapshot, Str
     target.verified_identity = true;
     Ok(Snapshot { target, battery_at: battery.as_ref().map(|_| Instant::now()), battery,
         battery_unavailable: sleeping, connected: !sleeping, dpi: Dpi::default(),
-        polling_rate: Default::default() })
+        polling_rate: Default::default() ,
+        sensor_mode: Default::default(),})
 }
 
 impl DeviceBackend for MchoseR9 {

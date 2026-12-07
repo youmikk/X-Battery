@@ -124,7 +124,7 @@ fn snapshot(target: &Target, status: Status) -> Snapshot {
         Status::Offline => (false, None), Status::Online(battery) => (true, Some(battery)),
     };
     Snapshot { target: target.clone(), battery_unavailable: false, battery_at: battery.as_ref().map(|_| Instant::now()),
-        battery, connected, dpi: Dpi::default(), polling_rate: Default::default() }
+        battery, connected, dpi: Dpi::default(), polling_rate: Default::default(), sensor_mode: Default::default() }
 }
 
 fn response_snapshot(target: &Target, response: Option<&[u8]>, layout: Layout) -> Result<Snapshot, String> {

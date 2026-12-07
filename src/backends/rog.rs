@@ -163,6 +163,7 @@ impl DeviceBackend for Rog {
             target,
             connected,
             battery_unavailable: false, battery_at: Some(std::time::Instant::now()), polling_rate: Default::default(),
+ sensor_mode: Default::default(),
             dpi,
             battery: outcome.snapshot.battery(),
         })

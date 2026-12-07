@@ -393,6 +393,10 @@ macro_rules! tr {
     ("电量历史记录") => { if $crate::i18n::english() { "Battery history record" } else { "电量历史记录" } };
     ("记录各设备充放电曲线，最多保留 48 小时") => { if $crate::i18n::english() { "Record charging curve up to 48 hours" } else { "记录各设备充放电曲线，最多保留 48 小时" } };
     ("存储路径管理") => { if $crate::i18n::english() { "Storage paths" } else { "存储路径管理" } };
+    ("传感器采样率模式") => { if $crate::i18n::english() { "Sensor sampling mode" } else { "传感器采样率模式" } };
+    ("性能模式") => { if $crate::i18n::english() { "Performance mode" } else { "性能模式" } };
+    ("高采样率响应更快，也更耗电") => { if $crate::i18n::english() { "Higher scan rate responds faster, using more battery" } else { "高采样率响应更快，也更耗电" } };
+    ("当前为竞技 MAX 13K 模式（固件只读），可切换至其他模式或通过官方驱动调整。") => { if $crate::i18n::english() { "Competitive MAX 13K is active (read-only). Switch to another mode or adjust in ATK HUB." } else { "当前为竞技 MAX 13K 模式（固件只读），可切换至其他模式或通过官方驱动调整。" } };
 }
 
 #[macro_export]
@@ -414,6 +418,7 @@ macro_rules! trf {
     ("{s} 秒", $($args:tt)*) => { if $crate::i18n::english() { format!("{s} s", $($args)*) } else { format!("{s} 秒", $($args)*) } };
     ("{} 秒", $($args:tt)*) => { if $crate::i18n::english() { format!("{} s", $($args)*) } else { format!("{} 秒", $($args)*) } };
     ("回报率 {hz} Hz", $($args:tt)*) => { if $crate::i18n::english() { format!("Polling rate {hz} Hz", $($args)*) } else { format!("回报率 {hz} Hz", $($args)*) } };
+    ("传感器模式 {}", $($args:tt)*) => { if $crate::i18n::english() { format!("Sensor mode {}", $($args)*) } else { format!("传感器模式 {}", $($args)*) } };
     ("DPI 档 {stage} → {dpi}", $($args:tt)*) => { if $crate::i18n::english() { format!("DPI stage {stage} → {dpi}", $($args)*) } else { format!("DPI 档 {stage} → {dpi}", $($args)*) } };
     ("当前档位 {s}", $($args:tt)*) => { if $crate::i18n::english() { format!("Active stage {s}", $($args)*) } else { format!("当前档位 {s}", $($args)*) } };
     ("去抖 {c}", $($args:tt)*) => { if $crate::i18n::english() { format!("Debounce {c}", $($args)*) } else { format!("去抖 {c}", $($args)*) } };

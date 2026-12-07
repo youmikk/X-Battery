@@ -762,6 +762,7 @@ impl<C: Channel> Session<C> {
             target,
             battery,
             battery_unavailable: false, battery_at, polling_rate,
+ sensor_mode: Default::default(),
             dpi,
             connected: true,
         })

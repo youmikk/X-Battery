@@ -97,7 +97,7 @@ fn calibration_valid(frame: &[u8]) -> bool {
 fn snapshot(target: &Target, report: Report, received: Instant) -> Snapshot {
     Snapshot { target: target.clone(), connected: true,
         battery_unavailable: false, battery_at: report.battery.as_ref().map(|_| received), battery: report.battery,
-        dpi: Dpi::default(), polling_rate: Default::default() }
+        dpi: Dpi::default(), polling_rate: Default::default(), sensor_mode: Default::default() }
 }
 
 impl DeviceBackend for DualSense {

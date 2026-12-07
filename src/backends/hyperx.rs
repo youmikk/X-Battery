@@ -95,7 +95,7 @@ fn sample(mut query: impl FnMut(Query) -> Option<Reply>) -> Option<Sample> {
 fn snapshot(target: &Target, sample: Sample) -> Snapshot {
     Snapshot { target: target.clone(), connected: sample.connected,
         battery_unavailable: !sample.connected, battery: sample.battery, battery_at: sample.measured,
-        dpi: Dpi::default(), polling_rate: Default::default() }
+        dpi: Dpi::default(), polling_rate: Default::default(), sensor_mode: Default::default() }
 }
 
 impl DeviceBackend for HyperX {
@@ -262,7 +262,7 @@ mod cloud_ii {
             .ok_or_else(|| crate::i18n::translate("设备暂未响应，请唤醒或检查连接后重试").to_string())?;
         Ok(Snapshot { target: target.clone(), connected: true, battery_unavailable: false,
             battery: Some(battery), battery_at: Some(measured),
-            dpi: Dpi::default(), polling_rate: Default::default() })
+            dpi: Dpi::default(), polling_rate: Default::default(), sensor_mode: Default::default() })
     }
 
     pub(super) fn read(api: &HidApi, target: &Target) -> Result<Snapshot, String> {

@@ -20,10 +20,18 @@ use windows_collections::IIterable;
 use windows_future::{AsyncOperationProgressHandler, AsyncStatus};
 
 pub enum Completion {
-    Checked(Vec<StorePackageUpdate>),
+    Checked {
+        updates: Vec<StorePackageUpdate>,
+        mandatory: bool,
+    },
     Downloaded,
     Installed,
     Canceled,
+}
+
+pub enum TransferStart {
+    Pending(Pending),
+    SilentUnavailable,
 }
 
 pub struct Pending {
@@ -205,10 +213,15 @@ impl Api {
                 let results = operation.GetResults().map_err(failure)?;
                 let count = results.Size().map_err(failure)?;
                 let mut updates = Vec::new();
+                let mut mandatory = false;
                 for index in 0..count {
-                    updates.push(results.GetAt(index).map_err(failure)?);
+                    let update = results.GetAt(index).map_err(failure)?;
+                    if update.Mandatory().unwrap_or(false) {
+                        mandatory = true;
+                    }
+                    updates.push(update);
                 }
-                Ok(Some(Completion::Checked(updates)))
+                Ok(Some(Completion::Checked { updates, mandatory }))
             }),
             cancel: Box::new(move || {
                 let _ = cancellation.Cancel();
@@ -218,14 +231,25 @@ impl Api {
         })
     }
 
+    pub fn can_silently_download(&self) -> bool {
+        self.context
+            .CanSilentlyDownloadStorePackageUpdates()
+            .unwrap_or(false)
+    }
+
     /// 仅下载更新包而不立即关闭安装，用于在应用运行时长不足 60 秒时提前拉取更新包。
     pub fn download(
         &self,
         updates: &[StorePackageUpdate],
-    ) -> Result<Pending, Failure> {
+        silent_only: bool,
+    ) -> Result<TransferStart, Failure> {
         let packages: IIterable<StorePackageUpdate> =
             updates.iter().cloned().map(Some).collect::<Vec<_>>().into();
-        let silent = self.context.CanSilentlyDownloadStorePackageUpdates().unwrap_or(false);
+        let silent = self.can_silently_download();
+        if silent_only && !silent {
+            crate::diagnostics::event("store_mandatory_update_silent_unavailable", "download");
+            return Ok(TransferStart::SilentUnavailable);
+        }
         crate::diagnostics::event(
             "store_update_started",
             if silent { "silent_download" } else { "interactive_download" },
@@ -238,16 +262,24 @@ impl Api {
                 .RequestDownloadStorePackageUpdatesAsync(&packages)
         }
         .map_err(failure)?;
-        Ok(track_transfer(operation, || Completion::Downloaded))
+        Ok(TransferStart::Pending(track_transfer(
+            operation,
+            || Completion::Downloaded,
+        )))
     }
 
     pub fn update(
         &self,
         updates: &[StorePackageUpdate],
-    ) -> Result<Pending, Failure> {
+        silent_only: bool,
+    ) -> Result<TransferStart, Failure> {
         let packages: IIterable<StorePackageUpdate> =
             updates.iter().cloned().map(Some).collect::<Vec<_>>().into();
-        let silent = self.context.CanSilentlyDownloadStorePackageUpdates().unwrap_or(false);
+        let silent = self.can_silently_download();
+        if silent_only && !silent {
+            crate::diagnostics::event("store_mandatory_update_silent_unavailable", "install");
+            return Ok(TransferStart::SilentUnavailable);
+        }
         crate::diagnostics::event("store_update_started", if silent { "silent" } else { "interactive" });
         let operation = if silent {
             self.context
@@ -257,7 +289,10 @@ impl Api {
                 .RequestDownloadAndInstallStorePackageUpdatesAsync(&packages)
         }
         .map_err(failure)?;
-        Ok(track_transfer(operation, || Completion::Installed))
+        Ok(TransferStart::Pending(track_transfer(
+            operation,
+            || Completion::Installed,
+        )))
     }
 }
 

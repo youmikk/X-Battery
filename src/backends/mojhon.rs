@@ -204,7 +204,7 @@ fn snapshot(interface: &HidInterface, sample: Option<(Battery, Instant)>) -> Sna
     let connected = sample.is_some();
     let (battery, battery_at) = sample.map_or((None, None), |(battery, at)| (Some(battery), Some(at)));
     Snapshot { target, battery, battery_at, connected, battery_unavailable: !connected,
-        dpi: Dpi::default(), polling_rate: Default::default() }
+        dpi: Dpi::default(), polling_rate: Default::default(), sensor_mode: Default::default() }
 }
 
 fn query_with(interface: &HidInterface, deadline: Instant, mut now: impl FnMut() -> Instant,

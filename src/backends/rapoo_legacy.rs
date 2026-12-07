@@ -182,7 +182,8 @@ fn read_with(t: &Target, transport: &mut impl Transport) -> Result<Snapshot, Str
     target.verified_identity = true;
     Ok(Snapshot { target, battery: Some(battery), battery_at: Some(Instant::now()),
         battery_unavailable: false, connected: true, dpi: Dpi::default(),
-        polling_rate: Default::default() })
+        polling_rate: Default::default() ,
+        sensor_mode: Default::default(),})
 }
 
 impl DeviceBackend for RapooLegacy {

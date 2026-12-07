@@ -440,7 +440,9 @@ fn device_header(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
                         && !basic.dpi.writable
                         && !basic.dpi.stage_writable
                         && basic.polling_rate.current.is_none()
-                        && !basic.polling_rate.writable)
+                        && !basic.polling_rate.writable
+                        && basic.sensor_mode.current.is_none()
+                        && !basic.sensor_mode.writable)
                 {
                     return false;
                 }
@@ -645,7 +647,7 @@ pub fn page(p: &mut Painter, ui: &mut Ui, d: &Data, f: &Frame) {
     // 占位状态（`State::default()`）也算读不到 —— 否则开关/下拉照常可点。
     ui.locked = !d.state.is_some_and(|s| !placeholder_state(s));
     if let Some(basic) = d.basic { ui.locked = !basic.connected ||
-        !(basic.dpi.writable || basic.dpi.stage_writable || basic.dpi.stage_editable || basic.polling_rate.writable); }
+        !(basic.dpi.writable || basic.dpi.stage_writable || basic.dpi.stage_editable || basic.polling_rate.writable || basic.sensor_mode.writable); }
     ui.locked |= d.selected.is_some_and(|reading| reading.is_discovering());
 
     let mut c = Cursor::new(f);

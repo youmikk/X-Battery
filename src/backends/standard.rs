@@ -315,7 +315,8 @@ fn complete_read(cache: &mut Cache, lease: &ReadLease, target: &Target,
     let (percent, measured) = cache.sample(lease, percent, now)?.ok_or("设备无有效电量回报")?;
     Ok(Snapshot {
         target: target.clone(), connected: true, battery_unavailable: false,
-        battery_at: Some(measured), polling_rate: Default::default(), dpi: Dpi::default(),
+        battery_at: Some(measured), polling_rate: Default::default(),
+ sensor_mode: Default::default(), dpi: Dpi::default(),
         battery: Some(battery(percent)),
     })
 }

@@ -3,7 +3,7 @@
 //! 支持电量、电压、充电状态、设备身份识别，以及已验证传感器的 DPI 与回报率读写。
 use super::*;
 use crate::{
-    device::{DpiStage, DpiWriteEffect, PollingRate, StageContext},
+    device::{DpiStage, DpiWriteEffect, PollingRate, SensorMode, SensorSamplingMode, StageContext},
     hid::HidDevice,
     win32::to_wide,
 };
@@ -23,10 +23,12 @@ const V2_CMD_BATTERY: u8 = 0x07;
 const V2_CMD_CONFIG: u8 = 0x09;
 const V2_CMD_CHARGE: u8 = 0x0f;
 const V2_CMD_READ_MEM: u8 = 0x17;
+const V2_CMD_SET_SENSOR_MODE: u8 = 0x1f;
 const V2_CMD_IDENTIFY: u8 = 0x4a;
 const V2_CMD_ONLINE: u8 = 0x81;
 const DPI_TABLE_ADDR: u16 = 1;
 const DPI_TABLE_LEN: usize = 66;
+const SENSOR_MODE_ADDR: u16 = 74;
 const READ_MEM_CHUNK: usize = 10;
 const TIMEOUT_MS: u32 = 1_000;
 const PROBE_TIMEOUT_MS: u32 = 300;
@@ -252,6 +254,7 @@ struct V2Profile {
     name: &'static str,
     sensor: Option<V2Sensor>,
     max_rate: u16,
+    sensor_mode: bool,
 }
 
 impl V2Profile {
@@ -261,35 +264,59 @@ impl V2Profile {
                 name: "ATK Dragonfly A9 Pro Max 2.0",
                 sensor: Some(V2Sensor::Step50 { min: 100, max: 30000 }),
                 max_rate: 8000,
+                sensor_mode: true,
             }),
             [2, 14] => Some(Self {
                 name: "ATK Dragonfly A9 Pro Max 2.0",
                 sensor: Some(V2Sensor::Ultra { min: 10, max: 42000 }),
                 max_rate: 8000,
+                sensor_mode: true,
             }),
             [2, 27] => Some(Self {
                 name: "ATK Dragonfly A9 Pro Max 2.0",
                 sensor: Some(V2Sensor::Step50 { min: 50, max: 36000 }),
                 max_rate: 8000,
+                sensor_mode: true,
             }),
             [2, 8] => Some(Self {
                 name: "VXE R1 NK",
                 sensor: Some(V2Sensor::Step50 { min: 100, max: 18000 }),
                 max_rate: 1000,
+                sensor_mode: false,
             }),
             // 以下型号传感器编码尚未确认，仅识别名称并禁止写入。
             [2, 34] => Some(Self {
                 name: "ATK A9 Plus 3.0",
                 sensor: None,
                 max_rate: 1000,
+                sensor_mode: false,
             }),
             [2, 19] => Some(Self {
                 name: "VXE Dragonfly R2",
                 sensor: None,
                 max_rate: 1000,
+                sensor_mode: false,
             }),
             _ => None,
         }
+    }
+}
+
+fn decode_v2_sensor_mode(code: u8) -> Option<SensorSamplingMode> {
+    match code {
+        0 => Some(SensorSamplingMode::Basic),
+        4 => Some(SensorSamplingMode::Competitive),
+        5 => Some(SensorSamplingMode::CompetitiveMax),
+        _ => None,
+    }
+}
+
+fn encode_v2_sensor_mode(mode: SensorSamplingMode) -> Option<u8> {
+    match mode {
+        SensorSamplingMode::Basic => Some(0),
+        SensorSamplingMode::Competitive => Some(4),
+        SensorSamplingMode::CompetitiveMax => Some(5),
+        SensorSamplingMode::CompetitiveMax13k => None,
     }
 }
 
@@ -650,6 +677,34 @@ impl<C: V2Channel> Session<C> {
         parse_v2_dpi_table(&raw, self.id)
     }
 
+    fn query_sensor_mode(&mut self) -> Option<SensorSamplingMode> {
+        let raw = self.read_memory(SENSOR_MODE_ADDR, 1)?;
+        decode_v2_sensor_mode(*raw.first()?)
+    }
+
+    fn build_sensor_mode(&self, current: Option<SensorSamplingMode>) -> SensorMode {
+        if !self.profile.is_some_and(|p| p.sensor_mode) {
+            return SensorMode::default();
+        }
+        let Some(current) = current else {
+            return SensorMode::default();
+        };
+        let writable = self.profile.is_some_and(|p| p.sensor.is_some());
+        SensorMode {
+            current: Some(current),
+            values: if writable {
+                vec![
+                    SensorSamplingMode::Basic,
+                    SensorSamplingMode::Competitive,
+                    SensorSamplingMode::CompetitiveMax,
+                ]
+            } else {
+                Vec::new()
+            },
+            writable,
+        }
+    }
+
     fn build_dpi(&self, table: &V2DpiTable) -> Dpi {
         let sensor = self.profile.and_then(|p| p.sensor);
         let all_valid = sensor.is_some_and(|s| {
@@ -732,16 +787,22 @@ impl<C: V2Channel> Session<C> {
         }
         target.verified_identity = true;
 
-        let (dpi, polling_rate) = if detail {
+        let (dpi, polling_rate, sensor_mode) = if detail {
             let current_rate = self.query_polling_rate();
             let rate = self.build_polling_rate(current_rate);
             let dpi = self
                 .read_dpi_table()
                 .map(|table| self.build_dpi(&table))
                 .unwrap_or_default();
-            (dpi, rate)
+            let sensor_mode = if self.profile.is_some_and(|p| p.sensor_mode) {
+                let current_mode = self.query_sensor_mode();
+                self.build_sensor_mode(current_mode)
+            } else {
+                SensorMode::default()
+            };
+            (dpi, rate, sensor_mode)
         } else {
-            (Dpi::default(), PollingRate::default())
+            (Dpi::default(), PollingRate::default(), SensorMode::default())
         };
 
         Ok(Snapshot {
@@ -752,6 +813,7 @@ impl<C: V2Channel> Session<C> {
             connected: true,
             dpi,
             polling_rate,
+            sensor_mode,
         })
     }
 
@@ -923,6 +985,26 @@ impl<C: V2Channel> Session<C> {
         }
         Ok(())
     }
+
+    fn set_sensor_mode(&mut self, mode: SensorSamplingMode) -> Result<(), String> {
+        let (profile, _) = self.require_writable_sensor()?;
+        if !profile.sensor_mode {
+            return Err("此设备暂不支持该传感器采样率模式".into());
+        }
+        let code = encode_v2_sensor_mode(mode).ok_or("不支持写入该传感器采样率模式")?;
+        let _ = self.query(
+            self.mouse_target(),
+            V2_CMD_SET_SENSOR_MODE,
+            3,
+            1,
+            &[code],
+            TIMEOUT_MS,
+        );
+        if self.query_sensor_mode() != Some(mode) {
+            return Err("无法确认设备已保存设置，请刷新后检查".into());
+        }
+        Ok(())
+    }
 }
 
 fn with_live_session<T>(
@@ -980,6 +1062,7 @@ fn read_with(
         connected: true,
         dpi: Dpi::default(),
         polling_rate: Default::default(),
+        sensor_mode: Default::default(),
     })
 }
 
@@ -1026,6 +1109,15 @@ impl DeviceBackend for AtkNano {
 
     fn set_polling_rate(&self, api: &HidApi, t: &Target, hz: u16) -> Result<(), String> {
         with_live_session(api, t, |session, _| session.set_polling_rate(hz))
+    }
+
+    fn set_sensor_mode(
+        &self,
+        api: &HidApi,
+        t: &Target,
+        mode: SensorSamplingMode,
+    ) -> Result<(), String> {
+        with_live_session(api, t, |session, _| session.set_sensor_mode(mode))
     }
 }
 
@@ -1091,6 +1183,7 @@ mod tests {
         charge_raw: Option<u8>,
         id: Option<[u8; 2]>,
         rate_code: u8,
+        sensor_mode_code: u8,
         dpi_raw: [u8; DPI_TABLE_LEN],
         accept_writes: bool,
         writes: Vec<(u8, Vec<u8>)>,
@@ -1122,6 +1215,7 @@ mod tests {
                 charge_raw: Some(0x3b),
                 id: Some([2, 14]),
                 rate_code: 4, // 8000 Hz
+                sensor_mode_code: 4, // Competitive
                 dpi_raw,
                 accept_writes: true,
                 writes: Vec::new(),
@@ -1174,9 +1268,13 @@ mod tests {
                 V2_CMD_READ_MEM => {
                     let addr = u16::from_le_bytes([request[8], request[9]]);
                     let count = usize::from(request[10]);
-                    let start = usize::from(addr.checked_sub(DPI_TABLE_ADDR)?);
                     let mut payload = vec![request[8], request[9], count as u8];
-                    payload.extend_from_slice(&self.dpi_raw[start..start + count]);
+                    if addr == SENSOR_MODE_ADDR && count == 1 {
+                        payload.push(self.sensor_mode_code);
+                    } else {
+                        let start = usize::from(addr.checked_sub(DPI_TABLE_ADDR)?);
+                        payload.extend_from_slice(&self.dpi_raw[start..start + count]);
+                    }
                     v2_reply(8, 64, cmd, &payload)
                 }
                 V2_CMD_SET_DPI => {
@@ -1197,6 +1295,14 @@ mod tests {
                     self.writes.push((cmd, vec![code]));
                     if self.accept_writes {
                         self.rate_code = code;
+                    }
+                    v2_reply(8, 64, cmd, &[0])
+                }
+                V2_CMD_SET_SENSOR_MODE => {
+                    let code = request[8];
+                    self.writes.push((cmd, vec![code]));
+                    if self.accept_writes {
+                        self.sensor_mode_code = code;
                     }
                     v2_reply(8, 64, cmd, &[0])
                 }
@@ -1418,6 +1524,16 @@ mod tests {
             session.snapshot(&base, true).unwrap().polling_rate.current,
             Some(4000)
         );
+
+        // 读取并切换 V2 传感器采样率模式（0/4/5）并校验回读
+        assert_eq!(snap.sensor_mode.current, Some(SensorSamplingMode::Competitive));
+        assert!(snap.sensor_mode.writable);
+        session.set_sensor_mode(SensorSamplingMode::CompetitiveMax).unwrap();
+        assert_eq!(
+            session.snapshot(&base, true).unwrap().sensor_mode.current,
+            Some(SensorSamplingMode::CompetitiveMax)
+        );
+        assert!(session.set_sensor_mode(SensorSamplingMode::CompetitiveMax13k).is_err());
 
         // 1K 接收器限制最高回报率为 1000 Hz
         let iface_1k = interface_pid(0x1216, "nano1k");

@@ -361,7 +361,7 @@ fn snapshot(t: &Target, sample: Sample) -> Snapshot {
         battery: Some(Battery { percent: Some(sample.percent), charging: None,
             estimated_percent: None, voltage_mv: None, approximate: false, level: None }),
         battery_at: Some(sample.received), battery_unavailable: false,
-        connected: true, dpi: Dpi::default(), polling_rate: Default::default() }
+        connected: true, dpi: Dpi::default(), polling_rate: Default::default(), sensor_mode: Default::default() }
 }
 
 impl DeviceBackend for RapooMt560 {

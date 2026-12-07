@@ -74,6 +74,7 @@ pub struct InstallProgress {
 pub struct View {
     pub phase: Phase,
     pub available: bool,
+    pub mandatory: bool,
     pub home_visible: bool,
     pub failure: Option<Failure>,
     pub last_checked_day: Option<u32>,
@@ -90,6 +91,7 @@ pub struct Record {
     pub auto_check_day: Option<u32>,
     pub last_checked_day: Option<u32>,
     pub available: bool,
+    pub mandatory: bool,
     pub dismissed_day: Option<u32>,
     pub prompted_day: Option<u32>,
     pub notified_day: Option<u32>,
@@ -125,6 +127,10 @@ pub struct State {
     pub check_kind: CheckKind,
     pub retry_at: Option<Instant>,
     pub pending_update: bool,
+    /// 当前是否正处于由 `Mandatory` 自动触发的后台静默更新流程中（只允许静默安装，绝不意外弹系统 UAC）。
+    pub auto_mandatory_active: bool,
+    /// 单次进程运行期间是否已自动尝试过强制更新，防止失败或取消后进入重试死循环。
+    mandatory_auto_attempted: bool,
     automatic_attempts: u8,
 }
 
@@ -146,6 +152,8 @@ impl State {
             check_kind: CheckKind::Automatic,
             retry_at: None,
             pending_update: false,
+            auto_mandatory_active: false,
+            mandatory_auto_attempted: false,
             automatic_attempts: 0,
         }
     }
@@ -159,7 +167,11 @@ impl State {
             if self.record.auto_check_day != Some(day) {
                 self.automatic_attempts = 0;
             }
-            if self.automatic_attempts == 0 && self.record.auto_check_day == Some(day) {
+            // 若缓存已标记存在强制热修，新进程首次启动允许当天再次复查以便重新尝试静默安装。
+            if self.automatic_attempts == 0
+                && self.record.auto_check_day == Some(day)
+                && !self.record.mandatory
+            {
                 return false;
             }
             if self.automatic_attempts >= MAX_AUTO_ATTEMPTS {
@@ -171,6 +183,7 @@ impl State {
         self.check_kind = kind;
         if kind == CheckKind::BeforeUpdate {
             self.pending_update = false;
+            self.auto_mandatory_active = false;
         }
         if kind == CheckKind::Manual {
             // 在手动检查发起时清除旧的抑制记录，确保检查进行期间用户新点的“稍后”不会被检查完成覆盖。
@@ -193,6 +206,7 @@ impl State {
         if self.phase == Phase::Unsupported {
             return false;
         }
+        self.auto_mandatory_active = false;
         if matches!(
             self.phase,
             Phase::AwaitingPreparation
@@ -222,21 +236,66 @@ impl State {
         true
     }
 
+    #[cfg(test)]
     pub fn checked(&mut self, available: bool, day: u32) {
+        self.checked_with_mandatory(available, false, false, day);
+    }
+
+    /// 处理商店检查结果，并在检测到 `Mandatory` 强制更新且允许静默下载时自动衔接安装准备阶段。
+    /// 返回 `true` 表示本次由强制更新自动触发了后台静默更新流程。
+    pub fn checked_with_mandatory(
+        &mut self,
+        available: bool,
+        mandatory: bool,
+        can_silent: bool,
+        day: u32,
+    ) -> bool {
+        let mandatory = available && mandatory;
+        let escalated = mandatory && !self.record.mandatory;
         self.record.available = available;
+        self.record.mandatory = mandatory;
+        if mandatory {
+            self.record.dismissed_day = None;
+            if escalated {
+                self.record.prompted_day = None;
+                self.record.notified_day = None;
+            }
+        }
         self.record.last_checked_day = Some(day);
         self.retry_at = None;
         self.failure = None;
         self.progress = None;
         self.downloaded = false;
         let upgrade = std::mem::take(&mut self.pending_update);
-        self.phase = if !available {
-            Phase::Current
-        } else if self.check_kind == CheckKind::BeforeUpdate || upgrade {
-            Phase::AwaitingPreparation
-        } else {
-            Phase::Available
-        };
+        if !available {
+            self.auto_mandatory_active = false;
+            self.phase = Phase::Current;
+            return false;
+        }
+        if self.check_kind == CheckKind::BeforeUpdate || upgrade {
+            self.auto_mandatory_active = false;
+            self.phase = Phase::AwaitingPreparation;
+            return false;
+        }
+        if mandatory && can_silent && !self.mandatory_auto_attempted {
+            self.mandatory_auto_attempted = true;
+            self.auto_mandatory_active = true;
+            self.phase = Phase::AwaitingPreparation;
+            return true;
+        }
+        self.auto_mandatory_active = false;
+        self.phase = Phase::Available;
+        false
+    }
+
+    /// 自动静默强制更新期间若系统静默能力退化（如切到按流量计费网络），平滑退回可见提示态，
+    /// 避免在后台意外弹出交互式商店权限窗口打扰用户。
+    pub fn fallback_mandatory_to_prompt(&mut self) {
+        self.auto_mandatory_active = false;
+        self.phase = Phase::Available;
+        self.failure = None;
+        self.progress = None;
+        self.downloaded = false;
     }
 
     pub fn check_failed(&mut self, failure: Failure, now: Instant) {
@@ -271,7 +330,9 @@ impl State {
 
     pub fn dismiss(&mut self, day: u32) {
         self.pending_update = false;
-        self.record.dismissed_day = Some(day);
+        if !self.record.mandatory {
+            self.record.dismissed_day = Some(day);
+        }
     }
 
     pub fn take_prompt(&mut self, home_active: bool, day: u32) -> bool {
@@ -298,12 +359,13 @@ impl State {
 
     pub fn view(&self, day: u32) -> View {
         let home_visible = (self.record.available || self.phase == Phase::RestartFailed)
-            && self.record.dismissed_day != Some(day)
+            && (self.record.mandatory || self.record.dismissed_day != Some(day))
             && self.phase != Phase::Unsupported
             && self.phase != Phase::Installed;
         View {
             phase: self.phase,
             available: self.record.available,
+            mandatory: self.record.mandatory,
             home_visible,
             failure: self.failure,
             last_checked_day: self.record.last_checked_day,
@@ -597,5 +659,76 @@ mod tests {
         assert!(!state.view(20261207).home_visible);
         assert!(!state.take_prompt(true, 20261207));
         assert!(!state.take_notification(false, 20261207));
+    }
+
+    #[test]
+    fn mandatory_update_auto_starts_silent_once_and_never_loops() {
+        let mut state = State::new(record(), true);
+        assert!(state.begin_check(CheckKind::Automatic, 20261207));
+        assert!(state.checked_with_mandatory(true, true, true, 20261207));
+        assert_eq!(state.phase, Phase::AwaitingPreparation);
+        assert!(state.auto_mandatory_active);
+        assert!(state.view(20261207).mandatory);
+
+        // 若静默安装中途失败，本进程内再次手动/自动检查不应反复自动拉起造成重试死循环。
+        state.phase = Phase::UpdateFailed;
+        state.auto_mandatory_active = false;
+        assert!(state.begin_check(CheckKind::Manual, 20261207));
+        assert!(!state.checked_with_mandatory(true, true, true, 20261207));
+        assert_eq!(state.phase, Phase::Available);
+        assert!(!state.auto_mandatory_active);
+        assert!(state.view(20261207).mandatory);
+    }
+
+    #[test]
+    fn mandatory_update_without_silent_falls_back_to_non_dismissible_prompt() {
+        let mut state = State::new(record(), true);
+        // 当天早些时候普通更新已被通知且用户点了“稍后”。
+        assert!(state.begin_check(CheckKind::Automatic, 20261207));
+        state.checked(true, 20261207);
+        assert!(state.take_notification(false, 20261207));
+        state.dismiss(20261207);
+        assert!(!state.view(20261207).home_visible);
+
+        // 随后升级为强制更新且系统不支持静默下载：清除当日抑制并恢复可见提醒。
+        assert!(state.begin_check(CheckKind::Manual, 20261207));
+        assert!(!state.checked_with_mandatory(true, true, false, 20261207));
+        assert_eq!(state.phase, Phase::Available);
+        assert!(!state.auto_mandatory_active);
+        assert!(state.view(20261207).mandatory);
+        assert!(state.view(20261207).home_visible);
+        assert!(state.take_notification(false, 20261207));
+        assert!(state.take_prompt(true, 20261207));
+
+        // 强制更新不能被“稍后”隐藏。
+        state.dismiss(20261207);
+        assert!(state.view(20261207).home_visible);
+        assert!(state.record.dismissed_day.is_none());
+    }
+
+    #[test]
+    fn mandatory_fallback_and_restart_recheck_work_cleanly() {
+        let mut state = State::new(record(), true);
+        assert!(state.begin_check(CheckKind::Automatic, 20261207));
+        assert!(state.checked_with_mandatory(true, true, true, 20261207));
+        assert!(state.auto_mandatory_active);
+
+        // 静默能力中途退化：平滑回到 Available 提示态，不弹交互 UAC。
+        state.fallback_mandatory_to_prompt();
+        assert_eq!(state.phase, Phase::Available);
+        assert!(!state.auto_mandatory_active);
+        assert!(state.view(20261207).mandatory);
+
+        // 用户主动点击“立即更新”应清除 auto_mandatory_active，允许交互安装。
+        assert!(state.request_update());
+        assert!(!state.auto_mandatory_active);
+
+        // 进程重启后若缓存仍有 mandatory 标记，即使当天检查过也允许启动首次自动复查。
+        let mut restarted = State::new(state.record.clone(), true);
+        assert_eq!(restarted.phase, Phase::Available);
+        assert!(restarted.view(20261207).mandatory);
+        assert!(restarted.begin_check(CheckKind::Automatic, 20261207));
+        assert!(restarted.checked_with_mandatory(true, true, true, 20261207));
+        assert_eq!(restarted.phase, Phase::AwaitingPreparation);
     }
 }

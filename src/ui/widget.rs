@@ -205,6 +205,7 @@ pub enum Act {
     AddBasicDpiStage,
     RemoveNewBasicDpiStage(u8),
     BasicPollingRate(u16),
+    BasicSensorMode(crate::device::SensorSamplingMode),
     DpiPresetMode(bool),
     DpiPresetCount(u8),
     /// 点一下开关。
@@ -1222,7 +1223,7 @@ mod drag_tests {
     #[test]
     fn automatic_update_reminders_are_limited_to_home() {
         let view = crate::store::View {
-            phase: crate::store::Phase::Available, available: true, home_visible: true,
+            phase: crate::store::Phase::Available, available: true, mandatory: false, home_visible: true,
             failure: None, last_checked_day: None, progress: None,
             downloaded: false, restart_wait_secs: None,
         };

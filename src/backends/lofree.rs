@@ -120,7 +120,8 @@ impl DeviceBackend for Lofree {
             charging: None, voltage_mv: None, approximate: false, level: None });
         Ok(Snapshot { target: target.clone(), battery, battery_at: sample.measured,
             battery_unavailable: !sample.connected, connected: sample.connected,
-            dpi: Dpi::default(), polling_rate: Default::default() })
+            dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
     }
 }
 

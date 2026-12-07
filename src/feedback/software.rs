@@ -104,6 +104,8 @@ fn operation(value: &str) -> &'static str {
         "store_update_cache_failed" => "store_update_cache_failed",
         "store_restart_registration_failed" => "store_restart_registration_failed",
         "store_update_started" => "store_update_started",
+        "store_mandatory_update_detected" => "store_mandatory_update_detected",
+        "store_mandatory_update_silent_unavailable" => "store_mandatory_update_silent_unavailable",
         "store_update_installed" => "store_update_installed",
         "store_update_canceled" => "store_update_canceled",
         "store_update_failed" => "store_update_failed",

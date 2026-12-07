@@ -260,7 +260,8 @@ fn read_with(target: &Target, mut exchange: impl FnMut(u8, bool) -> Option<Vec<u
     // keeps its own policy and still uses the shared frame decoder above.
     Ok(Snapshot {
         target, battery: Some(battery), battery_unavailable: false, battery_at: Some(Instant::now()),
-        dpi: Dpi::default(), polling_rate: Default::default(), connected: true,
+        dpi: Dpi::default(), polling_rate: Default::default(),
+ sensor_mode: Default::default(), connected: true,
     })
 }
 
@@ -289,6 +290,7 @@ fn read_aula_with(
         connected: true,
         dpi: Dpi::default(),
         polling_rate: Default::default(),
+        sensor_mode: Default::default(),
     })
 }
 

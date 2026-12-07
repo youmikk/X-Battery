@@ -251,6 +251,7 @@ impl<C: Channel> Session<C> {
             battery_unavailable: false, battery_at,
             dpi,
             polling_rate: rate,
+            sensor_mode: Default::default(),
             connected: true,
         })
     }

@@ -423,7 +423,7 @@ pub fn draw_frame(
                 if ui.show_close_dialog {
                     pages::draw_close_dialog(p, ui, a.view_w, a.view_h);
                 } else if ui.show_update_dialog {
-                    crate::ui::store_updates::dialog(p, ui, a.view_w, a.view_h);
+                    crate::ui::store_updates::dialog(p, ui, a.view_w, a.view_h, data.store.mandatory);
                 } else {
                     pages::draw_onboarding_dialog(p, ui, a.view_w, a.view_h);
                 }
@@ -1532,7 +1532,7 @@ mod animation_tests {
                     native_notifications_supported: false, version: "test",
                     readings: &readings, audio: &audio, basic: None,
                     store: crate::store::View {
-                        phase: crate::store::Phase::Unsupported, available: false,
+                        phase: crate::store::Phase::Unsupported, available: false, mandatory: false,
                         home_visible: false, failure: None, last_checked_day: None,
                         progress: None, downloaded: false, restart_wait_secs: None,
                     },
@@ -1804,7 +1804,7 @@ mod animation_tests {
                 native_notifications_supported: false, version: "test",
                 readings: &readings, audio: &audio, basic: None,
                 store: crate::store::View {
-                    phase: crate::store::Phase::Unsupported, available: false,
+                    phase: crate::store::Phase::Unsupported, available: false, mandatory: false,
                     home_visible: false, failure: None, last_checked_day: None,
                     progress: None, downloaded: false, restart_wait_secs: None,
                 },

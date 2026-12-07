@@ -483,6 +483,12 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
                 env.submit(Cmd::BasicPollingRate { target: basic.target, hz });
             }
         }
+        Act::BasicSensorMode(mode) => {
+            if let Some(basic) = env.basic().filter(|b| b.connected && b.sensor_mode.writable
+                && b.sensor_mode.values.contains(&mode)) {
+                env.submit(Cmd::BasicSensorMode { target: basic.target, mode });
+            }
+        }
 
         Act::SetSlide(s, frac) => {
             // 拖拽中只改「这一帧显示什么」，**不写设备**。

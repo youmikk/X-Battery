@@ -314,6 +314,43 @@ pub enum PollingRateConnection {
     Wireless,
 }
 
+/// 传感器采样率 / 性能模式（ATK / VXE CompX 与 0xFF05 V2）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SensorSamplingMode {
+    Basic,
+    Competitive,
+    CompetitiveMax,
+    /// 固件只读上报的高阶模式（如竞技 MAX 13K），展示但不主动写入。
+    CompetitiveMax13k,
+}
+
+impl SensorSamplingMode {
+    pub fn label(self) -> &'static str {
+        if crate::i18n::english() {
+            match self {
+                Self::Basic => "Basic",
+                Self::Competitive => "Competitive",
+                Self::CompetitiveMax => "Competitive MAX",
+                Self::CompetitiveMax13k => "Competitive MAX 13K",
+            }
+        } else {
+            match self {
+                Self::Basic => "基础模式",
+                Self::Competitive => "竞技模式",
+                Self::CompetitiveMax => "竞技 MAX",
+                Self::CompetitiveMax13k => "竞技 MAX 13K",
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SensorMode {
+    pub current: Option<SensorSamplingMode>,
+    pub values: Vec<SensorSamplingMode>,
+    pub writable: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DpiStage {
     /// 协议中的原始档位编号；禁用档位不会导致后续编号重排。

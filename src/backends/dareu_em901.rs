@@ -522,6 +522,7 @@ fn read_with(t: &Target, split: bool, transport: &mut impl Transport) -> Result<
             connected: true,
             dpi: Dpi::default(),
             polling_rate: Default::default(),
+            sensor_mode: Default::default(),
         });
     }
     trace::record(

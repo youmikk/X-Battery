@@ -111,7 +111,8 @@ impl Schedule {
             charging: match value { 0 => Some(false), 1 => Some(true), _ => None },
             estimated_percent: None, approximate: false, voltage_mv: None, level: None }),
             battery_at: Some(measured), connected: true, battery_unavailable: false,
-            dpi: Dpi::default(), polling_rate: Default::default() })
+            dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
     }
 }
 

@@ -326,6 +326,7 @@ fn read_snapshot<C: Channel>(
         battery: Some(battery),
         dpi: Dpi::default(),
         polling_rate: PollingRate::default(),
+        sensor_mode: Default::default(),
         connected: true,
         battery_at: Some(Instant::now()),
         battery_unavailable: false,

@@ -47,7 +47,8 @@ fn read_with(target: &Target, mut exchange: impl FnMut(&[u8]) -> Option<Vec<u8>>
     let reply = exchange(&request()).ok_or_else(fail)?;
     let battery = battery(&reply).ok_or_else(fail)?;
     Ok(Snapshot { target: target.clone(), battery: Some(battery), battery_at: Some(Instant::now()),
-        battery_unavailable: false, connected: true, dpi: Dpi::default(), polling_rate: Default::default() })
+        battery_unavailable: false, connected: true, dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
 }
 
 impl DeviceBackend for Edifier {

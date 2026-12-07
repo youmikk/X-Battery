@@ -116,7 +116,8 @@ fn read_with(original: &Target, interfaces: &[HidInterface],
     let battery = battery.ok_or(UNAVAILABLE)?;
     if !prove(interface) { return Err(UNAVAILABLE.into()); }
     Ok(Snapshot { target: target(interface), battery: Some(battery), battery_at: Some(received), connected: true,
-        battery_unavailable: false, dpi: Dpi::default(), polling_rate: Default::default() })
+        battery_unavailable: false, dpi: Dpi::default(), polling_rate: Default::default() ,
+ sensor_mode: Default::default(),})
 }
 
 impl DeviceBackend for LangtuT98 {

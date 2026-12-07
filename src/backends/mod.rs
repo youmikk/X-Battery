@@ -445,6 +445,7 @@ pub struct Snapshot {
     pub battery: Option<Battery>,
     pub dpi: Dpi,
     pub polling_rate: crate::device::PollingRate,
+    pub sensor_mode: crate::device::SensorMode,
     pub connected: bool,
     pub battery_at: Option<std::time::Instant>,
     /// Explicit no-battery evidence, distinct from a silent or failed query.
@@ -455,6 +456,7 @@ impl Snapshot {
     pub fn disable_writes(&mut self) {
         self.dpi.disable_writes();
         self.polling_rate.writable = false;
+        self.sensor_mode.writable = false;
     }
 }
 
@@ -506,6 +508,14 @@ pub trait DeviceBackend {
     }
     fn set_polling_rate(&self, _api: &HidApi, _target: &Target, _hz: u16) -> Result<(), String> {
         Err("设备不支持回报率设置".into())
+    }
+    fn set_sensor_mode(
+        &self,
+        _api: &HidApi,
+        _target: &Target,
+        _mode: crate::device::SensorSamplingMode,
+    ) -> Result<(), String> {
+        Err("设备不支持传感器采样率模式设置".into())
     }
 }
 
@@ -861,6 +871,15 @@ pub fn set_polling_rate(target: &Target, hz: u16) -> Result<(), String> {
     }
 }
 
+pub fn set_sensor_mode(target: &Target, mode: crate::device::SensorSamplingMode) -> Result<(), String> {
+    let api = HidApi::load()?;
+    match target.backend {
+        BackendId::CompX => compx::CompX.set_sensor_mode(&api, target, mode),
+        BackendId::AtkNano => atk_nano::AtkNano.set_sensor_mode(&api, target, mode),
+        _ => Err("设备不支持传感器采样率模式设置".into()),
+    }
+}
+
 pub fn read_all(detail: bool) -> Result<Vec<Snapshot>, String> {
     let api = HidApi::load()?;
     let mut snapshots = Vec::new();
@@ -900,6 +919,7 @@ mod tests {
             target: Target::new(backend, &interface, 1),
             connected: true,
             battery_unavailable: false, battery_at: Some(std::time::Instant::now()), polling_rate: Default::default(),
+ sensor_mode: Default::default(),
             dpi: Dpi::default(),
             battery: Some(Battery {
                 estimated_percent: None,
