@@ -141,11 +141,11 @@
 2. **Quick view &amp; controls**: Click the taskbar battery strip or numeric tray icon to open quick view, or double-click for the main window. Left-click any device to expand its inline controls/drawer, or right-click to jump straight to Device Details.
 3. **Customize**: Rename devices, override icons, toggle taskbar visibility and set per-device low-battery thresholds in device details; adjust taskbar side (Left / Right), global low-battery threshold, full-charge alerts, theme, language (Follow system / 简体中文 / English), refresh interval and startup behavior in **Settings**.
 
-### Latest Release `v1.5.16`
+### Latest Release `v1.5.17`
 
-- Recover pending notification actions after temporary file locks and process restarts.
-- Fix devices remaining in the confirming state after an initial read failure, retain diagnostics and capture access, and distinguish missing devices, no selection, and unavailable battery readings in the taskbar strip.
-- Extend HyperX Cloud II Wireless interface support and add battery adapters for Rapoo VT3 PRO MAX, Inphic 1EA7:0064 receivers, and Azoth keyboards connected through ROG OMNI. See the [full changelog](../CHANGELOG.md).
+- Keep the tray available with an app icon or battery digits, defaulting to the app icon plus taskbar battery display. Hide the strip when no selected device is confirmed connected, while keeping Home accessible from the tray.
+- Correct the MCHOSE K99 V3 battery field and Endgame Gear WE battery interfaces, and add approximate percentages from Logitech HID++ voltage readings.
+- Add read-only battery paths for VIKA MAX102, NuPhy WH80, Kick75 IO, WOBKEY Rainy75 V2, and more MCHOSE receivers. Matching hardware feedback is still needed. See the [full changelog](../CHANGELOG.md).
 
 <a id="requirements"></a>
 
