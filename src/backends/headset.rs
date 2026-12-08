@@ -15,6 +15,7 @@ enum Model {
     AtkUltimate,
     AtkUltra,
     MchoseV9,
+    MchoseV9Turbo,
     MchoseV9Pro,
     MchoseX9,
 }
@@ -25,6 +26,7 @@ impl Model {
             Self::AtkUltimate => "ATK N9 V2 Ultimate",
             Self::AtkUltra => "ATK N9 V2 ULTRA",
             Self::MchoseV9 => "MCHOSE V9 Turbo+",
+            Self::MchoseV9Turbo => "MCHOSE V9 Turbo",
             Self::MchoseV9Pro => "MCHOSE V9 PRO",
             Self::MchoseX9 => "MCHOSE X9",
         }
@@ -43,6 +45,7 @@ fn model(i: &HidInterface) -> Option<Model> {
             Some(Model::AtkUltra)
         }
         (0x3837, 0x600a) if i.input_len == 64 => Some(Model::MchoseV9),
+        (0x3837, 0x600d) if i.input_len == 64 && i.feature_len == 0 => Some(Model::MchoseV9Turbo),
         (0x291d, 0x385d) if i.input_len == 64 => Some(Model::MchoseV9Pro),
         (0x3837, 0x6045) if i.input_len == 64
             && i.product.trim().eq_ignore_ascii_case("MCHOSE X9")
@@ -166,7 +169,7 @@ fn reading(model: Model, r: &[u8]) -> Option<Reading> {
                 _ => None,
             }
         }
-        Model::MchoseX9 => {
+        Model::MchoseX9 | Model::MchoseV9Turbo => {
             if r.len() != 64 { return None; }
             // X9's captured battery field is 02. The official BLK codec marks
             // 03 as charging and 1A as asleep. A plugged-in percentage may be
@@ -428,6 +431,31 @@ mod tests {
             r.truncate(32);
         }
         r
+    }
+
+    #[test]
+    fn v9_turbo_600d_has_its_own_identity_and_conservative_charge_states() {
+        let mut i = interface(0x3837, 0x600d, 64);
+        assert_eq!(model(&i), Some(Model::MchoseV9Turbo));
+        assert_eq!(Model::MchoseV9Turbo.name(), "MCHOSE V9 Turbo");
+        i.input_len = 63; assert!(model(&i).is_none()); i.input_len = 64;
+        i.feature_len = 8; assert!(model(&i).is_none()); i.feature_len = 0;
+        i.usage_page = 1; assert!(model(&i).is_none()); i.usage_page = 0xff90;
+        let selected = Model::MchoseV9Turbo;
+        assert_eq!(reading(selected, &reply(selected, 60, 2)),
+            Some(Reading::Level { percent: 60, charging: false }));
+        assert_eq!(reading(selected, &reply(selected, 60, 3)), Some(Reading::ExternalPower));
+        assert_eq!(reading(selected, &reply(selected, 0, 0x1a)), Some(Reading::Offline));
+        for (level, state) in [(101, 2), (60, 0), (100, 4), (60, 5)] {
+            assert!(reading(selected, &reply(selected, level, state)).is_none());
+        }
+        let frame = reply(selected, 60, 2);
+        for len in 0..64 { assert!(reading(selected, &frame[..len]).is_none()); }
+        assert!(reading(selected, &query()).is_none());
+        i.path = r"\\?\hid#vid_3837&pid_600d&mi_00#8&one#{hid}".into();
+        let mut other = i.clone(); other.path = other.path.replace("&one#", "&two#");
+        assert_ne!(Target::new(BackendId::Headset, &i, 1).key,
+            Target::new(BackendId::Headset, &other, 1).key);
     }
 
     #[test]

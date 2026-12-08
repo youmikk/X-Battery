@@ -4,6 +4,19 @@
 
 Upstream records, validation limits and admission criteria are in [Adaptation evidence and validation](PROTOCOLS.en.md#adaptation-evidence-and-validation). Implementation, synthetic tests, upstream hardware observations and this project's hardware validation are distinct evidence levels.
 
+## Unreleased: NuPhy, Rainy75 V2, Endgame Gear and further MCHOSE paths
+
+| Device / connection | Identity | Implementation |
+| --- | --- | --- |
+| NuPhy WH80 cable / receiver | `19F5:A011 / 8F01` | NuPhyIO percentage and charging; coarse readings display `≈` |
+| NuPhy Kick75 IO receiver | `19F5:2620` | Same read; valid replies required before publishing battery |
+| WOBKEY Rainy75 V2 receiver / cable | `36B0:3071 / 3075` | Dedicated 257-byte protocol; distinct from original Rainy75 |
+| Endgame Gear WE receiver | `3367:1961` | Feature 08 TX and separate same-device Input 09 RX; XM2we / OP1we names only from exact product strings |
+| MCHOSE G98 V2 / G98 Pro | `41E4:2004` | Known model handshake, battery query and model recheck |
+| MCHOSE V9 Turbo headset | `3837:600D` | Discharging percentage, charging state and explicit offline; separate from Turbo+ |
+
+Battery reads only; no new DPI or polling-rate writes. NuPhy wireless variants, Rainy75 V2 continuous refresh, WE exchanges and all new devices still need this project's hardware validation. Silence does not renew battery age and equal model names or serials do not merge physical units. See [protocol evidence](PROTOCOLS.en.md#unreleased-further-batteryhub-protocol-integration).
+
 ## Unreleased: additional MCHOSE read paths
 
 | Identity | Added scope | Limits |

@@ -1876,12 +1876,17 @@ use super::store_updates::StorePreparation;
     #[test]
     fn batch_query_adapters_preserve_timestamps_and_expire_independently() {
         for backend in [BackendId::AulaL9, BackendId::MchoseA5, BackendId::RazerKraken,
-            BackendId::MchoseG3, BackendId::MchoseReadonly] {
+            BackendId::MchoseG3, BackendId::MchoseReadonly,
+            BackendId::Nuphy, BackendId::Rainy75V2, BackendId::EndgameWe] {
             assert_eq!(Signal::new(60).work_interval_ms(backend.publish_interval_limit_ms()),60000);
             let now=std::time::Instant::now();let mut shared=Shared::new(Settings::default());
             let mut first=snapshot(backend,"batch-first",63);let mut second=snapshot(backend,"batch-second",80);
             for s in [&mut first,&mut second] {s.battery_at=Some(now);s.battery.as_mut().unwrap().charging=Some(true);
-                s.target.family=if backend==BackendId::RazerKraken {DeviceFamily::Headset} else {DeviceFamily::Mouse};}
+                s.target.family=match backend {
+                    BackendId::RazerKraken => DeviceFamily::Headset,
+                    BackendId::Nuphy | BackendId::Rainy75V2 => DeviceFamily::Keyboard,
+                    _ => DeviceFamily::Mouse,
+                };}
             let present=|snapshots|crate::backends::Poll {snapshots,
                 present_channels:Some(["batch-first".into(),"batch-second".into()].into_iter().collect()),..Default::default()};
             // Kraken is first published on its later charge round, retaining the POWER timestamp.

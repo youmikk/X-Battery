@@ -1,5 +1,11 @@
 # Third-party notices
 
+## Further BatteryHub protocol references
+
+Wireless-Device-Battery-Monitor, https://github.com/ferloom/Wireless-Device-Battery-Monitor, revision `7f78da506cb7bb12904d1a8e988191854e781ede`, GPL-3.0-or-later: `src/drivers/nuphy.rs`, `rainy75v2.rs`, `endgame_we.rs`, `compx.rs`, `aula.rs`, `mchose_x9.rs`. Used as protocol documentation for NuPhyIO, Rainy75 V2, Endgame Gear WE split-collection reads, G98 receiver identities and MCHOSE V9 Turbo. The upstream project credits the original C++ BatteryHub authors for NuPhyIO, WOBKEY's WOBHub and issue #1126 contributors for Rainy75 V2, OpenMouse's protocol documentation for Endgame Gear, and HaloBattery / HeadsetControl / contributor seanluo-dev (#1055) for MCHOSE headset research.
+
+X-Battery's transports, descriptor checks, instance pairing, parsers and tests are independently implemented from these protocol facts. No OpenMouse AGPL source implementation was imported or translated. Upstream observations and synthetic fixtures are not this project's hardware acceptance; see docs/PROTOCOLS.md for exact scope and remaining validation.
+
 ## Additional MCHOSE protocol references
 
 Wireless-Device-Battery-Monitor: https://github.com/ferloom/Wireless-Device-Battery-Monitor at `7f78da506cb7bb12904d1a8e988191854e781ede`, GPL-3.0-or-later; `aula.rs`, `mchose.rs`, `mchose_a5.rs`, `mchose_g3.rs`, `mchose_modern.rs`. Used as protocol documentation for BY FF02 admission, additional 4D IDs, G3 V2 battery reads, first-generation A5 and selected inverted Feature status families. Upstream credits Jstdi001/MCHOSE-Monitor, z750sasr/mchose-a5-pro-max-web-driver, HeyOkay/HaloBattery, Klegus/mchose-macos, alexfrih/mchose-linux and HifumiDaisuki01/MchoseBatteryTray for protocol research.

@@ -2,6 +2,24 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+## Unreleased: further BatteryHub protocol integration
+
+Protocol reference: Wireless-Device-Battery-Monitor revision `7f78da506cb7bb12904d1a8e988191854e781ede`, `src/drivers/nuphy.rs`, `rainy75v2.rs`, `endgame_we.rs`, `compx.rs`, `aula.rs` and `mchose_x9.rs`. Interface reports: issues #1126, #621 and #933; V9 Turbo contribution and upstream hardware report: #1055. The Rust implementations retain X-Battery's per-instance isolation rather than importing upstream model-wide state.
+
+| Path | Admission and query | Reply rules |
+| --- | --- | --- |
+| NuPhy WH80 `19F5:A011` cable / `8F01` receiver; Kick75 IO `19F5:2620` receiver | `0001:0000`, capacities `65/65/0`, descriptor-proven Report 0 in both directions; `00 55 05 00 21 01 20 00 00` plus padding | Exactly 64 payload bytes after the zero slot; `AA 05 00`, `01 20 00 00`, payload additive checksum; byte8 lower seven bits 0–100 and high charging bit. Coarse ten-point levels display `≈` |
+| Rainy75 V2 `36B0:3071` receiver / `3075` cable | `FF60:0061`, `257/257/0`, Report 0; `00 BE BB 04 ED` plus padding | At most 256 payload bytes; `BE BB`, complete embedded length 6/10/14 and terminating `ED`; trailing padding is optional. 1–100 percent, state 0 battery / 1 full / 2 charging. Full never overwrites the actual percentage |
+| Endgame Gear WE `3367:1961` | Same interface group: `FF02:0002`, `0/0/17`, Feature 08 TX; `FF01:0000`, `17/0/0`, Input 09 RX. Both reports independently proven | Exactly 17 bytes, `09 04 00`, data length 2, frame sum `55`, percent 0–100, charge 0/1. Open and drain input before one query; at most 32 replies within 800 ms; never borrow another receiver's input |
+| MCHOSE G98 V2 / Pro `41E4:2004` | `FF02:0002`, `20/20/0`, Report 13, exact generic MCHOSE receiver product names | Model tokens `0A0000000018` / `0A0000000003` must match before and after the battery read; existing BY parsing, no settings writes |
+| MCHOSE V9 Turbo `3837:600D` | `FF90:0001`, `64/64/0`, bidirectional Report 55; `55 65 01` | 02 supplies percentage, 03 charging only, 1A offline. Unknown states and 04 do not fabricate full battery |
+
+NuPhy, Rainy75 V2 and WE use separate instance keys even for equal serials or model names. Admission and descriptors are rechecked before reads; an inaccessible sibling blocks WE pairing. They participate in feedback diagnostics, a 60-second polling cap and 120-second sample lifetime. Silence cannot renew battery age. WE preserves the old same-path table adapter's key for preferences.
+
+G98 Pro `258A:01BB` is deferred: upstream #977 supplies an 83% battery frame and a first-query loss observation, but no model identity reply. Its implementation labels the generic product `Gaming Keyboard` as G98 Pro by PID. This shared PID retains the existing Z75S identity gate in this change.
+
+Validation limits: the NuPhy cable WH80 observation is an upstream report about the original project, not this project's hardware test. Its receiver and Kick75 IO remain unconfirmed. Rainy75 V2 issue #1126 contains both successful percentage reports and later refresh complaints; repeated-query tests do not establish hardware recovery. WE sources disagree about model naming, so only exact product names select XM2we/OP1we; otherwise the name remains WE Series. Fixtures use published fields and synthetic frames, not hardware acceptance. No OpenMouse AGPL implementation was imported or translated.
+
 ## Unreleased: additional MCHOSE receivers
 
 Protocol facts are pinned to [Wireless-Device-Battery-Monitor `7f78da5`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/7f78da506cb7bb12904d1a8e988191854e781ede), files `aula.rs`, `mchose.rs`, `mchose_a5.rs`, `mchose_g3.rs` and `mchose_modern.rs`, and the cited VigilWatt MCHOSE hardware notes. The adapters are independently implemented; upstream VID/PID-wide state, cable-implies-charging and long-lived cached readings are not imported.

@@ -65,7 +65,7 @@ enum ProtoKind {
     HyperXFlight,
     /// Sinowealth 65B 公模无线鼠标（Glorious / WLmouse / G-Wolves / LAMZU / ThundeRobot X7s）：Feature `00 83`。
     Sinowealth65B,
-    /// CompX 17 字节 Feature 变体（Endgame Gear XM2we / Pulsar X2 / AJAZZ AJ199 / i-Rocks）。
+    /// CompX 17 字节 Feature 变体（Pulsar X2 / AJAZZ AJ199 / i-Rocks）；WE 双集合走独立后端。
     CompX17Feature,
     /// Sony PULSE 3D：被动监听 `0xB0`。
     SonyPulse3D,
@@ -949,16 +949,6 @@ const TABLE: &[ProtoEntry] = &[
         mi: None,
         family: DeviceFamily::Mouse,
         proto: ProtoKind::CompX17Output,
-    },
-    ProtoEntry {
-        name: "Endgame Gear XM2we",
-        vid: 0x3367,
-        pid: 0x1961,
-        usage_page: 0xff02,
-        usage: 0x0002,
-        mi: None,
-        family: DeviceFamily::Mouse,
-        proto: ProtoKind::CompX17Feature,
     },
     ProtoEntry {
         name: "Pulsar X2 / AJAZZ AJ199",
@@ -4434,6 +4424,8 @@ mod tests {
         assert!(match_entry(&iface(0x1532, 0x056c, 0xff14, 0x0001, 3, (64, 64, 0))).is_none());
         assert!(match_entry(&iface(0x03f0, 0x08be, 0xff13, 0xff00, 3, (64, 64, 0))).is_none());
         assert!(match_entry(&iface(0x046d, 0x0af7, 0xffa0, 0x0001, 3, (64, 64, 0))).is_none());
+        // WE's query and reply use different collections; no same-Feature fallback.
+        assert!(match_entry(&iface(0x3367, 0x1961, 0xff02, 2, 1, (0, 0, 17))).is_none());
 
         // 新增品牌与通配门禁精确命中。
         assert_eq!(

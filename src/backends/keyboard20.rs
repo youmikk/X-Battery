@@ -13,6 +13,7 @@ pub struct Keyboard20;
 enum Model {
     SharedReceiver,
     IdentifiedReceiver,
+    G98Receiver,
     Z75sCandidate,
 }
 
@@ -70,6 +71,8 @@ fn model(i: &HidInterface) -> Option<Model> {
         // G87/BY receivers expose the report-13 control collection on FF02;
         // their FF04 collection may instead be a feature-only 8-byte mailbox.
         (0x41e4, 0x2001) if generic_receiver(&i.product) => Some(Model::IdentifiedReceiver),
+        (0x41e4, 0x2004) if i.usage_page == 0xff02 && i.feature_len == 0
+            && generic_receiver(&i.product) => Some(Model::G98Receiver),
         (0x258a, 0x01bb) if i.usage_page == 0xff02 => Some(Model::Z75sCandidate),
         _ => None,
     }
@@ -245,6 +248,7 @@ fn read_with(target: &Target, mut exchange: impl FnMut(u8, bool) -> Option<Vec<u
     } else { None };
     match selected {
         Model::Z75sCandidate if identified != Some("MCHOSE Z75S") => return Err(fail()),
+        Model::G98Receiver if !matches!(identified, Some("MCHOSE G98 V2" | "MCHOSE G98 Pro")) => return Err(fail()),
         Model::IdentifiedReceiver if identified.is_none() => return Err(fail()),
         _ => (),
     }
@@ -257,11 +261,16 @@ fn read_with(target: &Target, mut exchange: impl FnMut(u8, bool) -> Option<Vec<u
     }
     let response = exchange(0x4a, identified.is_some()).ok_or_else(fail)?;
     let battery = keyboard_battery(&response, selected, identified.is_some()).ok_or_else(fail)?;
+    let measured = Instant::now();
+    // New shared G98 identities must remain the same across the battery query.
+    if selected == Model::G98Receiver
+        && exchange(5, false).as_deref()
+            .and_then(model_name) != identified { return Err(fail()); }
     // Some live receivers return zero for an asleep keyboard. This wireless
     // path has no independent zero-battery confirmation. VGN's separate reader
     // keeps its own policy and still uses the shared frame decoder above.
     Ok(Snapshot {
-        target, battery: Some(battery), battery_unavailable: false, battery_at: Some(Instant::now()),
+        target, battery: Some(battery), battery_unavailable: false, battery_at: Some(measured),
         dpi: Dpi::default(), polling_rate: Default::default(),
  sensor_mode: Default::default(), connected: true,
     })
@@ -348,7 +357,7 @@ fn read_mchose(
             Model::SharedReceiver => {
                 device.transact_control_output(&query(command), 2200, matches)
             }
-            Model::Z75sCandidate | Model::IdentifiedReceiver => {
+            Model::Z75sCandidate | Model::IdentifiedReceiver | Model::G98Receiver => {
                 device.transact(&query(command), 2200, matches)
             }
         };
@@ -796,6 +805,59 @@ mod tests {
         }).unwrap();
         assert_eq!(sample.target.name, "MCHOSE G75 Pro");
         assert_eq!(sample.battery.unwrap().percent, Some(95));
+    }
+
+    #[test]
+    fn g98_receivers_require_exact_identity_before_and_after_battery() {
+        for (vid, pid, code, name) in [
+            (0x41e4, 0x2004, [10, 0, 0, 0, 0, 0x18], "MCHOSE G98 V2"),
+            (0x41e4, 0x2004, [10, 0, 0, 0, 0, 3], "MCHOSE G98 Pro"),
+        ] {
+            let mut i = interface(); i.vendor_id = vid; i.product_id = pid;
+            i.product = "MCHOSE 2.4G Wireless".into();
+            let t = Target::new(BackendId::Keyboard20, &i, 0);
+            let mut commands = Vec::new();
+            let s = read_with(&t, |cmd, _| {
+                commands.push(cmd); Some(if cmd == 5 { response(5, &code) } else { response(0x4a, &[83, 0]) })
+            }).unwrap();
+            assert_eq!(commands, [5, 0x4a, 5]); assert_eq!(s.target.name, name);
+            assert_eq!(s.battery.unwrap().percent, Some(83)); assert!(s.target.verified_identity);
+            assert!(!s.dpi.writable && !s.polling_rate.writable);
+            for changed in [None, Some(response(5, &[10, 0, 0, 0, 0, 9])),
+                Some(response(5, &[10, 0, 0, 0, 0, 0x18])), Some(response(5, &[10, 0, 0, 0, 0, 3]))] {
+                if changed.as_deref().and_then(model_name) == Some(name) { continue; }
+                let mut calls = 0;
+                assert!(read_with(&t, |cmd, _| {
+                    calls += 1;
+                    if calls == 3 { changed.clone() }
+                    else { Some(if cmd == 5 { response(5, &code) } else { response(0x4a, &[83, 0]) }) }
+                }).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn g98_unknown_identity_and_wrong_endpoint_stop_before_battery_query() {
+        let mut i = interface(); i.vendor_id = 0x41e4; i.product_id = 0x2004;
+        let t = Target::new(BackendId::Keyboard20, &i, 0);
+        for identity in [None, Some(response(5, &[3, 0, 0, 0, 1, 0xdf])), Some(query(5).to_vec())] {
+            let mut commands = Vec::new();
+            assert!(read_with(&t, |cmd, _| { commands.push(cmd); identity.clone() }).is_err());
+            assert_eq!(commands, [5]);
+        }
+        for change in [|i: &mut HidInterface| i.product_id = 0x2005,
+            |i: &mut HidInterface| i.usage_page = 0xff04,
+            |i: &mut HidInterface| i.input_len = 0,
+            |i: &mut HidInterface| i.output_len = 8,
+            |i: &mut HidInterface| i.feature_len = 8,
+            |i: &mut HidInterface| i.product = "Other 2.4G Wireless".into()] {
+            let mut wrong = i.clone(); change(&mut wrong); assert!(model(&wrong).is_none());
+        }
+        i.path = r"\\?\hid#vid_41e4&pid_2004&mi_01&col02#8&one&0002#{hid}".into();
+        let mut second = i.clone(); second.path = second.path.replace("&one&", "&two&");
+        assert_eq!(candidates(&[i.clone(), second.clone()]).len(), 2);
+        assert_ne!(Target::new(BackendId::Keyboard20, &i, 0).key,
+            Target::new(BackendId::Keyboard20, &second, 0).key);
     }
 
     #[test]
