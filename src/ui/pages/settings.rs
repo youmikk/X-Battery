@@ -206,41 +206,22 @@ fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     let show_tray_device = d.cfg.shows_tray_battery_device();
     let rows = 2
         + 2 * usize::from(d.cfg.taskbar_widget_enabled)
-        + usize::from(d.cfg.tray_enabled)
         + usize::from(show_tray_device);
     let card = c.card(p, layout::ROW_H * rows as f32);
     let mut y = card.y;
-    // 托盘
-    {
-        let area = row_area(card, y);
-        let ctl = row_label(
-            p,
-            area,
-            crate::tr!("显示托盘图标"),
-            Some(crate::tr!("隐藏托盘图标后，可通过主窗口或任务栏入口使用")),
-            40.0,
-        );
-        let sw = R::new(ctl.x + 4.0, ctl.cy() - 10.0, 40.0, 20.0);
-        p.switch(sw, d.cfg.tray_enabled, true);
-        ui.hot(sw, Act::Toggle(Pref::TrayEnabled));
-        row_rule(p, card, area);
-        y += layout::ROW_H;
-    }
     {
         let area = row_area(card, y);
         let ctl = row_label(
             p,
             area,
             crate::tr!("在任务栏显示电量"),
-            Some(crate::tr!("显示全部有电量设备，点击打开快速查看")),
+            Some(crate::ui::feedback::text("无设备时自动隐藏，可通过托盘打开主页", "Hides with no devices; open Home from the tray")),
             40.0,
         );
         let sw = R::new(ctl.x + 4.0, ctl.cy() - 10.0, 40.0, 20.0);
         p.switch(sw, d.cfg.taskbar_widget_enabled, true);
         ui.hot(sw, Act::Toggle(Pref::TaskbarWidget));
-        if d.cfg.taskbar_widget_enabled || d.cfg.tray_enabled {
-            row_rule(p, card, area);
-        }
+        row_rule(p, card, area);
         y += layout::ROW_H;
     }
     if d.cfg.taskbar_widget_enabled {
@@ -293,38 +274,36 @@ fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
             Drop::TaskbarMonitor,
             d,
         );
-        if d.cfg.tray_enabled {
-            row_rule(p, card, area);
-        }
+        row_rule(p, card, area);
         y += layout::ROW_H;
     }
-    if d.cfg.tray_enabled {
+    {
         let area = row_area(card, y);
         let ctl = row_label(
             p,
             area,
             crate::ui::feedback::text("托盘图标样式", "Tray icon style"),
             Some(crate::ui::feedback::text(
-                "选择显示主设备电量数字或软件本体图标",
-                "Show primary device battery digits or the X-Battery app icon",
+                "托盘始终保留，电量不可用时显示软件图标",
+                "Always available; shows the app icon when battery is unavailable",
             )),
             168.0,
         );
-        let sel = usize::from(d.cfg.tray_icon_style == crate::settings::TrayIconStyle::AppIcon);
+        let sel = usize::from(d.cfg.tray_icon_style == crate::settings::TrayIconStyle::BatteryNumber);
         segmented(
             p,
             ui,
             R::new(ctl.x, ctl.cy() - 15.0, 168.0, 30.0),
             &[
-                crate::ui::feedback::text("电量数字", "Battery"),
                 crate::ui::feedback::text("软件图标", "App icon"),
+                crate::ui::feedback::text("电量数字", "Battery"),
             ],
             sel,
             |i| {
                 Act::SetTrayIconStyle(if i == 0 {
-                    crate::settings::TrayIconStyle::BatteryNumber
-                } else {
                     crate::settings::TrayIconStyle::AppIcon
+                } else {
+                    crate::settings::TrayIconStyle::BatteryNumber
                 })
             },
         );
@@ -1027,30 +1006,35 @@ pub fn draw_onboarding_dialog(p: &mut Painter, ui: &mut Ui, win_w: f32, win_h: f
     }
     y += 46.0;
 
-    // 勾选 4：在托盘显示电量（独立开关，可与任务栏电量条同时开启）
+    // 托盘始终保留，只选择显示样式。
     let row4 = R::new(r.x + pad, y, inner_w, 42.0);
-    p.checkbox(
-        R::new(row4.x + 2.0, row4.y + 4.0, 16.0, 16.0),
-        ui.onboarding.tray_icon,
-        true,
-    );
     p.text(
-        crate::tr!("在托盘显示电量"),
-        R::new(row4.x + 26.0, row4.y + 1.0, row4.w - 26.0, 20.0),
+        crate::ui::feedback::text("托盘图标样式", "Tray icon style"),
+        R::new(row4.x + 2.0, row4.y + 1.0, row4.w - 190.0, 20.0),
         13.0,
         true,
         t.text,
         Align::Left,
     );
     p.text(
-        crate::tr!("在通知区域显示主设备数字电量，可与任务栏电量条同时开启。"),
-        R::new(row4.x + 26.0, row4.y + 22.0, row4.w - 26.0, 18.0),
+        crate::ui::feedback::text("托盘始终保留，右键可打开主页。", "The tray stays available; right-click to open Home."),
+        R::new(row4.x + 2.0, row4.y + 22.0, row4.w - 2.0, 18.0),
         11.5,
         false,
         t.text3,
         Align::Left,
     );
-    ui.dialog_hot(row4, Act::ToggleOnboardingTray);
+    for (index, (style, label)) in [
+        (crate::settings::TrayIconStyle::AppIcon, crate::ui::feedback::text("软件图标", "App icon")),
+        (crate::settings::TrayIconStyle::BatteryNumber, crate::ui::feedback::text("电量数字", "Battery")),
+    ].into_iter().enumerate() {
+        let rect = R::new(row4.right() - 174.0 + index as f32 * 90.0, row4.y, 84.0, 24.0);
+        let active = ui.onboarding.tray_style == style;
+        p.round(rect, 6.0, if active { with_alpha(t.accent, 0x24) } else { t.card });
+        p.round_stroke(rect, 6.0, if active { t.accent } else { t.border }, 1.0);
+        p.text(label, rect, 11.5, active, if active { t.accent } else { t.text2 }, Align::Center);
+        ui.dialog_hot(rect, Act::SelectOnboardingTrayStyle(style));
+    }
     y += 50.0;
 
     // 快捷操作指引卡片（托盘快捷面板 + DPI/回报率切换 + 右键直达设备详情）

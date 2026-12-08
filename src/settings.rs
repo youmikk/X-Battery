@@ -71,8 +71,8 @@ impl TaskbarMonitor {
 /// 系统托盘图标显示样式：实时电量数字或 X-Battery 软件本体图标。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TrayIconStyle {
-    #[default]
     BatteryNumber,
+    #[default]
     AppIcon,
 }
 
@@ -114,8 +114,6 @@ pub struct Settings {
     /// **和 `cache_ttl_sec` 不是一回事**：`cache_ttl_sec` 是「多快允许复用缓存」，
     /// 这个 `refresh_interval_sec` 是「多久主动去读一次设备」。
     pub refresh_interval_sec: u64,
-    /// 是否启用托盘图标。
-    pub tray_enabled: bool,
     /// 系统托盘图标样式：显示设备电量数字或软件本体图标。
     pub tray_icon_style: TrayIconStyle,
     /// 在任务栏显示电量条。
@@ -166,8 +164,7 @@ impl Default for Settings {
             // 0.07 %/天量级，可忽略。取 15 秒唯一的代价是鼠标休眠时更频繁地
             // 撞上超时（一次 MISS 要等满 1200ms），所以默认 60 秒。
             refresh_interval_sec: 60,
-            tray_enabled: false,
-            tray_icon_style: TrayIconStyle::BatteryNumber,
+            tray_icon_style: TrayIconStyle::AppIcon,
             taskbar_widget_enabled: true,
             taskbar_widget_position: TaskbarPosition::Right,
             taskbar_widget_monitor: TaskbarMonitor::Primary,
@@ -196,6 +193,8 @@ impl Settings {
         let mut legacy_close: Option<bool> = None;
         let mut saw_close_mode = false;
         let mut saw_onboarding = false;
+        let mut legacy_tray_enabled = None;
+        let mut saw_tray_style = false;
         for line in text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -249,13 +248,13 @@ impl Settings {
                     }
                 },
                 "tray_enabled" => match parse_bool(v) {
-                    Some(b) => s.tray_enabled = b,
+                    Some(b) => legacy_tray_enabled = Some(b),
                     None => {
                         warnings.push(format!("tray_enabled={v} 不是布尔值（true/false），已忽略"))
                     }
                 },
                 "tray_icon_style" => match TrayIconStyle::parse(v) {
-                    Some(style) => s.tray_icon_style = style,
+                    Some(style) => { s.tray_icon_style = style; saw_tray_style = true; },
                     None => warnings.push(format!(
                         "tray_icon_style={v} 只认 battery/app，已忽略"
                     )),
@@ -412,6 +411,13 @@ impl Settings {
         if !saw_onboarding {
             s.onboarding_completed = true;
         }
+        // Keep an existing visible tray's style. Previously disabled trays start
+        // with the app icon; old versions without a style used battery digits.
+        if legacy_tray_enabled == Some(false) {
+            s.tray_icon_style = TrayIconStyle::AppIcon;
+        } else if legacy_tray_enabled == Some(true) && !saw_tray_style {
+            s.tray_icon_style = TrayIconStyle::BatteryNumber;
+        }
         (s, warnings)
     }
 
@@ -428,8 +434,7 @@ impl Settings {
         s.push_str("# 这里管「多久真去读一次设备」。鼠标休眠时会读不到，\n");
         s.push_str("# 程序应显示「休眠中」而不是报错 —— 动一下鼠标就能唤醒。\n");
         s.push_str(&format!("refresh_interval_sec={}\n\n", self.refresh_interval_sec));
-        s.push_str("# 是否启用托盘图标（true/false）。\n");
-        s.push_str(&format!("tray_enabled={}\n", self.tray_enabled));
+        s.push_str("# 托盘始终保留；此项用于兼容旧版本。\ntray_enabled=true\n");
         s.push_str("# 系统托盘图标样式：battery=设备电量数字，app=软件本体图标。\n");
         s.push_str(&format!(
             "tray_icon_style={}\n\n",
@@ -564,9 +569,9 @@ impl Settings {
     }
 
     /// 系统托盘当前是否正在以「电量数字」样式展示单台设备。
-    /// 当关闭托盘图标或样式切换为软件本体图标时，不再展示具体设备。
+    /// 样式切换为软件本体图标时，不再展示具体设备。
     pub fn shows_tray_battery_device(&self) -> bool {
-        self.tray_enabled && self.tray_icon_style == TrayIconStyle::BatteryNumber
+        self.tray_icon_style == TrayIconStyle::BatteryNumber
     }
 
     /// 指定设备当前是否正作为系统托盘电量数字图标展示。
@@ -848,16 +853,24 @@ mod preset_tests {
     }
 
     #[test]
-    fn tray_enabled_defaults_to_false_and_roundtrips() {
-        let mut cfg = Settings::default();
-        assert!(!cfg.tray_enabled);
+    fn tray_is_permanent_and_legacy_disabled_settings_migrate_to_app_icon() {
+        let cfg = Settings::default();
+        assert_eq!(cfg.tray_icon_style, TrayIconStyle::AppIcon);
         assert!(cfg.taskbar_widget_enabled);
-        cfg.tray_enabled = true;
         let (loaded, warnings) = Settings::parse_collect(&cfg.to_text());
         assert!(warnings.is_empty());
-        assert!(loaded.tray_enabled);
+        assert_eq!(loaded.tray_icon_style, TrayIconStyle::AppIcon);
+        assert!(loaded.to_text().contains("tray_enabled=true"));
+        for text in ["tray_enabled=false\ntray_icon_style=battery", "tray_icon_style=battery\ntray_enabled=false"] {
+            let (loaded, warnings) = Settings::parse_collect(text);
+            assert!(warnings.is_empty());
+            assert_eq!(loaded.tray_icon_style, TrayIconStyle::AppIcon);
+        }
+        for text in ["tray_enabled=true", "tray_enabled=true\ntray_icon_style=battery"] {
+            assert_eq!(Settings::parse_collect(text).0.tray_icon_style, TrayIconStyle::BatteryNumber);
+        }
         let (fallback, warnings) = Settings::parse_collect("tray_enabled=maybe");
-        assert!(!fallback.tray_enabled);
+        assert_eq!(fallback.tray_icon_style, TrayIconStyle::AppIcon);
         assert_eq!(warnings.len(), 1);
     }
 
@@ -939,14 +952,14 @@ mod preset_tests {
     #[test]
     fn tray_icon_style_setting_roundtrip_and_fallback() {
         let mut cfg = Settings::default();
-        assert_eq!(cfg.tray_icon_style, TrayIconStyle::BatteryNumber);
-        cfg.tray_icon_style = TrayIconStyle::AppIcon;
+        assert_eq!(cfg.tray_icon_style, TrayIconStyle::AppIcon);
+        cfg.tray_icon_style = TrayIconStyle::BatteryNumber;
         let (loaded, warnings) = Settings::parse_collect(&cfg.to_text());
         assert!(warnings.is_empty());
-        assert_eq!(loaded.tray_icon_style, TrayIconStyle::AppIcon);
+        assert_eq!(loaded.tray_icon_style, TrayIconStyle::BatteryNumber);
 
         let (fallback, warnings) = Settings::parse_collect("tray_icon_style=unknown");
-        assert_eq!(fallback.tray_icon_style, TrayIconStyle::BatteryNumber);
+        assert_eq!(fallback.tray_icon_style, TrayIconStyle::AppIcon);
         assert_eq!(warnings.len(), 1);
     }
 

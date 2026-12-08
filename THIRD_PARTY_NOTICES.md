@@ -1,5 +1,13 @@
 # Third-party notices
 
+## Current issue protocol corrections
+
+Wireless-Device-Battery-Monitor (BatteryHub), revision `7f78da506cb7bb12904d1a8e988191854e781ede`, GPL-3.0-or-later: `sonix.rs`, `logitech.rs`, `mchose_glw.rs` provide MAX102 admission/query, HID++ voltage and GLW function-config protocol references. Upstream credits the original C++ BatteryHub, SONiX community tools, MCHOSE's M HUB protocol and Solaar.
+
+Solaar, https://github.com/pwr-Solaar/Solaar, revision `e7304c4c451cc9bb4f206a914844525e67856a28`, GPL-3.0-or-later: `lib/logitech_receiver/hidpp20.py`, `estimate_battery_level_percentage` supplies calibration points for our bounded integer interpolation. All derived percentages are marked approximate.
+
+FerrisPulse, https://github.com/Ferris-echo/FerrisPulse, revision `457be39fddfc0f5061bd52c46db587572b35e5e5`: `src/Hardware/MchoseDeviceHelper.cs`, `docs/HARDWARE_PROTOCOLS.md` and K99 V3 records (#68 / #74, credited to MattiaBinotto19) corroborate command05 byte40 and the frozen-on-external-power limitation. Protocol facts only; no C# implementation is copied. Rust transport, admission/checksum checks, instance isolation and synthetic tests are independently maintained. See docs/PROTOCOLS.md for validation limits.
+
 ## Further BatteryHub protocol references
 
 Wireless-Device-Battery-Monitor, https://github.com/ferloom/Wireless-Device-Battery-Monitor, revision `7f78da506cb7bb12904d1a8e988191854e781ede`, GPL-3.0-or-later: `src/drivers/nuphy.rs`, `rainy75v2.rs`, `endgame_we.rs`, `compx.rs`, `aula.rs`, `mchose_x9.rs`. Used as protocol documentation for NuPhyIO, Rainy75 V2, Endgame Gear WE split-collection reads, G98 receiver identities and MCHOSE V9 Turbo. The upstream project credits the original C++ BatteryHub authors for NuPhyIO, WOBKEY's WOBHub and issue #1126 contributors for Rainy75 V2, OpenMouse's protocol documentation for Endgame Gear, and HaloBattery / HeadsetControl / contributor seanluo-dev (#1055) for MCHOSE headset research.

@@ -936,6 +936,23 @@ fn decode_receiver_name(data: &[u8]) -> Option<String> {
     (!name.is_empty() && !name.chars().any(char::is_control)).then(|| name.to_string())
 }
 
+/// HID++ 0x1001 voltage curve from Solaar / BatteryHub; always an estimate.
+fn voltage_estimate(mv: u16) -> Option<u8> {
+    if !(3000..=4500).contains(&mv) { return None; }
+    const CURVE: [(u16, u16); 13] = [
+        (3500, 0), (3579, 2), (3646, 5), (3671, 10), (3717, 20), (3751, 30),
+        (3778, 40), (3811, 50), (3859, 60), (3922, 70), (3989, 80), (4067, 90), (4186, 100),
+    ];
+    if mv <= CURVE[0].0 { return Some(0); }
+    for pair in CURVE.windows(2) {
+        let [(low, percent), (high, next)] = [pair[0], pair[1]];
+        if mv <= high {
+            return Some((percent + ((next - percent) * (mv - low) + (high - low) / 2) / (high - low)) as u8);
+        }
+    }
+    Some(100)
+}
+
 fn decode_battery(feature: u16, data: &[u8]) -> Option<Battery> {
     if data.len() < 3 {
         return None;
@@ -969,14 +986,18 @@ fn decode_battery(feature: u16, data: &[u8]) -> Option<Battery> {
                 level,
             })
         }
-        BATTERY_VOLTAGE => Some(Battery {
-            percent: None,
-            estimated_percent: (data[2] & 0x20 != 0).then_some(5),
-            voltage_mv: Some(u16::from_be_bytes([data[0], data[1]])),
-            charging: Some(data[2] & 0x80 != 0),
-            approximate: true,
-            level: (data[2] & 0x20 != 0).then_some(BatteryLevel::Critical),
-        }),
+        BATTERY_VOLTAGE => {
+            let voltage = u16::from_be_bytes([data[0], data[1]]);
+            let estimate = voltage_estimate(voltage)?;
+            let charging = data[2] & 0x80 != 0;
+            Some(Battery {
+                percent: None,
+                // Charging raises cell voltage; do not present it as remaining capacity.
+                estimated_percent: (!charging).then_some(estimate),
+                voltage_mv: Some(voltage), charging: Some(charging), approximate: true,
+                level: (data[2] & 0x20 != 0).then_some(BatteryLevel::Critical),
+            })
+        },
         _ => None,
     }
 }
@@ -2402,6 +2423,19 @@ mod tests {
     }
 
     #[test]
+    fn voltage_only_receiver_uses_estimate_without_synthesizing_exact_percent() {
+        let (channel, steps) = channel(vec![
+            ping(), data(0, 0, &[0x10, 4], &[0]), data(0, 0, &[0x10, 0], &[0]),
+            data(0, 0, &[0x10, 1], &[3]), data(3, 0, &[], &[0x10, 0, 0]),
+        ]);
+        let mut session = Session::from_channel(channel, &target()).unwrap();
+        let battery = session.battery().unwrap().unwrap();
+        assert_eq!(battery.percent, None);
+        assert_eq!(battery.display_percent().unwrap().label(true), "≈92%");
+        assert!(steps.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn unadvertised_dpi_is_rejected_without_a_write() {
         let (channel, steps) = channel(dpi_queries());
         let mut session = Session::from_channel(channel, &target()).unwrap();
@@ -2471,7 +2505,30 @@ mod tests {
             let b = decode_legacy_battery(7, &[raw, 0, 0]).unwrap();
             assert_eq!(b.display_percent().unwrap().label(true), format!("≈{estimated}%"));
         }
-        assert!(decode_battery(BATTERY_VOLTAGE, &[0x10, 0, 0]).unwrap().display_percent().is_none());
+        assert_eq!(decode_battery(BATTERY_VOLTAGE, &[0x10, 0, 0]).unwrap().display_percent().unwrap().label(true), "≈92%");
+    }
+    #[test]
+    fn voltage_estimates_are_bounded_and_never_used_while_charging() {
+        for (mv, expected) in [(3000u16, 0), (3500, 0), (3579, 2), (3646, 5), (3671, 10),
+            (3717, 20), (3751, 30), (3778, 40), (3811, 50), (3859, 60), (3922, 70),
+            (3989, 80), (4067, 90), (4096, 92), (4186, 100), (4500, 100)] {
+            let [hi, lo] = mv.to_be_bytes();
+            let battery = decode_battery(BATTERY_VOLTAGE, &[hi, lo, 0]).unwrap();
+            assert_eq!(battery.percent, None);
+            assert_eq!(battery.estimated_percent, Some(expected));
+            assert_eq!(battery.voltage_mv, Some(mv));
+            for flags in [0x80, 0x81, 0x82, 0x83] {
+                let charging = decode_battery(BATTERY_VOLTAGE, &[hi, lo, flags]).unwrap();
+                assert_eq!(charging.charging, Some(true));
+                assert!(charging.display_percent().is_none());
+            }
+        }
+        for mv in [0u16, 1, 2999, 4501, u16::MAX] {
+            let [hi, lo] = mv.to_be_bytes();
+            assert!(decode_battery(BATTERY_VOLTAGE, &[hi, lo, 0]).is_none());
+        }
+        for len in 0..3 { assert!(decode_battery(BATTERY_VOLTAGE, &[0x10, 0, 0][..len]).is_none()); }
+        for mv in 3001..=4500 { assert!(voltage_estimate(mv) >= voltage_estimate(mv - 1)); }
     }
     #[test]
     fn dpi_ranges_are_validated_before_any_device_write() {

@@ -88,12 +88,19 @@ pub(super) struct TrayCtl {
 }
 
 pub(super) struct TrayEntry {
+    pub(super) present: bool,
     pub(super) key: String,
     pub(super) slot: u8,
     pub(super) id: win32::TrayId,
     pub(super) icon: win32::Handle,
     pub(super) signature: String,
     pub(super) tip: String,
+}
+
+fn number_reading<'a>(reading: Option<&'a crate::device::DeviceReading>, cfg: &Settings)
+    -> Option<&'a crate::device::DeviceReading> {
+    reading.filter(|r| cfg.tray_icon_style == crate::settings::TrayIconStyle::BatteryNumber
+        && r.display_percent().is_some())
 }
 
 impl TrayCtl {
@@ -118,10 +125,19 @@ impl TrayCtl {
     }
 
     pub(super) fn sync(&self, readings: &[crate::device::DeviceReading], cfg: &Settings) {
-        self.set_visibility(cfg.tray_enabled);
-        if !self.enabled.get() {
-            return;
-        }
+        self.sync_with(readings, cfg,
+            |id, icon, tip| win32::tray_update(self.hwnd, id, Some(icon), Some(tip)),
+            |icon, tip, slot| {
+                let result = win32::tray_add(self.hwnd, TRAY_CALLBACK_MSG, icon, tip, slot);
+                if result.is_none() { tray_log("add failed"); }
+                result
+            });
+    }
+
+    fn sync_with(&self, readings: &[crate::device::DeviceReading], cfg: &Settings,
+        mut update: impl FnMut(win32::TrayId, win32::Handle, &str) -> bool,
+        mut add: impl FnMut(win32::Handle, &str, u8) -> Option<win32::TrayId>) {
+        self.set_visibility(true);
         let wanted = vec![cfg.tray_device.clone().unwrap_or_default()];
         let mut entries = self.entries.borrow_mut();
         for key in wanted {
@@ -167,7 +183,7 @@ impl TrayCtl {
             );
             if entries
                 .iter()
-                .any(|entry| entry.key == key && entry.signature == signature)
+                .any(|entry| entry.present && entry.key == key && entry.signature == signature)
             {
                 continue;
             }
@@ -179,23 +195,25 @@ impl TrayCtl {
                     Some(h)
                 }
             };
-            let icon = if cfg.tray_icon_style == crate::settings::TrayIconStyle::AppIcon {
-                app_icon()
-            } else if let Some(r) = reading {
+            let icon = if let Some(r) = number_reading(reading, cfg) {
                 crate::tray_icon::render_device(
                     r.display_percent(),
                     r.is_charging(),
                     cfg.device_kind(r),
                     content,
                 )
-            } else if cfg.tray_device.is_some() && !readings.is_empty() {
-                crate::tray_icon::render_device(None, false, pref.kind, content)
             } else {
                 app_icon()
             };
             let Some(icon) = icon else { continue };
             if let Some(entry) = entries.first_mut() {
-                if win32::tray_update(self.hwnd, entry.id, Some(icon), Some(&tip)) {
+                let updated = entry.present && update(entry.id, icon, &tip);
+                let added = if updated { None } else {
+                    add(icon, &tip, entry.slot)
+                };
+                entry.present = updated || added.is_some();
+                if let Some(id) = added { entry.id = id; }
+                if entry.present {
                     unsafe {
                         win32::DestroyIcon(entry.icon);
                     }
@@ -209,9 +227,12 @@ impl TrayCtl {
                     }
                 }
             } else {
-                let slot = 0;
-                if let Some(id) = win32::tray_add(self.hwnd, TRAY_CALLBACK_MSG, icon, &tip, slot) {
+                // Mock runs have a separate mutex; also keep their tray GUID
+                // separate so previewing cannot replace the real app's entry.
+                let slot = if crate::mock::enabled() { 128 } else { 0 };
+                if let Some(id) = add(icon, &tip, slot) {
                     entries.push(TrayEntry {
+                        present: true,
                         key,
                         slot,
                         id,
@@ -223,10 +244,13 @@ impl TrayCtl {
                     unsafe {
                         win32::DestroyIcon(icon);
                     }
-                    tray_log("add failed");
                 }
             }
         }
+    }
+
+    pub(super) fn available(&self) -> bool {
+        self.enabled.get() && self.entries.borrow().iter().any(|entry| entry.present)
     }
 
     pub(super) fn device_for_callback(&self, wp: usize, lp: isize) -> Option<String> {
@@ -235,12 +259,13 @@ impl TrayCtl {
         self.entries
             .borrow()
             .iter()
-            .find(|e| e.id.uid == uid)
+            .find(|e| e.present && e.id.uid == uid)
             .map(|e| e.key.clone())
     }
 
     pub(super) fn re_add(&self) {
         for entry in self.entries.borrow_mut().iter_mut() {
+            entry.present = false;
             if let Some(id) = win32::tray_add(
                 self.hwnd,
                 TRAY_CALLBACK_MSG,
@@ -249,6 +274,7 @@ impl TrayCtl {
                 entry.slot,
             ) {
                 entry.id = id;
+                entry.present = true;
             }
         }
     }
@@ -257,5 +283,54 @@ impl TrayCtl {
 impl std::ops::Drop for TrayCtl {
     fn drop(&mut self) {
         self.set_visibility(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::device::{Battery, DeviceReading, ReadingQuality};
+
+    #[test]
+    fn failed_registration_retries_and_failed_update_does_not_claim_an_entry_exists() {
+        let tray = TrayCtl::new(std::ptr::null_mut());
+        let mut cfg = Settings::default();
+        let id = |slot| win32::TrayId { guid: win32::tray_guid_at(slot), uid: 500 + u32::from(slot), uses_guid: false };
+        tray.sync_with(&[], &cfg, |_, _, _| panic!("no registered icon"), |_, _, _| None);
+        assert!(!tray.available());
+        tray.sync_with(&[], &cfg, |_, _, _| panic!("add retry required"), |_, _, slot| Some(id(slot)));
+        assert!(tray.available());
+        tray.sync_with(&[], &cfg, |_, _, _| panic!("unchanged registered icon"), |_, _, _| panic!("no duplicate"));
+        cfg.tray_icon_style = crate::settings::TrayIconStyle::BatteryNumber;
+        tray.sync_with(&[], &cfg, |_, _, _| false, |_, _, _| None);
+        assert!(!tray.available());
+        // Return to the old signature: it must still retry, despite cached pixels.
+        cfg.tray_icon_style = crate::settings::TrayIconStyle::AppIcon;
+        tray.sync_with(&[], &cfg, |_, _, _| panic!("lost icon requires add"), |_, _, slot| Some(id(slot)));
+        assert!(tray.available());
+    }
+
+    #[test]
+    fn digits_return_after_unknown_or_disconnected_device_recovers_including_zero() {
+        let mut cfg = Settings::default();
+        let mut reading = DeviceReading { connected: true, quality: ReadingQuality::Live,
+            battery: Some(Battery { percent: Some(42), estimated_percent: None, charging: None,
+                voltage_mv: None, approximate: false, level: None }), ..Default::default() };
+        assert!(number_reading(Some(&reading), &cfg).is_none());
+        cfg.tray_icon_style = crate::settings::TrayIconStyle::BatteryNumber;
+        assert!(number_reading(Some(&reading), &cfg).is_some());
+        for quality in [ReadingQuality::Unavailable, ReadingQuality::Stale, ReadingQuality::Discovering] {
+            reading.quality = quality;
+            assert!(number_reading(Some(&reading), &cfg).is_none());
+        }
+        reading.quality = ReadingQuality::Live;
+        reading.connected = false;
+        assert!(number_reading(Some(&reading), &cfg).is_none());
+        reading.connected = true;
+        reading.battery.as_mut().unwrap().percent = Some(0);
+        assert_eq!(number_reading(Some(&reading), &cfg).unwrap().display_percent().unwrap().value, 0);
+        reading.battery = None;
+        assert!(number_reading(Some(&reading), &cfg).is_none());
+        assert!(number_reading(None, &cfg).is_none());
     }
 }

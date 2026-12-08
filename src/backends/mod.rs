@@ -8,6 +8,7 @@ pub mod mchose_modern;
 pub mod mchose_g3;
 pub mod mchose_readonly;
 pub mod nuphy;
+pub mod weikav_max102;
 pub mod rainy75v2;
 pub mod endgame_we;
 pub mod mchose_glw;
@@ -125,6 +126,7 @@ pub enum BackendId {
     MchoseG3,
     MchoseReadonly,
     Nuphy,
+    WeikavMax102,
     Rainy75V2,
     EndgameWe,
     MchoseGlw,
@@ -189,7 +191,8 @@ pub enum BackendId {
     Zowie,
 }
 
-pub const ADDITIONAL_BACKENDS: [BackendId; 86] = [
+pub const ADDITIONAL_BACKENDS: [BackendId; 87] = [
+    BackendId::WeikavMax102,
     BackendId::Nuphy, BackendId::Rainy75V2, BackendId::EndgameWe,
     BackendId::MchoseG3, BackendId::MchoseReadonly,
     BackendId::RogKeyboard, BackendId::RapooVt3Pro, BackendId::InphicReceiver,
@@ -234,6 +237,7 @@ impl BackendId {
             Self::MchoseG3 => "MCHOSE G3 V2 / Pro",
             Self::MchoseReadonly => "MCHOSE read-only Feature mouse",
             Self::Nuphy => "NuPhyIO keyboard",
+            Self::WeikavMax102 => "WEIKAV MAX102",
             Self::Rainy75V2 => "WOBKEY Rainy75 V2",
             Self::EndgameWe => "Endgame Gear WE",
             Self::MchoseGlw => "MCHOSE G87 V2",
@@ -299,7 +303,7 @@ impl BackendId {
     }
 
     pub fn precedes_standard(self) -> bool {
-        if matches!(self, Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe) { return true; }
+        if matches!(self, Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102) { return true; }
         if matches!(self, Self::MchoseG3 | Self::MchoseReadonly) { return true; }
         if matches!(self, Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver) { return true; }
         if matches!(self, Self::Thunderobot | Self::Akg | Self::LangtuT98 | Self::Pulsar | Self::Inphic | Self::InphicIn9 | Self::Mojhon | Self::Delux | Self::HecateWireless | Self::HecateG5m | Self::AulaG9 | Self::AulaL9 | Self::MchoseA5 | Self::RazerKraken | Self::ViaKeyboard | Self::SteelSeriesMouse | Self::CorsairMouse | Self::Zowie | Self::ReadonlyTable) { return true; }
@@ -321,7 +325,7 @@ impl BackendId {
 
     pub fn sample_lifetime(self) -> std::time::Duration {
         std::time::Duration::from_secs(match self {
-            Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe => 120,
+            Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => 120,
             Self::MchoseG3 | Self::MchoseReadonly => 120,
             Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver => 120,
             Self::Thunderobot | Self::LangtuT98 | Self::Pulsar | Self::HecateWireless | Self::HecateG5m => 120,
@@ -353,7 +357,7 @@ impl BackendId {
     /// 被动状态采样需要及时发布到界面，不能沿用主动查询的长间隔。
     pub fn publish_interval_limit_ms(self) -> Option<u64> {
         match self {
-            Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe => Some(60_000),
+            Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => Some(60_000),
             Self::MchoseG3 | Self::MchoseReadonly => Some(60_000),
             Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver => Some(10_000),
             Self::Thunderobot => Some(10_000),
@@ -744,6 +748,7 @@ fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
         BackendId::MchoseG3 => &mchose_g3::MchoseG3,
         BackendId::MchoseReadonly => &mchose_readonly::MchoseReadonly,
         BackendId::Nuphy => &nuphy::Nuphy,
+        BackendId::WeikavMax102 => &weikav_max102::WeikavMax102,
         BackendId::Rainy75V2 => &rainy75v2::Rainy75V2,
         BackendId::EndgameWe => &endgame_we::EndgameWe,
         BackendId::MchoseGlw => &mchose_glw::MchoseGlw,

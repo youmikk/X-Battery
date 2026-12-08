@@ -1899,7 +1899,7 @@ mod device_status_tests {
     use crate::tray_prefs::TrayKind;
 
     #[test]
-    fn tray_badge_hidden_when_tray_icon_style_is_app_icon_or_tray_disabled() {
+    fn tray_badge_follows_tray_icon_style() {
         let reading = DeviceReading {
             key: "0123456789abcdef".into(),
             connected: true,
@@ -1915,7 +1915,6 @@ mod device_status_tests {
             ..Default::default()
         };
         let mut cfg = Settings {
-            tray_enabled: true,
             tray_icon_style: TrayIconStyle::BatteryNumber,
             tray_device: Some(reading.key.clone()),
             ..Default::default()
@@ -1928,11 +1927,10 @@ mod device_status_tests {
         let app_icon = device_row_meta_text(&reading, &cfg, TrayKind::Mouse, 20);
         assert!(!app_icon.contains(crate::tr!("托盘显示")));
 
-        // 关闭托盘图标时同样不显示。
+        // 恢复数字样式时设备标记恢复。
         cfg.tray_icon_style = TrayIconStyle::BatteryNumber;
-        cfg.tray_enabled = false;
-        let disabled = device_row_meta_text(&reading, &cfg, TrayKind::Mouse, 20);
-        assert!(!disabled.contains(crate::tr!("托盘显示")));
+        let restored = device_row_meta_text(&reading, &cfg, TrayKind::Mouse, 20);
+        assert!(restored.contains(crate::tr!("托盘显示")));
     }
 
     #[test]

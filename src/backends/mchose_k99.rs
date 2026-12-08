@@ -1,5 +1,6 @@
 //! K99 V3 receiver battery query, separate from the shared-PID G87 V2 protocol.
-//! Byte layout: mchose-hid-bridge ad74f3e, K99 V3 capture and HID descriptor.
+//! GLW command 05 function config: BatteryHub 7f78da5 / FerrisPulse 457be39.
+//! Command 03 byte 8 is not a live battery field. See docs/PROTOCOLS.md.
 use super::*;
 use crate::hid::HidDevice;
 use std::time::Instant;
@@ -18,7 +19,7 @@ fn management(i: &HidInterface) -> bool {
 
 fn control(i: &HidInterface) -> bool {
     if !management(i) || i.product != PRODUCT || i.input_len != REPORT_BYTES
-        || i.output_len != REPORT_BYTES { return false; }
+        || i.output_len != REPORT_BYTES || i.feature_len != 0 { return false; }
     let path = i.path.to_ascii_lowercase();
     path.split('#').nth(1).is_some_and(|hardware|
         hardware.split('&').any(|field| field == "mi_01"))
@@ -45,29 +46,34 @@ fn target(i: &HidInterface) -> Target {
 fn request() -> [u8; REPORT_BYTES as usize] {
     let mut r = [0; REPORT_BYTES as usize];
     // Windows supplies the zero Report ID slot; the capture is a 64-byte payload.
-    r[..6].copy_from_slice(&[0, 0x55, 3, 0, 0x38, 0x38]);
+    r[..6].copy_from_slice(&[0, 0x55, 5, 0, 0x38, 0x38]);
     r
 }
 
-fn percent(r: &[u8]) -> Option<u8> {
-    if r.len() != PAYLOAD_BYTES || r[..2] != [0xaa, 3] || r[8] > 100 { return None; }
-    // Captured headers differ at bytes 2/3. No charge or checksum interpretation
-    // is established; only the percentage at byte 8 is shared by both captures.
-    Some(r[8])
+fn battery(r: &[u8]) -> Option<Battery> {
+    if r.len() != PAYLOAD_BYTES || r[..3] != [0xaa, 5, 0]
+        || r[4..8] != [56, 0, 0, 0]
+        || r[4..].iter().fold(0u8, |sum, b| sum.wrapping_add(*b)) != r[3]
+        || r[40] & 0x7f > 100 { return None; }
+    let external_power = r[40] & 0x80 != 0;
+    // K99 freezes the lower bits on external power. The high bit does not prove
+    // active charging or completion, so publish neither a stale number nor a guessed charge state.
+    Some(Battery { percent: (!external_power).then_some(r[40] & 0x7f), estimated_percent: None,
+        charging: None, voltage_mv: None, approximate: false, level: None })
 }
 
 fn read_with(t: &Target, exchange: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Result<Snapshot, String> {
-    if t.backend != BackendId::MchoseK99 || !control(t.hid()?) { return Err(UNAVAILABLE.into()); }
+    if t.backend != BackendId::MchoseK99 || t.address != 0 || !control(t.hid()?)
+        || t.key != target(t.hid()?).key { return Err(UNAVAILABLE.into()); }
     let response = exchange(&request()).ok_or(UNAVAILABLE)?;
-    let value = percent(&response).ok_or(UNAVAILABLE)?;
+    let battery = battery(&response).ok_or(UNAVAILABLE)?;
     let mut target = target(t.hid()?);
     target.verified_identity = true;
     Ok(Snapshot {
         target,
-        battery: Some(Battery { percent: Some(value), estimated_percent: None,
-            charging: None, voltage_mv: None, approximate: false, level: None }),
+        battery_unavailable: battery.percent.is_none(),
+        battery: Some(battery),
         battery_at: Some(Instant::now()),
-        battery_unavailable: false,
         connected: true,
         dpi: Dpi::default(),
         polling_rate: Default::default(),
@@ -82,20 +88,24 @@ impl DeviceBackend for MchoseK99 {
 
     fn read(&self, api: &HidApi, t: &Target, _: bool) -> Result<Snapshot, String> {
         let i = t.hid()?;
-        if t.backend != BackendId::MchoseK99 || !proven(api, i) { return Err(UNAVAILABLE.into()); }
+        if t.backend != BackendId::MchoseK99 || !control(i) { return Err(UNAVAILABLE.into()); }
         let lock = channel::lock(&channel::collection_group(i));
         let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
-        let mut device = HidDevice::open(i)?;
+        let interfaces = enumeration::scan(api)?.interfaces;
+        let current = candidates(&interfaces).into_iter().find(|current|
+            current.path.eq_ignore_ascii_case(&i.path) && current.serial == i.serial && proven(api, current))
+            .ok_or(UNAVAILABLE)?;
+        let mut device = HidDevice::open(current)?;
         read_with(t, |request| {
             let started = Instant::now();
             let mut remaining = 32;
             let response = device.transact_with_input_report(request, 0, TIMEOUT_MS, |r| {
                 remaining -= 1;
-                percent(r).is_some() || remaining == 0
+                battery(r).is_some() || remaining == 0
             });
-            trace::record(i, BackendId::MchoseK99, "query-battery", 0, 3, request.len(),
+            trace::record(current, BackendId::MchoseK99, "query-battery", 0, 5, request.len(),
                 response.as_ref().map_or(0, Vec::len), started, match response.as_deref() {
-                    Some(r) if percent(r).is_some() => trace::Outcome::Ok,
+                    Some(r) if battery(r).is_some() => trace::Outcome::Ok,
                     Some(_) => trace::Outcome::InvalidData,
                     None => trace::Outcome::NoReply,
                 });
@@ -118,29 +128,25 @@ mod tests {
         }
     }
 
-    fn captured_40() -> Vec<u8> {
-        // Full public k99v3-battery-response.hex, including its zero tail.
+    fn reply(value: u8) -> Vec<u8> {
+        // Synthetic function-config vector from published protocol fields.
         let mut r = vec![0; PAYLOAD_BYTES];
-        r[..9].copy_from_slice(&[0xaa, 3, 0, 0x38, 0, 0, 0, 0, 0x28]);
-        r
-    }
-
-    fn captured_100() -> Vec<u8> {
-        // Full second capture published in the upstream K99 V3 README.
-        let mut r = vec![0; PAYLOAD_BYTES];
-        r[..9].copy_from_slice(&[0xaa, 3, 1, 0, 0, 0, 0, 0, 0x64]);
+        r[..8].copy_from_slice(&[0xaa, 5, 0, 0, 56, 0, 0, 0]);
+        r[8] = 40; // Unrelated configuration field must never determine battery.
+        r[40] = value;
+        r[3] = r[4..].iter().fold(0u8, |sum, b| sum.wrapping_add(*b));
         r
     }
 
     #[test]
-    fn captured_percentages_and_zero_are_read_without_inventing_charge_flags() {
+    fn function_config_reads_live_field_and_suppresses_frozen_external_power_values() {
         let t = target(&interface("one"));
-        for (r, expected) in [(captured_40(), 40), (captured_100(), 100)] {
+        for expected in [0, 1, 39, 68, 100] {
             let sample = read_with(&t, |p| {
-                assert_eq!(&p[..6], &[0, 0x55, 3, 0, 0x38, 0x38]);
+                assert_eq!(&p[..6], &[0, 0x55, 5, 0, 0x38, 0x38]);
                 assert_eq!(p.len(), 65);
                 assert!(p[6..].iter().all(|b| *b == 0));
-                Some(r)
+                Some(reply(expected))
             }).unwrap();
             assert!(sample.connected && sample.battery_at.is_some() && !sample.battery_unavailable);
             let battery = sample.battery.unwrap();
@@ -150,12 +156,12 @@ mod tests {
             assert!(!sample.polling_rate.writable);
         }
         for value in 0..=100 {
-            let mut r = captured_40(); r[8] = value;
-            assert_eq!(percent(&r), Some(value));
+            assert_eq!(battery(&reply(value)).unwrap().percent, Some(value));
         }
-        for value in [0, 1, 0x80, 0xff] {
-            let mut r = captured_40(); r[2] = value; r[6] = value; r[7] = value;
-            let sample = read_with(&t, |_| Some(r)).unwrap();
+        for value in [0, 1, 67, 100] {
+            let sample = read_with(&t, |_| Some(reply(0x80 | value))).unwrap();
+            assert!(sample.connected && sample.battery_unavailable);
+            assert_eq!(sample.battery.as_ref().unwrap().percent, None);
             assert_eq!(sample.battery.unwrap().charging, None);
         }
     }
@@ -202,18 +208,22 @@ mod tests {
 
     #[test]
     fn echoes_other_commands_truncation_and_out_of_range_are_not_battery_samples() {
-        assert!(percent(&request()).is_none());
-        assert!(percent(&request()[1..]).is_none());
-        assert!(percent(&[0; PAYLOAD_BYTES]).is_none());
-        let valid = captured_40();
-        for length in 0..PAYLOAD_BYTES { assert!(percent(&valid[..length]).is_none()); }
-        let mut long = valid.clone(); long.push(0); assert!(percent(&long).is_none());
-        for (offset, value) in [(0, 0), (0, 0x55), (1, 4), (1, 5), (1, 0x4a)] {
-            let mut wrong = valid.clone(); wrong[offset] = value; assert!(percent(&wrong).is_none());
+        assert!(battery(&request()).is_none());
+        assert!(battery(&request()[1..]).is_none());
+        assert!(battery(&[0; PAYLOAD_BYTES]).is_none());
+        let valid = reply(40);
+        for length in 0..PAYLOAD_BYTES { assert!(battery(&valid[..length]).is_none()); }
+        let mut long = valid.clone(); long.push(0); assert!(battery(&long).is_none());
+        for (offset, value) in [(0, 0), (0, 0x55), (1, 3), (1, 4), (1, 0x4a),
+            (2, 1), (3, 0), (4, 55), (5, 1), (6, 1), (7, 1), (63, 1)] {
+            let mut wrong = valid.clone(); wrong[offset] = value; assert!(battery(&wrong).is_none());
         }
-        for value in 101..=255 {
-            let mut wrong = valid.clone(); wrong[8] = value; assert!(percent(&wrong).is_none());
+        for value in 101..=127 {
+            assert!(battery(&reply(value)).is_none());
+            assert!(battery(&reply(0x80 | value)).is_none());
         }
+        let mut old = vec![0; 64]; old[..9].copy_from_slice(&[0xaa, 3, 0, 0x38, 0, 0, 0, 0, 40]);
+        assert!(battery(&old).is_none(), "old command 03 configuration must not be a battery sample");
         let mut wrong = target(&interface("one")); wrong.backend = BackendId::MchoseGlw;
         assert!(read_with(&wrong, |_| panic!("wrong backend must not query")).is_err());
         wrong = target(&interface("one")); wrong.hid_mut().product = "MCHOSE G87 V2 2.4G".into();
@@ -223,7 +233,7 @@ mod tests {
     #[test]
     fn missing_reply_keeps_original_sample_age_and_a_later_reply_restores_battery() {
         let t = target(&interface("one"));
-        let initial = read_with(&t, |_| Some(captured_40())).unwrap();
+        let initial = read_with(&t, |_| Some(reply(40))).unwrap();
         let now = initial.battery_at.unwrap();
         let mut status = status::Status::default();
         let lifetime = Duration::from_secs(120);
@@ -237,8 +247,7 @@ mod tests {
             assert_eq!(status.measured_at, Some(now));
         }
         assert_eq!(status.quality, crate::device::ReadingQuality::Stale);
-        let mut r = captured_40(); r[8] = 39;
-        let recovered = read_with(&t, |_| Some(r)).unwrap();
+        let recovered = read_with(&t, |_| Some(reply(39))).unwrap();
         let later = now + Duration::from_secs(130);
         status.observe_sample(Some(true), recovered.battery.as_ref(), Some(later), later, lifetime);
         assert_eq!(status.quality, crate::device::ReadingQuality::Live);

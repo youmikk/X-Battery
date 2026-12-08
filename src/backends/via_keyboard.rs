@@ -31,6 +31,7 @@ fn is_reserved_vendor(i: &HidInterface) -> bool {
             | (0x0c45, 0xfefc)
             | (0x0c45, 0x8039)
             | (0x342d, 0xe411)
+            | (0x342d, 0xe537)
     ) {
         return true;
     }
@@ -319,7 +320,8 @@ mod tests {
         let atk = via_interface(0x373b, 0x1242, "ATK A87 Ultra", "4444");
         let generic_via = via_interface(0x3151, 0x5026, "MonsGeek FUN60 Pro", "5555");
 
-        let all = [aula_f108, ajazz, pmo, atk, generic_via.clone()];
+        let max102 = via_interface(0x342d, 0xe537, "MAX102-2.4G", "6666");
+        let all = [aula_f108, ajazz, pmo, atk, max102, generic_via.clone()];
         let found = candidates(&all);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, generic_via.path);

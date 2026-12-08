@@ -164,7 +164,6 @@ fn hover_same(a: Option<Act>, b: Option<Act>) -> bool {
 /// 本地偏好（不写设备，写 `settings.ini`）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pref {
-    TrayEnabled,
     TaskbarWidget,
     LowBatteryNotify,
     FullBatteryNotify,
@@ -259,7 +258,7 @@ pub enum Act {
     ToggleOnboardingMinimize,
     ToggleOnboardingTaskbar,
     SelectOnboardingTaskbarPos(crate::settings::TaskbarPosition),
-    ToggleOnboardingTray,
+    SelectOnboardingTrayStyle(crate::settings::TrayIconStyle),
     ApplyOnboarding,
     SkipOnboarding,
     CancelUpdate,
@@ -297,7 +296,7 @@ pub struct OnboardingDraft {
     pub minimize_on_close: bool,
     pub taskbar_strip: bool,
     pub taskbar_position: crate::settings::TaskbarPosition,
-    pub tray_icon: bool,
+    pub tray_style: crate::settings::TrayIconStyle,
 }
 
 impl Default for OnboardingDraft {
@@ -307,7 +306,7 @@ impl Default for OnboardingDraft {
             minimize_on_close: true,
             taskbar_strip: true,
             taskbar_position: crate::settings::TaskbarPosition::Right,
-            tray_icon: false,
+            tray_style: crate::settings::TrayIconStyle::AppIcon,
         }
     }
 }
@@ -1282,7 +1281,7 @@ mod drag_tests {
         assert!(ui.onboarding.minimize_on_close);
         assert!(ui.onboarding.taskbar_strip);
         assert_eq!(ui.onboarding.taskbar_position, crate::settings::TaskbarPosition::Right);
-        assert!(!ui.onboarding.tray_icon);
+        assert_eq!(ui.onboarding.tray_style, crate::settings::TrayIconStyle::AppIcon);
         assert!(!ui.can_prompt_update(true));
         ui.dialog_hot(R::new(120.0, 200.0, 140.0, 34.0), Act::ApplyOnboarding);
         assert_eq!(ui.hit(150.0, 215.0, 500.0), Some(Act::ApplyOnboarding));
@@ -1312,7 +1311,7 @@ mod drag_tests {
     #[test]
     fn update_and_review_actions_work_without_a_device() {
         for action in [Act::CheckUpdate, Act::UpdateNow, Act::RestartUpdatedApp,
-            Act::CloseUpdateDialog, Act::CancelUpdate, Act::DismissUpdate, Act::EnableAutoStartPrompt, Act::DismissAutoStartPrompt, Act::ToggleOnboardingAutoStart, Act::ToggleOnboardingMinimize, Act::ToggleOnboardingTaskbar, Act::SelectOnboardingTaskbarPos(crate::settings::TaskbarPosition::Right), Act::ToggleOnboardingTray, Act::SetTrayIconStyle(crate::settings::TrayIconStyle::AppIcon), Act::ApplyOnboarding, Act::SkipOnboarding, Act::ExitToStoreUpdate, Act::ReviewStore] {
+            Act::CloseUpdateDialog, Act::CancelUpdate, Act::DismissUpdate, Act::EnableAutoStartPrompt, Act::DismissAutoStartPrompt, Act::ToggleOnboardingAutoStart, Act::ToggleOnboardingMinimize, Act::ToggleOnboardingTaskbar, Act::SelectOnboardingTaskbarPos(crate::settings::TaskbarPosition::Right), Act::SelectOnboardingTrayStyle(crate::settings::TrayIconStyle::AppIcon), Act::SetTrayIconStyle(crate::settings::TrayIconStyle::AppIcon), Act::ApplyOnboarding, Act::SkipOnboarding, Act::ExitToStoreUpdate, Act::ReviewStore] {
             assert!(!action.needs_device());
         }
     }

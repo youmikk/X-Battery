@@ -4,6 +4,14 @@
 
 ## 未发布：BatteryHub 协议继续接入
 
+### 议题 #30 / #34 / #35 补充
+
+- MAX102：BatteryHub 同一固定版本的 `sonix.rs` 列有 `342D:E537`。仅接入产品名 `MAX102-2.4G`、唯一 `FF60:0061 / 33/33/0` 集合，描述符证明双向 Report0。发送 `00 20 01 00 ... 21`，回复去零槽后严格32字节、`20 01 00`，byte3为1–100电量；0表示离线，不发布0%样本，拒绝原样查询回显。充电未知，不接触 `0001:0000` 集合，通用VIA排除此PID。默认轮询上限60秒、样本120秒。
+- 罗技：Solaar `e7304c4c451cc9bb4f206a914844525e67856a28` 的 `hidpp20.py / estimate_battery_level_percentage` 提供 HID++ `1001` 毫伏曲线。按曲线线性插值并标注 `≈`，3000–4500mV外拒绝读数，充电时不估算；`1004/1000` 精确百分比仍优先。G903反馈有查询成功记录，但无原始电压载荷，仍待设备复测。
+- K99 V3：BatteryHub `mchose_glw.rs` 与 FerrisPulse `457be39fddfc0f5061bd52c46db587572b35e5e5` 的 `MchoseDeviceHelper.cs`、`docs/HARDWARE_PROTOCOLS.md` 记录了 `05` 功能配置查询。发送 `00 55 05 00 38 38 00 00 00 ...`，去零槽后要求64字节、`AA 05 00`、长度/偏移 `38 00 00 00`、byte4..63加和等于byte3。byte40低7位为电量；高位表示外接电源，此时K99电量可能冻结，清除百分比且不猜测实际充电状态。旧 `03` byte8 不再视为电量。保留精确产品名 `MCHOSE K99 V3 2.4G / 3837:3033 / MI_01 / 0001:0000 / 65/65/0`，不扩展共享PID型号、有线或蓝牙；周期上限10秒、样本120秒。
+
+新增回归帧按公开协议构造，覆盖长度/字段/校验错误、回显、同型号实例隔离、冻结值和恢复。读取前复验接口，失败不续期样本；上游记录与软件测试均不代表本项目对应硬件验收。
+
 固定依据为 Wireless-Device-Battery-Monitor `7f78da506cb7bb12904d1a8e988191854e781ede` 的 `src/drivers/nuphy.rs`、`rainy75v2.rs`、`endgame_we.rs`、`compx.rs`、`aula.rs`、`mchose_x9.rs`。原始接口反馈参见该仓库议题 #1126（Rainy75 V2）、#621（WE 接收器）、#933（G98 V2），V9 Turbo 的贡献与实测记录为 #1055。按协议事实独立实现，没有导入上游按型号或 VID/PID 合并多个实物的状态逻辑。
 
 | 路径 | 精确接口与查询 | 响应及限制 |
@@ -33,7 +41,7 @@ NuPhy、Rainy75 V2 与 WE 各自按实例路径保留独立设备，序列号相
 
 新增 Feature 路径每个报告最多 3 次状态请求，整个读取预算 1.8 秒，返回超时的有效数据也不发布。新 G3/Feature 后端默认后台周期 60 秒、样本 120 秒过期；不缓存或更新失败读数的时间。实例按 HID 路径分别管理，读取前重新检查集合和描述符；没有可靠物理关联时不合并接收器与线缆，也不开放 DPI、回报率、配对或配置写入。
 
-K99 V3 固定 40% 的议题仍未确认修复。上游 GLW `05` 配置字段不能单凭共享 `3837:3033` 替换现有 K99 `03` 回包解释；本次不改变该读取路径。上述新增适配均待对应反馈设备的 Windows 描述符、休眠/唤醒、充电变化与官方驱动共存验收。
+K99 V3 后续已结合型号专属记录修正读取路径，见本页议题补充；仍待对应反馈设备复测。上述新增适配均待 Windows 描述符、休眠/唤醒、充电变化与官方驱动共存验收。
 
 ## 适配证据与验证
 
@@ -678,7 +686,7 @@ SE 路径匹配 2.4G 接收器 `391D:1A01 / FF01:0010`；描述符要求输入�
 | --- | --- | --- |
 | VGN YJX Pro / ryMs | 官方 VGN HUB 本地静态资源 `vgn-main.js`，SHA256 `2dc306331d30f874eec8a006f975ef5cac3ed2f18d3bef58e5dd089dc8d5cd5f`；FerrisPulse `a916c657c18034a30300dd08b33c6c192c86fb06` 的 `VgnDeviceHelper.cs`；MyFinder `aa0228abbc850b693620d466147b35dfe50c8dca` 的 `vgn_ry_ms.py` 与 PR #717 | `1A03` 与 SE 同 YJX 命令 `30`；官方解析将后一个字节作为有线状态，不照搬上游的充电推断。六组 ryMs 发 F7、前七字节和补码 08、Feature 0/65，完整帧 byte3 电量、byte5 休眠；不发送 F6 初始化或 FC 配置命令 |
 | 迈从 4D | 官方 M HUB 本地静态 `main.js`，SHA256 `cb10c9d3d29505bef2e2d3207dbe223601ff84c46d772b4a0f1e93ef02391c1b`；Voltide `c1872c4c93124d62c05bf5887fe89c32c6be8dd6` 的 K7 provider；MyFinder `aa0228a` 的协议说明与 #535 Windows 描述符 | 固定 `4D 01 01 00 00 09 00 00 08`，64 字节；版本、命令、业务码、序号、声明长度、可选 XOR、鼠标 VID、连接和电量共同校验。公开 Ultra+ 数据体 85% 充电和 42% 放电用于离线回放，传输补零重建，不标成本机抓包；未知充电标记保持未知 |
-| 迈从 K99 V3 | [mchose-hid-bridge `ad74f3e75fd5ae099b2ea4af039678c54dea73ac`](https://github.com/arutkowski00/mchose-hid-bridge/tree/ad74f3e75fd5ae099b2ea4af039678c54dea73ac) 的完整40%回复、描述符和100%记录；M HUB SDK SHA256 `d47d1d0e9e86efbbc1888d17f3bc5cd5caba73c06149a6f1fe26bb3d9386cbc3` | Report0、64字节载荷，`55 03 00 38 38` 查询、`AA 03` 回复byte8百分比。G87 V2配置字段不能证明K99充电含义 |
+| 迈从 K99 V3（历史依据，已替换） | [mchose-hid-bridge `ad74f3e75fd5ae099b2ea4af039678c54dea73ac`](https://github.com/arutkowski00/mchose-hid-bridge/tree/ad74f3e75fd5ae099b2ea4af039678c54dea73ac) 的 `03` 回复和描述符；M HUB SDK SHA256 `d47d1d0e9e86efbbc1888d17f3bc5cd5caba73c06149a6f1fe26bb3d9386cbc3` | 原先将 `AA 03` byte8解释为电量的结论已撤回。当前使用本页议题补充的 `05` byte40和完整校验；实际充电语义仍未知 |
 | 水月雨 GM01 Pro | [MyFinder #127 回复](https://github.com/wushuai0802/myfinder-device-battery/issues/127#issuecomment-6687188223)、固定 `aa0228a` provider；已保存 BatteryHub `632f204c50c43355616bd32d17483c63b1bcac54` 的 `moondrop.cpp`（SHA256 `c6b0bf3bb9496740487f65fa64f3d17d982d99381d8218f41f1195afe617753d`） | 用户回复 `4B 80 27 06 00 00 00 00 01 32` 为50%；固件1.5.3记录四集合位于MI03，普通音量集合与电池集合分开。官方原始Hub脚本本次未独立取得，不声明已核对 |
 | 雷柏 VT 1851 | [FerrisPulse #76](https://github.com/Ferris-echo/FerrisPulse/pull/76)、固定 `a916c657` helper SHA256 `1916585f63a15e2e1108fd5b643d65ad8d9a02f353d470de3c010085302cdee0` | 输出BA、GET_REPORT(Input)，不是ReadFile输入流；31/32字节及报告ID保留/替换布局分别解析。标记0配置回包拒绝，标记1/2放电/充电；只发查询，不开启EEPROM写入；接收器缓存仍待实机核验 |
 

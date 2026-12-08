@@ -253,6 +253,7 @@ pub fn collect_probe() -> Result<String, String> {
             super::backends::BackendId::MchoseG3 => &super::backends::mchose_g3::MchoseG3,
             super::backends::BackendId::MchoseReadonly => &super::backends::mchose_readonly::MchoseReadonly,
             super::backends::BackendId::Nuphy => &super::backends::nuphy::Nuphy,
+            super::backends::BackendId::WeikavMax102 => &super::backends::weikav_max102::WeikavMax102,
             super::backends::BackendId::Rainy75V2 => &super::backends::rainy75v2::Rainy75V2,
             super::backends::BackendId::EndgameWe => &super::backends::endgame_we::EndgameWe,
             super::backends::BackendId::MchoseGlw => &super::backends::mchose_glw::MchoseGlw,

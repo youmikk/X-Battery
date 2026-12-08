@@ -1,16 +1,26 @@
 use super::*;
 
 #[test]
-fn taskbar_empty_states_distinguish_absence_selection_and_missing_battery() {
+fn taskbar_hides_disconnected_and_unselected_devices_but_keeps_connected_unknowns() {
     let mut cfg = Settings::default();
-    let reading = crate::device::DeviceReading { key: "empty-state".into(),
+    let mut reading = crate::device::DeviceReading { key: "empty-state".into(),
         quality: crate::device::ReadingQuality::Unavailable, ..Default::default() };
-    assert_eq!(taskbar_strip_content(&[], &cfg).unwrap().empty_label.as_deref(), Some(crate::tr!("暂无设备")));
-    assert_eq!(taskbar_strip_content(std::slice::from_ref(&reading), &cfg).unwrap().empty_label.as_deref(),
-        Some(crate::ui::feedback::text("暂无电量", "Battery unavailable")));
+    assert!(taskbar_strip_content(&[], &cfg).is_none());
+    assert!(taskbar_strip_content(std::slice::from_ref(&reading), &cfg).is_none());
+    reading.connected = true;
+    let strip = taskbar_strip_content(std::slice::from_ref(&reading), &cfg).unwrap();
+    assert_eq!(strip.items.len(), 1);
+    assert!(strip.items[0].level.is_none());
+    assert!(strip.empty_label.is_none());
     cfg.set_device_in_taskbar(&reading.key, false);
-    assert_eq!(taskbar_strip_content(&[reading], &cfg).unwrap().empty_label.as_deref(),
-        Some(crate::ui::feedback::text("未选择设备", "No devices selected")));
+    assert!(taskbar_strip_content(std::slice::from_ref(&reading), &cfg).is_none());
+    cfg.set_device_in_taskbar(&reading.key, true);
+    reading.quality = crate::device::ReadingQuality::Discovering;
+    assert!(taskbar_strip_content(std::slice::from_ref(&reading), &cfg).is_none());
+    reading.quality = crate::device::ReadingQuality::Live;
+    reading.battery = Some(crate::device::Battery { percent: Some(0), estimated_percent: None,
+        charging: Some(false), voltage_mv: None, approximate: false, level: None });
+    assert_eq!(taskbar_strip_content(&[reading], &cfg).unwrap().items[0].level.unwrap().value, 0);
 }
 
 mod config_action_tests {
@@ -56,7 +66,7 @@ use super::actions::apply_edit;
             };
             let signal = Signal::new(cfg.refresh_interval_sec);
             let tray = TrayCtl::new(hwnd);
-            tray.set_visibility(cfg.tray_enabled);
+            tray.set_visibility(true);
             let mut shared = Shared::new(cfg);
             shared.readings = [(SECOND_DEVICE, "Second mouse"), (FIRST_DEVICE, "First mouse")]
                 .into_iter().map(|(key, name)| crate::device::DeviceReading {
@@ -145,7 +155,7 @@ use super::actions::apply_edit;
             Act::PickDrop(Drop::Language, language), Act::PickDrop(Drop::TrayDevice, 1),
             Act::PickDrop(Drop::TrayKind, 2), Act::PickDrop(Drop::Refresh, 0),
             Act::PickDrop(Drop::CacheTtl, 0), Act::PickDrop(Drop::CloseMode, 2),
-            Act::Toggle(Pref::TrayEnabled), Act::Toggle(Pref::TaskbarWidget),
+            Act::SetTrayIconStyle(crate::settings::TrayIconStyle::BatteryNumber), Act::Toggle(Pref::TaskbarWidget),
             Act::Toggle(Pref::LowBatteryNotify),
         ]
     }
@@ -283,10 +293,6 @@ use super::actions::apply_edit;
                     assert_eq!(fixture.signal.current_request(), before.request + 1);
                     assert!(fixture.status().starts_with('✔'));
                 }
-                Act::Toggle(Pref::TrayEnabled) => {
-                    assert_eq!(fixture.tray.enabled.get(), cfg.tray_enabled);
-                    assert!(fixture.status().starts_with('✔'));
-                }
                 Act::PickDrop(Drop::CacheTtl, _) | Act::Toggle(Pref::TaskbarWidget | Pref::LowBatteryNotify) => {
                     assert!(fixture.status().starts_with('✔'));
                 }
@@ -318,13 +324,13 @@ use super::actions::apply_edit;
     #[test]
     fn failed_last_entry_toggle_keeps_the_hidden_window_hidden() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-        for preference in [Pref::TrayEnabled, Pref::TaskbarWidget] {
+        {
+            let preference = Pref::TaskbarWidget;
             let fixture = Fixture::new();
             {
                 let mut shared = lock_shared(&fixture.shared);
-                shared.cfg.tray_enabled = preference == Pref::TrayEnabled;
                 shared.cfg.taskbar_widget_enabled = preference == Pref::TaskbarWidget;
-                fixture.tray.set_visibility(shared.cfg.tray_enabled);
+                fixture.tray.set_visibility(true);
             }
             let before = fixture.snapshot();
             assert!(!before.visible);
@@ -1294,9 +1300,7 @@ use super::store_updates::StorePreparation;
         assert_eq!(strip.items[1].level.map(|level| level.value), Some(64));
         assert!(!strip.items[1].charging);
         assert_eq!(strip.items[1].kind, crate::tray_prefs::TrayKind::Headset);
-        let empty = taskbar_strip_content(&readings[2..], &cfg).unwrap();
-        assert!(empty.items.is_empty());
-        assert_eq!(empty.empty_label.as_deref(), Some(crate::ui::feedback::text("暂无电量", "Battery unavailable")));
+        assert!(taskbar_strip_content(&readings[2..], &cfg).is_none());
     }
 
     #[test]
@@ -1740,10 +1744,10 @@ use super::store_updates::StorePreparation;
             ..Default::default()
         };
         let strip = |shared: &Shared| taskbar_strip_content(&shared.readings, &shared.cfg).unwrap()
-            .items.into_iter().map(|item| (item.level.unwrap().value, item.charging)).collect::<Vec<_>>();
+            .items.into_iter().map(|item| (item.level.map(|level| level.value), item.charging)).collect::<Vec<_>>();
         merge_additional_at(&mut shared, backend, poll(vec![first.clone(), second.clone()], true), now);
         merge_additional_at(&mut shared, BackendId::Logitech, vec![other.clone()].into(), now);
-        assert_eq!(strip(&shared), vec![(20, false), (80, false), (55, false)]);
+        assert_eq!(strip(&shared), vec![(Some(20), false), (Some(80), false), (Some(55), false)]);
 
         let next = now + Duration::from_secs(10);
         second.battery_at = Some(next);
@@ -1752,7 +1756,7 @@ use super::store_updates::StorePreparation;
         merge_additional_at(&mut shared, backend, poll(vec![second.clone()], true), next);
         assert_eq!(shared.devices[&first_key].basic_status.as_ref().unwrap().measured_at, Some(now));
         assert_eq!(shared.devices[&first_key].reading.quality, crate::device::ReadingQuality::Cached);
-        assert_eq!(strip(&shared), vec![(20, false), (79, true), (55, false)]);
+        assert_eq!(strip(&shared), vec![(Some(20), false), (Some(79), true), (Some(55), false)]);
 
         let expired = now + backend.sample_lifetime();
         second.battery_at = Some(expired);
@@ -1762,14 +1766,14 @@ use super::store_updates::StorePreparation;
         shared.expire_readings_at(expired);
         assert!(shared.devices[&first_key].reading.connected);
         assert_eq!(shared.devices[&first_key].reading.battery_text(true), "—");
-        assert_eq!(strip(&shared), vec![(79, true), (55, false)]);
+        assert_eq!(strip(&shared), vec![(None, false), (Some(79), true), (Some(55), false)]);
 
         second.battery_at = Some(expired + Duration::from_secs(1));
         merge_additional_at(&mut shared, backend, poll(vec![second.clone()], false), expired + Duration::from_secs(1));
         assert!(!shared.devices[&first_key].reading.connected);
         assert!(shared.devices[&second_key].reading.connected);
         assert!(shared.devices["other-brand"].reading.connected);
-        assert_eq!(strip(&shared), vec![(79, true), (55, false)]);
+        assert_eq!(strip(&shared), vec![(Some(79), true), (Some(55), false)]);
 
         let restored = expired + Duration::from_secs(2);
         first.battery_at = Some(restored);
@@ -1778,7 +1782,7 @@ use super::store_updates::StorePreparation;
         merge_additional_at(&mut shared, backend, poll(vec![first.clone(), second.clone()], true), restored);
         assert_eq!(shared.devices.len(), 3);
         assert_eq!(shared.devices[&first_key].reading.quality, crate::device::ReadingQuality::Live);
-        assert_eq!(strip(&shared), vec![(21, false), (79, true), (55, false)]);
+        assert_eq!(strip(&shared), vec![(Some(21), false), (Some(79), true), (Some(55), false)]);
     }
 
     #[test]
@@ -1805,8 +1809,9 @@ use super::store_updates::StorePreparation;
             assert_eq!(shared.devices["langtu"].basic_status.as_ref().unwrap().measured_at, Some(now));
             assert_eq!(shared.readings[0].battery_text(true), if seconds < 120 { "≈78%" } else { "—" });
             let strip = taskbar_strip_content(&shared.readings, &shared.cfg).unwrap();
-            assert_eq!(!strip.items.is_empty(), seconds < 120);
-            assert_eq!(strip.empty_label.as_deref(), (seconds >= 120).then(|| crate::ui::feedback::text("暂无电量", "Battery unavailable")));
+            assert_eq!(strip.items.len(), 1);
+            assert_eq!(strip.items[0].level.is_some(), seconds < 120);
+            assert!(strip.empty_label.is_none());
         }
         let woke = now + Duration::from_secs(241);
         sample.battery_at = Some(woke);
@@ -2197,9 +2202,11 @@ use super::store_updates::StorePreparation;
             assert_eq!(shared.devices["in9-second"].reading.battery_text(true), "81%");
             assert_eq!(shared.devices["other-brand"].reading.battery_text(true), "55%");
             let strip = taskbar_strip_content(&shared.readings, &shared.cfg).unwrap();
-            assert_eq!(strip.items.len(), 2);
-            assert_eq!(strip.items[0].level.unwrap().value, 81);
-            assert!(!strip.items[0].charging);
+            assert_eq!(strip.items.len(), 3);
+            assert!(strip.items[0].level.is_none());
+            assert!(strip.items[0].charging);
+            assert_eq!(strip.items[1].level.unwrap().value, 81);
+            assert!(!strip.items[1].charging);
             merge_additional_at(&mut shared, backend, presence(vec![first.clone()]),
                 charging_at + Duration::from_secs(5));
             assert!(shared.devices["in9-first"].reading.is_charging());
@@ -2213,7 +2220,9 @@ use super::store_updates::StorePreparation;
             assert!(!shared.devices["in9-first"].reading.is_charging());
             assert_eq!(low_battery_reading(&shared.devices["in9-first"].reading, &mut true), None);
             assert_eq!(shared.devices["in9-second"].basic_status.as_ref().unwrap().measured_at, Some(now));
-            assert_eq!(taskbar_strip_content(&shared.readings, &shared.cfg).unwrap().items.len(), 2);
+            let strip = taskbar_strip_content(&shared.readings, &shared.cfg).unwrap();
+            assert_eq!(strip.items.len(), 3);
+            assert!(strip.items[0].level.is_none() && !strip.items[0].charging);
             let recovered_at = unknown_at + Duration::from_secs(10);
             first.battery_at = Some(recovered_at);
             first.battery.as_mut().unwrap().percent = Some(82);
@@ -3649,9 +3658,7 @@ use super::store_updates::StorePreparation;
         assert_eq!(filtered.items[0].level.map(|p| p.value), Some(80));
 
         cfg.set_device_in_taskbar("fedcba9876543210", false);
-        let empty = taskbar_strip_content(&readings, &cfg).unwrap();
-        assert!(empty.items.is_empty());
-        assert!(empty.empty_label.is_some());
+        assert!(taskbar_strip_content(&readings, &cfg).is_none());
 
         // 阶段 1 仅电量/当前 DPI 返回时标记 loading=true，阶段 2 完整详情返回后 loading=false
         let mut shared = Shared::new(Settings::default());

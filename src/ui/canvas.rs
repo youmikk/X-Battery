@@ -1760,7 +1760,7 @@ mod animation_tests {
     }
 
     #[test]
-    fn tray_device_controls_hide_when_tray_disabled_and_return_when_enabled() {
+    fn tray_device_controls_follow_style_and_tray_cannot_be_disabled() {
         use crate::ui::widget::{Act, Drop, Page, Pref, SettingsSection};
         let fixture = TestCanvas::new();
         let readings = vec![crate::device::DeviceReading {
@@ -1794,7 +1794,8 @@ mod animation_tests {
         let audio = crate::audio::Snapshot::default();
         fixture.canvas.set_painter(Box::new(move |inner, fonts, ui, args| {
             let cfg = crate::settings::Settings {
-                tray_enabled: tray_flag.get(),
+                tray_icon_style: if tray_flag.get() { crate::settings::TrayIconStyle::BatteryNumber }
+                    else { crate::settings::TrayIconStyle::AppIcon },
                 tray_device: Some("0123456789abcdef".into()),
                 ..Default::default()
             };
@@ -1839,7 +1840,8 @@ mod animation_tests {
                 ui.hots.iter().any(|h| h.act == Act::OpenDrop(Drop::TrayDevice))
             });
             let has_switches = fixture.canvas.with_ui(|ui| {
-                ui.hots.iter().any(|h| h.act == Act::Toggle(Pref::TrayEnabled))
+                ui.hots.iter().any(|h| h.act == Act::SetTrayIconStyle(crate::settings::TrayIconStyle::AppIcon))
+                    && ui.hots.iter().any(|h| h.act == Act::SetTrayIconStyle(crate::settings::TrayIconStyle::BatteryNumber))
                     && ui.hots.iter().any(|h| h.act == Act::Toggle(Pref::TaskbarWidget))
                     && ui.hots.iter().any(|h| h.act == Act::OpenDrop(crate::ui::widget::Drop::TaskbarMonitor))
             });

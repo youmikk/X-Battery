@@ -499,7 +499,9 @@ fn record_reading_diagnostic(surface: crate::diagnostics::readings::Surface,
         .unwrap_or_else(|| rog_sample_lifetime(cfg)));
     crate::diagnostics::readings::observe(surface, reading, matching.and_then(|record| record.battery_at),
         interface.map(|interface| interface.path.as_str()), lifetime,
-        enabled && (reading.display_percent().is_some() || reading.coarse_level().is_some()), now);
+        enabled && if surface == crate::diagnostics::readings::Surface::Taskbar {
+            cfg.device_in_taskbar(&reading.key) && reading.connected && !reading.is_discovering()
+        } else { reading.display_percent().is_some() || reading.coarse_level().is_some() }, now);
 }
 
 fn rog_sample_lifetime(settings: &Settings) -> Duration {
@@ -1457,7 +1459,7 @@ fn taskbar_strip_content(
         .iter()
         .filter(|reading| {
             cfg.device_in_taskbar(&reading.key)
-                && (reading.display_percent().is_some() || reading.coarse_level().is_some())
+                && reading.connected && !reading.is_discovering()
         })
         .map(|reading| crate::taskbar_widget::StripItem {
             level: reading.display_percent(),
@@ -1466,23 +1468,8 @@ fn taskbar_strip_content(
             low_threshold: cfg.low_battery_threshold_for(&reading.key),
         })
         .collect::<Vec<_>>();
-    Some(if items.is_empty() {
-        crate::taskbar_widget::StripContent {
-            items,
-            empty_label: Some(if readings.is_empty() {
-                crate::tr!("暂无设备")
-            } else if !readings.iter().any(|reading| cfg.device_in_taskbar(&reading.key)) {
-                crate::ui::feedback::text("未选择设备", "No devices selected")
-            } else {
-                crate::ui::feedback::text("暂无电量", "Battery unavailable")
-            }.to_string()),
-        }
-    } else {
-        crate::taskbar_widget::StripContent {
-            items,
-            empty_label: None,
-        }
-    })
+    if items.is_empty() { return None; }
+    Some(crate::taskbar_widget::StripContent { items, empty_label: None })
 }
 
 fn dpi_preset_command(cfg: &Settings, basic: &crate::backends::Snapshot, value: u16) -> Option<Cmd> {
@@ -2320,10 +2307,11 @@ pub fn run(
         .build(&mut menu)
         .map_err(|e| crate::trf!("系统托盘菜单创建失败：{e}", e = e))?;
 
-    // Menu 没有 append()，每个 MenuItem 都要显式 parent。
-    //
-    // 菜单里只留「退出」：左键单击托盘图标已经是「打开主窗口」，
-    // 「显示主窗口 / 立即刷新」两个菜单项就没有存在意义了。
+    let mut mi_home = nwg::MenuItem::default();
+    nwg::MenuItem::builder()
+        .text(crate::ui::feedback::text("打开主页", "Open home"))
+        .parent(&menu).build(&mut mi_home)
+        .map_err(|e| crate::trf!("托盘菜单项初始化失败：{e}", e = e))?;
     let mut mi_quit = nwg::MenuItem::default();
     nwg::MenuItem::builder()
         .text(crate::tr!("退出"))
@@ -2340,9 +2328,7 @@ pub fn run(
         msg_window.handle.hwnd().unwrap_or(std::ptr::null_mut()) as win32::Handle
     ));
     let tray_exit = std::rc::Rc::clone(&tray);
-    if cfg.tray_enabled {
-        tray.set_visibility(true);
-    }
+    tray.sync(&[], &cfg);
     let message_hwnd = msg_window.handle.hwnd().unwrap_or(std::ptr::null_mut()) as win32::Handle;
     let taskbar_widget = Rc::new(crate::taskbar_widget::TaskbarWidget::new(
         message_hwnd,
@@ -2783,11 +2769,13 @@ pub fn run(
     // 多图标集合的签名：变了才重建，否则每拍都要重画 N 张图标。
 
     let h_mi_quit = mi_quit.handle;
+    let h_mi_home = mi_home.handle;
 
     let shared_e = Arc::clone(&shared);
     let signal_e = Arc::clone(&signal);
     let canvas_e = canvas.clone();
     let canvas_tray = canvas.clone();
+    let canvas_menu = canvas.clone();
     let popup_events = Rc::clone(&popup);
     let popup_tray = Rc::clone(&popup);
 
@@ -3010,7 +2998,7 @@ pub fn run(
                 let action = if session_ending_e.get() {
                     WindowCloseAction::Quit
                 } else {
-                    store_e.close_action(&s.cfg.close_mode, s.cfg.tray_enabled,
+                    store_e.close_action(&s.cfg.close_mode, tray.available(),
                         s.cfg.taskbar_widget_enabled && taskbar_updates.host_available())
                 };
                 drop(s);
@@ -3331,7 +3319,7 @@ pub fn run(
                         }
                     }
                     popup_events.update(&readings, &cfg, &dpi, &estimates, generation);
-                    if !cfg.tray_enabled && !cfg.taskbar_widget_enabled {
+                    if !tray.available() && !taskbar_updates.host_available() {
                         popup_events.hide();
                     }
                 }
@@ -3354,6 +3342,7 @@ pub fn run(
     let clicks = Cell::new(TrayClicks::default());
     let anchor = Cell::new(win32::Rect::default());
     let taskbar_strip = Rc::clone(&taskbar_widget);
+    let tray_retry_ticks = Cell::new(0u8);
     let tray_handler = unsafe {
         nwg::bind_raw_event_handler(&msg_window.handle, 0x10005, move |h, msg, wp, lp| {
             let message_hwnd = h as win32::Handle;
@@ -3367,8 +3356,16 @@ pub fn run(
                 taskbar_strip.tick();
                 // A hidden window must remain reachable when the last battery
                 // expires, Explorer restarts or the taskbar strip is unavailable.
-                let tray_enabled = lock_shared(&shared_tray).cfg.tray_enabled;
-                if !tray_enabled && !taskbar_strip.host_available()
+                if !tray_tb.available() {
+                    let ticks = tray_retry_ticks.get().saturating_add(1);
+                    tray_retry_ticks.set(ticks);
+                    if ticks >= 5 {
+                        tray_retry_ticks.set(0);
+                        let s = lock_shared(&shared_tray);
+                        tray_tb.sync(&s.readings, &s.cfg);
+                    }
+                } else { tray_retry_ticks.set(0); }
+                if !tray_tb.available() && !taskbar_strip.host_available()
                     && win32::IsWindowVisible(hwnd) == 0 {
                     win32::ShowWindow(hwnd, 7); // SW_SHOWMINNOACTIVE
                 }
@@ -3409,7 +3406,7 @@ pub fn run(
                         )
                     };
                     popup_tray.update(&readings, &cfg, &dpi, &estimates, generation);
-                    if cfg.tray_enabled || cfg.taskbar_widget_enabled {
+                    if tray_tb.available() || taskbar_strip.host_available() {
                         popup_tray.show(rect);
                     }
                 }
@@ -3435,7 +3432,7 @@ pub fn run(
                             )
                         };
                         popup_tray.update(&readings, &cfg, &dpi, &estimates, generation);
-                        if cfg.tray_enabled || cfg.taskbar_widget_enabled {
+                        if tray_tb.available() || taskbar_strip.host_available() {
                             popup_tray.show(anchor.get());
                         }
                     }
@@ -3469,6 +3466,10 @@ pub fn run(
                     clicks.set(click);
                     win32::KillTimer(message_hwnd, CLICK_TIMER);
                     popup_tray.hide();
+                    if let Some((parent, id)) = mi_home.handle.hmenu_item() {
+                        let text = win32::to_wide(crate::ui::feedback::text("打开主页", "Open home"));
+                        win32::ModifyMenuW(parent as win32::Handle, id, 0, id as usize, text.as_ptr());
+                    }
                     if let Some((parent, id)) = mi_quit.handle.hmenu_item() {
                         let text = win32::to_wide(crate::tr!("退出"));
                         win32::ModifyMenuW(
@@ -3551,9 +3552,16 @@ pub fn run(
 
     // ── 菜单事件处理器 ──────────────────────────────────────
     let signal_m = Arc::clone(&signal);
+    let popup_menu = Rc::clone(&popup);
     let msg_handler = nwg::full_bind_event_handler(&msg_window.handle, move |evt, _evt_data, handle| {
         use nwg::Event as E;
         match evt {
+            E::OnMenuItemSelected if handle == h_mi_home => {
+                popup_menu.hide();
+                canvas_menu.with_ui_mut(|ui| { ui.page = Page::Home; ui.initial_route_done = true; });
+                unsafe { win32::ShowWindow(hwnd, 9); win32::SetForegroundWindow(hwnd); }
+                canvas_menu.repaint_now();
+            }
             E::OnMenuItemSelected if handle == h_mi_quit => {
                 signal_m.request_quit();
                 nwg::stop_thread_dispatch();
@@ -3568,11 +3576,11 @@ pub fn run(
     }
     signal.request_refresh();
 
-    // 自启保留后台；没有托盘或任务栏入口时显示主窗口。
-    let show_main = !(start_hidden && (cfg.tray_enabled || cfg.taskbar_widget_enabled));
+    // 自启保留后台；定时器在托盘和任务栏入口均不可用时补回最小化窗口。
+    let show_main = !start_hidden;
     crate::diagnostics::event("app_launch_window", &format!(
         "start_hidden={start_hidden} tray_enabled={} taskbar_widget_enabled={} show_main={show_main}",
-        cfg.tray_enabled, cfg.taskbar_widget_enabled,
+        true, cfg.taskbar_widget_enabled,
     ));
     if show_main {
         unsafe {

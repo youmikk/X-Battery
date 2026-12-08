@@ -6,6 +6,8 @@ Upstream records, validation limits and admission criteria are in [Adaptation ev
 
 ## Unreleased: NuPhy, Rainy75 V2, Endgame Gear and further MCHOSE paths
 
+Issue additions: dedicated SONiX battery query for exact WEIKAV MAX102 `342D:E537`; approximate `≈` percentage for Logitech HID++ `1001` voltage readings, suppressed while charging; corrected K99 V3 2.4G command05 battery field, suppressing frozen values on external power and leaving actual charging unknown. Matching-device confirmation remains pending. See [protocol details](PROTOCOLS.en.md#issue-30--34--35-additions).
+
 | Device / connection | Identity | Implementation |
 | --- | --- | --- |
 | NuPhy WH80 cable / receiver | `19F5:A011 / 8F01` | NuPhyIO percentage and charging; coarse readings display `≈` |
@@ -29,7 +31,7 @@ Battery reads only; no new DPI or polling-rate writes. NuPhy wireless variants, 
 | A5 Ultra / G3 Mouse 8K `0BDA:4762` | Exact-name Feature 11 battery | Only A5 Ultra, MCHOSE A5 Ultra or g3 mouse 8k; no broad Realtek matching |
 | First A5 Ultra `3837:100C` | Distinct payload identity on the shared A5 V2 PID | Exact product A5 Ultra only; A5 V2 retains notification gating |
 
-New G3/Feature paths default to 60-second background polling and a 120-second sample lifetime. Added mouse paths are battery-only with independent receiver instances. Matching-device hardware acceptance remains pending. K99 V3 fixed 40% and AX5 F024 remain unresolved and must not be closed based on this integration.
+New G3/Feature paths default to 60-second background polling and a 120-second sample lifetime. Added mouse paths are battery-only with independent receiver instances. Matching-device hardware acceptance remains pending. K99 V3 now reads the corrected field but still needs confirmation; AX5 F024 lacks protocol evidence.
 
 ## Additional receiver battery adapters
 
@@ -281,10 +283,10 @@ The documented Windows array descriptor on `3837:1018`, exact A7 V3 Ultra+ / Pro
 
 ## MCHOSE K99 V3 and MOONDROP GM01 Pro
 
-- **MCHOSE K99 V3:** exact `3837:3033`, product `MCHOSE K99 V3 2.4G`, `MI_01`, `0001:0000`, unnumbered 65-byte Windows input/output capacities. The independent `55 03 00 38 38` query reads the percentage from an `AA 03` reply. Charging is unknown; G87 V2 shares a PID but uses a different protocol.
+- **MCHOSE K99 V3:** exact `3837:3033`, product `MCHOSE K99 V3 2.4G`, `MI_01`, `0001:0000`, unnumbered 65-byte Windows input/output capacities. The former command03 reader is superseded by command05 function-config decoding in the unreleased additions above. Charging is unknown; G87 V2 retains separate admission.
 - **MOONDROP GM01 Pro:** exact `35D8:0133`, `MI_03`. Report `4B` capacities are proved separately in both directions. A unique eligible `FF02:0002` takes precedence over a unique eligible `000C:0001`; volume-input collections are not queried. Only `4B 80 27 00` is sent. Charging remains unknown; invalid or silent replies produce no new measurement.
 
-K99 is limited to one second and GM01 to 800 ms, with at most 32 input frames per query. Public evidence includes K99 40% / 100% and GM01 50% replies. No matching local hardware has been tested; real zero, power-off caches, wake and vendor-software coexistence remain pending.
+K99 is limited to one second and GM01 to 800 ms, with at most 32 input frames per query. Historical K99 40% / 100% replies no longer establish the current battery field; the GM01 50% reply remains a regression fixture. Matching-device acceptance for zero, power-off caches, wake and vendor-software coexistence remains pending.
 
 ## legacy Rapoo VT receiver
 

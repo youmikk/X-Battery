@@ -160,7 +160,7 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
                     if env.set_cfg(|c| {
                         c.tray_device = Some(key);
                         c.tray_device_name = reading.name;
-                        c.tray_enabled = true;
+                        c.tray_icon_style = crate::settings::TrayIconStyle::BatteryNumber;
                     }).is_err() { return; }
                     env.canvas.repaint_now();
                 }
@@ -242,7 +242,7 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
 
             if choice == crate::ui::widget::CloseChoice::Minimize {
                 let cfg = env.cfg();
-                let action = window_close_action("minimize", cfg.tray_enabled,
+                let action = window_close_action("minimize", env.tray.available(),
                     cfg.taskbar_widget_enabled && env.taskbar.host_available());
                 if action == WindowCloseAction::Hide {
                     env.window.set_visible(false);
@@ -644,9 +644,9 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
             });
             env.canvas.repaint_now();
         }
-        Act::ToggleOnboardingTray => {
+        Act::SelectOnboardingTrayStyle(style) => {
             env.canvas.with_ui_mut(|u| {
-                u.onboarding.tray_icon = !u.onboarding.tray_icon;
+                u.onboarding.tray_style = style;
             });
             env.canvas.repaint_now();
         }
@@ -663,13 +663,13 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
                     };
                     c.taskbar_widget_enabled = draft.taskbar_strip;
                     c.taskbar_widget_position = draft.taskbar_position;
-                    c.tray_enabled = draft.tray_icon;
+                    c.tray_icon_style = draft.tray_style;
                 })
                 .is_err()
             {
                 return;
             }
-            env.tray.set_visibility(draft.tray_icon);
+            env.tray.set_visibility(true);
             env.canvas.with_ui_mut(|u| u.show_onboarding_dialog = false);
             if draft.autostart {
                 if !env.submit(Cmd::AutoStart(true)) {
@@ -1229,30 +1229,6 @@ pub(super) fn commit_slide(env: &UiEnv, s: Slide) {
 pub(super) fn toggle_pref(env: &UiEnv, p: Pref) {
     let st = env.state();
     match p {
-        Pref::TrayEnabled => {
-            let on = !env.cfg().tray_enabled;
-            if env.set_cfg(|c| c.tray_enabled = on).is_err() { return; }
-            env.tray.set_visibility(on);
-            if !on {
-                env.canvas.with_ui_mut(|u| {
-                    if u.open_drop() == Some(Drop::TrayDevice) {
-                        u.set_open_drop(None);
-                    }
-                });
-            }
-            // 关掉托盘时如果窗口是隐藏的，用户就再也找不到程序了。
-            if !on && !env.cfg().taskbar_widget_enabled {
-                env.window.set_visible(true);
-            }
-            env.say(crate::trf!(
-                "✔ 托盘图标已{}",
-                if on {
-                    crate::tr!("开启")
-                } else {
-                    crate::tr!("关闭")
-                }
-            ));
-        }
         Pref::TaskbarWidget => {
             let on = !env.cfg().taskbar_widget_enabled;
             if env.set_cfg(|c| c.taskbar_widget_enabled = on).is_err() { return; }
@@ -1263,7 +1239,7 @@ pub(super) fn toggle_pref(env: &UiEnv, p: Pref) {
                     }
                 });
             }
-            if !on && !env.cfg().tray_enabled {
+            if !on && !env.tray.available() {
                 env.window.set_visible(true);
             }
             env.say(crate::trf!(
