@@ -1,8 +1,7 @@
-1.5.15
+1.5.16
 
-- Add multi-monitor support for the taskbar battery strip across all monitors, main monitor only, or a specific secondary display, with accurate Windows 11 secondary clock avoidance and StartAllBack compatibility.
-- Fix an overlap between the left-docked taskbar battery strip and the Windows 11 Widgets button.
-- Add remaining battery life and time-to-full estimates directly below the battery percentage in the tray quick-view popup.
-- Fix the tray device indicator still appearing in the popup and device settings when the tray icon is set to the app icon.
-- Fix clipped text on the "Battery & settings" tab pill in the English device details view.
-- Add read-only battery and charging status support for BenQ ZOWIE wireless mice (DW series, U2, and EC-CW series).
+- Recover pending notification actions after temporary file locks and process restarts.
+- Fix devices remaining in the confirming state after an initial read failure, and retain access to diagnostics and traffic capture.
+- Distinguish no devices, no selected devices, and unavailable battery readings in the taskbar strip.
+- Add support for the 20-byte output interface on HyperX Cloud II Wireless.
+- Add read-only battery adapters for Rapoo VT3 PRO MAX, Inphic 1EA7:0064 receivers, and Azoth keyboards connected through ROG OMNI.

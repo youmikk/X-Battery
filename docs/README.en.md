@@ -141,10 +141,11 @@
 2. **Quick view &amp; controls**: Click the taskbar battery strip or numeric tray icon to open quick view, or double-click for the main window. Left-click any device to expand its inline controls/drawer, or right-click to jump straight to Device Details.
 3. **Customize**: Rename devices, override icons, toggle taskbar visibility and set per-device low-battery thresholds in device details; adjust taskbar side (Left / Right), global low-battery threshold, full-charge alerts, theme, language (Follow system / 简体中文 / English), refresh interval and startup behavior in **Settings**.
 
-### Latest Release `v1.5.15`
+### Latest Release `v1.5.16`
 
-- Add native Windows Toast notifications and GitHub Releases update checks with SHA-256 verified one-click self-update for the Portable edition.
-- Enhance multi-monitor taskbar battery strip support (hardware display IDs, relative direction labels, StartAllBack and accurate Win11 secondary clock avoidance), alongside Win11 Widgets avoidance, tray popup battery forecasts, and BenQ ZOWIE wireless mouse support. See the [full changelog](../CHANGELOG.md).
+- Recover pending notification actions after temporary file locks and process restarts.
+- Fix devices remaining in the confirming state after an initial read failure, retain diagnostics and capture access, and distinguish missing devices, no selection, and unavailable battery readings in the taskbar strip.
+- Extend HyperX Cloud II Wireless interface support and add battery adapters for Rapoo VT3 PRO MAX, Inphic 1EA7:0064 receivers, and Azoth keyboards connected through ROG OMNI. See the [full changelog](../CHANGELOG.md).
 
 <a id="requirements"></a>
 
