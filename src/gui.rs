@@ -413,7 +413,7 @@ fn full_battery_reading(
 ) -> bool {
     // 明确断连时立即重置闸门，避免旧的 Armed/Fired 状态跨拔插残留；
     // 在线但暂时缺有效读数（Cached/Stale）时保留当前状态。
-    if !reading.connected && !reading.is_discovering() {
+    if !reading.connected && !reading.is_unconfirmed() {
         *state = FullAlertState::Idle;
         return false;
     }
@@ -446,8 +446,12 @@ fn feedback_candidates(shared: &Shared) -> Vec<crate::feedback::Candidate> {
         let record = shared.devices.get(&reading.key);
         let basic = record.and_then(|record| record.basic.as_ref());
         let link = record.and_then(|record| record.link.as_ref());
-        let interface = basic.and_then(|basic| basic.target.hid().ok()).or_else(|| link.map(|link| &link.iface));
-        let backend = basic.map(|basic| basic.target.backend).or_else(|| link.map(|_| crate::backends::BackendId::Rog));
+        let pending = device_workers::pending_target(shared, &reading.key);
+        let pending_rog = rog_refresh::pending_interface(shared, &reading.key);
+        let interface = basic.and_then(|basic| basic.target.hid().ok()).or_else(|| link.map(|link| &link.iface))
+            .or_else(|| pending.and_then(|target| target.hid().ok())).or(pending_rog);
+        let backend = basic.map(|basic| basic.target.backend).or_else(|| pending.map(|target| target.backend))
+            .or_else(|| (link.is_some() || pending_rog.is_some()).then_some(crate::backends::BackendId::Rog));
         let family = match shared.cfg.device_kind(reading) {
             crate::tray_prefs::TrayKind::Mouse => crate::device::DeviceFamily::Mouse,
             crate::tray_prefs::TrayKind::Keyboard => crate::device::DeviceFamily::Keyboard,
@@ -983,6 +987,7 @@ struct Shared {
     source_completed: BTreeMap<(crate::backends::BackendId, String), u64>,
     discovery_pending: std::collections::BTreeSet<crate::backends::BackendId>,
     rog_discoveries: Vec<hid::HidInterface>,
+    rog_discovery_completed: std::collections::BTreeSet<String>,
     devices: std::collections::BTreeMap<String, DeviceSnapshot>,
     rapoo_devices: rapoo_devices::Devices,
     rapoo_endpoint_snapshots: BTreeMap<(String, u8), crate::backends::Snapshot>,
@@ -1242,6 +1247,7 @@ impl Shared {
             discovery_pending: std::iter::once(crate::backends::BackendId::Rog)
                 .chain(crate::backends::ADDITIONAL_BACKENDS).collect(),
             rog_discoveries: Vec::new(),
+            rog_discovery_completed: Default::default(),
             devices: Default::default(),
             rapoo_devices: Default::default(),
             rapoo_endpoint_snapshots: Default::default(),
@@ -1463,7 +1469,13 @@ fn taskbar_strip_content(
     Some(if items.is_empty() {
         crate::taskbar_widget::StripContent {
             items,
-            empty_label: Some(crate::tr!("暂无设备").to_string()),
+            empty_label: Some(if readings.is_empty() {
+                crate::tr!("暂无设备")
+            } else if !readings.iter().any(|reading| cfg.device_in_taskbar(&reading.key)) {
+                crate::ui::feedback::text("未选择设备", "No devices selected")
+            } else {
+                crate::ui::feedback::text("暂无电量", "Battery unavailable")
+            }.to_string()),
         }
     } else {
         crate::taskbar_widget::StripContent {

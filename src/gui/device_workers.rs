@@ -217,7 +217,9 @@ fn run_with(backend: BackendId, group: &str, mailbox: &Mailbox, shared: &Arc<Mut
                 groups(&scan.targets).keys().all(|group|
                     state.source_completed.get(&(backend, group.clone())).copied().unwrap_or(0) >= request.sequence));
             if completed { state.complete_refresh(backend, request.sequence); }
+            state.rebuild_readings();
         }
+        notify();
         if !crate::backends::has_configuration(backend) { continue; }
         let selected = lock_shared(shared).detail_key.clone();
         live.sort_by_key(|target| !selected.as_ref().is_some_and(|key|
@@ -310,6 +312,11 @@ fn discovery_key(target: &Target) -> String {
         crate::backends::communication_group(target)))
 }
 
+pub(super) fn pending_target<'a>(state: &'a Shared, key: &str) -> Option<&'a Target> {
+    state.source_discoveries.values().flat_map(|scan| &scan.targets)
+        .find(|target| discovery_key(target) == key)
+}
+
 pub(super) fn pending_readings(state: &Shared) -> Vec<crate::device::DeviceReading> {
     let mut pending = Vec::new();
     for scan in state.source_discoveries.values() {
@@ -335,7 +342,10 @@ pub(super) fn pending_readings(state: &Shared) -> Vec<crate::device::DeviceReadi
             pending.push(crate::device::DeviceReading {
                 key: discovery_key(target),
                 name, family: if receiver { crate::device::DeviceFamily::Unknown } else { target.family },
-                connected: false, battery: None, quality: crate::device::ReadingQuality::Discovering,
+                connected: false, battery: None,
+                quality: if state.source_completed.contains_key(&(target.backend, crate::backends::communication_group(target))) {
+                    crate::device::ReadingQuality::Unavailable
+                } else { crate::device::ReadingQuality::Discovering },
             });
         }
     }
@@ -378,6 +388,27 @@ mod tests {
         });
         state.rebuild_readings();
         state
+    }
+
+    #[test]
+    fn failed_initial_read_retains_diagnostics_and_stops_claiming_to_be_in_progress() {
+        let target = target("failure-diagnostic", 1);
+        let mut state = state(vec![target.clone()]);
+        crate::backends::trace::record(target.hid().unwrap(), target.backend, "query-battery",
+            0, 0, 20, 0, Instant::now(), crate::backends::trace::Outcome::NoReply);
+        let candidate = feedback_candidates(&state).remove(0);
+        assert_eq!(candidate.interface.as_ref().unwrap().path, target.hid().unwrap().path);
+        assert!(candidate.capture_interface.is_some());
+        assert!(candidate.diagnostics.contains("no-reply"));
+        assert!(candidate.diagnostics.contains("Provider: Logitech HID++"));
+        state.source_completed.insert((target.backend, crate::backends::communication_group(&target)), 0);
+        state.rebuild_readings();
+        assert_eq!(state.readings[0].quality, ReadingQuality::Unavailable);
+        assert!(!state.readings[0].connected);
+        assert!(state.readings[0].display_percent().is_none());
+        merge_additional(&mut state, target.backend, vec![sample(&target, 64)].into());
+        assert_eq!(state.readings.len(), 1);
+        assert_eq!(state.readings[0].percent(), Some(64));
     }
 
     #[test]

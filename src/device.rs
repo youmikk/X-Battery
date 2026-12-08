@@ -88,11 +88,16 @@ pub enum ReadingQuality {
     Stale,
     Unknown,
     Discovering,
+    Unavailable,
 }
 
 impl DeviceReading {
     pub fn is_discovering(&self) -> bool {
         self.quality == ReadingQuality::Discovering
+    }
+
+    pub fn is_unconfirmed(&self) -> bool {
+        matches!(self.quality, ReadingQuality::Discovering | ReadingQuality::Unavailable)
     }
 
     pub fn display_percent(&self) -> Option<BatteryPercent> {

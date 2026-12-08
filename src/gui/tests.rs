@@ -1,5 +1,18 @@
 use super::*;
 
+#[test]
+fn taskbar_empty_states_distinguish_absence_selection_and_missing_battery() {
+    let mut cfg = Settings::default();
+    let reading = crate::device::DeviceReading { key: "empty-state".into(),
+        quality: crate::device::ReadingQuality::Unavailable, ..Default::default() };
+    assert_eq!(taskbar_strip_content(&[], &cfg).unwrap().empty_label.as_deref(), Some(crate::tr!("暂无设备")));
+    assert_eq!(taskbar_strip_content(std::slice::from_ref(&reading), &cfg).unwrap().empty_label.as_deref(),
+        Some(crate::ui::feedback::text("暂无电量", "Battery unavailable")));
+    cfg.set_device_in_taskbar(&reading.key, false);
+    assert_eq!(taskbar_strip_content(&[reading], &cfg).unwrap().empty_label.as_deref(),
+        Some(crate::ui::feedback::text("未选择设备", "No devices selected")));
+}
+
 mod config_action_tests {
     use super::*;
 use super::actions::apply_edit;
@@ -1283,7 +1296,7 @@ use super::store_updates::StorePreparation;
         assert_eq!(strip.items[1].kind, crate::tray_prefs::TrayKind::Headset);
         let empty = taskbar_strip_content(&readings[2..], &cfg).unwrap();
         assert!(empty.items.is_empty());
-        assert_eq!(empty.empty_label.as_deref(), Some(crate::tr!("暂无设备")));
+        assert_eq!(empty.empty_label.as_deref(), Some(crate::ui::feedback::text("暂无电量", "Battery unavailable")));
     }
 
     #[test]
@@ -1793,7 +1806,7 @@ use super::store_updates::StorePreparation;
             assert_eq!(shared.readings[0].battery_text(true), if seconds < 120 { "≈78%" } else { "—" });
             let strip = taskbar_strip_content(&shared.readings, &shared.cfg).unwrap();
             assert_eq!(!strip.items.is_empty(), seconds < 120);
-            assert_eq!(strip.empty_label.as_deref(), (seconds >= 120).then(|| crate::tr!("暂无设备")));
+            assert_eq!(strip.empty_label.as_deref(), (seconds >= 120).then(|| crate::ui::feedback::text("暂无电量", "Battery unavailable")));
         }
         let woke = now + Duration::from_secs(241);
         sample.battery_at = Some(woke);
@@ -3525,6 +3538,11 @@ use super::store_updates::StorePreparation;
         };
         assert!(!full_battery_reading(&cached, &mut conn_state));
         assert_eq!(conn_state, FullAlertState::Fired);
+        for quality in [crate::device::ReadingQuality::Discovering, crate::device::ReadingQuality::Unavailable] {
+            let pending = crate::device::DeviceReading { quality, ..Default::default() };
+            assert!(!full_battery_reading(&pending, &mut conn_state));
+            assert_eq!(conn_state, FullAlertState::Fired);
+        }
         let offline = DeviceReading {
             connected: false,
             quality: crate::device::ReadingQuality::Stale,

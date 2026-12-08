@@ -425,7 +425,7 @@ mod tests {
     #[test]
     fn empty_placeholder_renders_muted_icon_and_label_at_every_taskbar_scale() {
         assert!(Layout::new(&content(Vec::new()), true, 1.0).is_none());
-        for label in ["暂无设备", "No devices"] {
+        for label in ["暂无设备", "No devices", "未选择设备", "No devices selected", "暂无电量", "Battery unavailable"] {
             let empty = StripContent {
                 items: Vec::new(),
                 empty_label: Some(label.into()),

@@ -430,7 +430,7 @@ fn device_header(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     let visible_tabs: Vec<_> = tabs
         .into_iter()
         .filter(|(page, _)| {
-            if d.selected.is_some_and(|reading| reading.is_discovering()) {
+            if d.selected.is_some_and(|reading| reading.is_unconfirmed()) {
                 return *page == Page::Battery;
             }
             if let Some(basic) = d.basic {
@@ -643,7 +643,7 @@ pub fn page(p: &mut Painter, ui: &mut Ui, d: &Data, f: &Frame) {
     }
     if matches!(ui.page, Page::Perf | Page::Light | Page::Keys)
         && d.selected
-            .is_some_and(|r| r.is_discovering() || d.cfg.device_kind(r) != crate::tray_prefs::TrayKind::Mouse)
+            .is_some_and(|r| r.is_unconfirmed() || d.cfg.device_kind(r) != crate::tray_prefs::TrayKind::Mouse)
     {
         ui.page = Page::Battery;
         ui.set_open_drop(None);
@@ -655,7 +655,7 @@ pub fn page(p: &mut Painter, ui: &mut Ui, d: &Data, f: &Frame) {
     ui.locked = !d.state.is_some_and(|s| !placeholder_state(s));
     if let Some(basic) = d.basic { ui.locked = !basic.connected ||
         !(basic.dpi.writable || basic.dpi.stage_writable || basic.dpi.stage_editable || basic.polling_rate.writable || basic.sensor_mode.writable); }
-    ui.locked |= d.selected.is_some_and(|reading| reading.is_discovering());
+    ui.locked |= d.selected.is_some_and(|reading| reading.is_unconfirmed());
 
     let mut c = Cursor::new(f);
     if !matches!(ui.page, Page::Home | Page::Settings) {

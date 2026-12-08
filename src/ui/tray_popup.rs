@@ -1829,6 +1829,8 @@ fn push_visible_hit(hits: &mut Vec<(R, Action)>, visible: R, hit: R, action: Act
 fn device_row_status_with_threshold(reading: &DeviceReading, low_threshold: u8) -> &'static str {
     if reading.is_discovering() {
         super::feedback::text("正在确认连接与电量", "Checking connection and battery")
+    } else if reading.quality == crate::device::ReadingQuality::Unavailable {
+        super::feedback::text("暂未读到电量", "Battery unavailable")
     } else if !reading.connected {
         crate::tr!("未连接")
     } else if reading.quality == crate::device::ReadingQuality::Cached {
@@ -1872,7 +1874,7 @@ fn device_row_meta_text(
     let status = device_row_status_with_threshold(reading, low_threshold);
     let mut meta = format!(
         "{} · {status}",
-        if reading.is_discovering() {
+        if reading.is_unconfirmed() {
             super::feedback::text("已发现", "Discovered")
         } else {
             kind.label()
@@ -2002,6 +2004,9 @@ mod device_status_tests {
     fn discovering_tray_status_does_not_claim_offline_or_a_battery_sample() {
         let mut reading = DeviceReading { quality: ReadingQuality::Discovering, ..Default::default() };
         assert_eq!(device_row_status(&reading), crate::ui::feedback::text("正在确认连接与电量", "Checking connection and battery"));
+        assert_eq!(reading.battery_text(false), "—");
+        reading.quality = ReadingQuality::Unavailable;
+        assert_eq!(device_row_status(&reading), crate::ui::feedback::text("暂未读到电量", "Battery unavailable"));
         assert_eq!(reading.battery_text(false), "—");
         reading.quality = ReadingQuality::Unknown;
         assert_eq!(device_row_status(&reading), crate::tr!("未连接"));

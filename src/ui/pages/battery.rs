@@ -10,6 +10,10 @@ fn home_device_labels_with_threshold(
         return (crate::ui::feedback::text("已发现", "Discovered"),
             crate::ui::feedback::text("正在确认连接与电量", "Checking connection and battery"));
     }
+    if reading.quality == crate::device::ReadingQuality::Unavailable {
+        return (crate::ui::feedback::text("暂未读到电量", "Battery unavailable"),
+            crate::ui::feedback::text("请唤醒设备或检查连接后刷新", "Wake the device or check its connection, then refresh"));
+    }
     let status = if !reading.connected {
         crate::tr!("未连接")
     } else if reading.is_charging() {
@@ -409,6 +413,7 @@ pub(super) fn battery(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mu
     let t = p.t;
     let selected = d.selected;
     let discovering = selected.is_some_and(|reading| reading.is_discovering());
+    let unavailable = selected.is_some_and(|reading| reading.quality == crate::device::ReadingQuality::Unavailable);
     let displayed = match selected {
         Some(reading) => reading.display_percent(),
         None => d.state.map(|state| crate::device::BatteryPercent { value: state.power, approximate: false }),
@@ -450,6 +455,8 @@ pub(super) fn battery(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mu
     );
     let status = if discovering {
         crate::ui::feedback::text("已发现", "Discovered")
+    } else if unavailable {
+        crate::ui::feedback::text("暂未读到电量", "Battery unavailable")
     } else if !connected {
         crate::tr!("未连接")
     } else if charging {
@@ -470,6 +477,8 @@ pub(super) fn battery(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mu
     let x = hero.x + 166.0;
     let remaining = if discovering {
         crate::ui::feedback::text("正在确认连接与电量", "Checking connection and battery").to_string()
+    } else if unavailable {
+        crate::ui::feedback::text("请唤醒设备或检查连接后刷新", "Wake the device or check its connection, then refresh").to_string()
     } else if !connected {
         crate::tr!("等待设备连接").to_string()
     } else if d.estimate.known && d.estimate.percent_per_hour > 0.0 {
@@ -1097,6 +1106,10 @@ mod device_label_tests {
         let mut reading = DeviceReading { quality: ReadingQuality::Discovering, ..Default::default() };
         assert_eq!(home_device_labels(&reading), (crate::ui::feedback::text("已发现", "Discovered"),
             crate::ui::feedback::text("正在确认连接与电量", "Checking connection and battery")));
+        assert_eq!(reading.battery_text(true), "—");
+        reading.quality = ReadingQuality::Unavailable;
+        assert_eq!(home_device_labels(&reading), (crate::ui::feedback::text("暂未读到电量", "Battery unavailable"),
+            crate::ui::feedback::text("请唤醒设备或检查连接后刷新", "Wake the device or check its connection, then refresh")));
         assert_eq!(reading.battery_text(true), "—");
         reading.quality = ReadingQuality::Unknown;
         assert_eq!(home_device_labels(&reading), (crate::tr!("未连接"), crate::tr!("连接后更新读数")));

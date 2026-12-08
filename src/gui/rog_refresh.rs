@@ -166,8 +166,13 @@ fn refresh_parallel_with(
             });
         }
     });
-    let state = lock_shared(shared);
+    let mut state = lock_shared(shared);
     if outcome_is_stale(generation, state.write_gen) { return None; }
+    state.rog_discovery_completed = state.rog_discoveries.iter().map(discovery_key).collect();
+    state.rebuild_readings();
+    drop(state);
+    notify();
+    let state = lock_shared(shared);
     let published = cycle.published.lock().unwrap_or_else(|error| error.into_inner());
     state.primary_key.as_ref().filter(|key| published.contains(*key)).and(state.quick)
 }
@@ -197,6 +202,11 @@ fn update_discoveries(
         representatives.entry((interface.vendor_id, interface.product_id, group)).or_insert(interface);
     }
     state.rog_discoveries = representatives.into_values().collect();
+    state.rog_discovery_completed.retain(|key| state.rog_discoveries.iter().any(|interface| discovery_key(interface) == *key));
+}
+
+pub(super) fn pending_interface<'a>(state: &'a Shared, key: &str) -> Option<&'a hid::HidInterface> {
+    state.rog_discoveries.iter().find(|interface| discovery_key(interface) == key)
 }
 
 fn link_contains(link: &hid::Link, interface: &hid::HidInterface) -> bool {
@@ -224,7 +234,10 @@ pub(super) fn pending_readings(state: &Shared) -> Vec<DeviceReading> {
         DeviceReading {
             key: discovery_key(interface),
             name: crate::devices::display_name(&interface.product, interface.product_id, 0),
-            family, battery: None, connected: false, quality: ReadingQuality::Discovering,
+            family, battery: None, connected: false,
+            quality: if state.rog_discovery_completed.contains(&discovery_key(interface)) {
+                ReadingQuality::Unavailable
+            } else { ReadingQuality::Discovering },
         }
     }).collect()
 }
@@ -366,6 +379,7 @@ fn refresh_group_with(
                 state.quick = None;
                 state.full = None;
                 state.status = Status::Error(error);
+                state.rog_discovery_completed = state.rog_discoveries.iter().map(discovery_key).collect();
                 state.rebuild_readings();
             }
             notify();
@@ -516,6 +530,21 @@ mod tests {
     fn seed(shared: &Arc<Mutex<Shared>>, link: &hid::Link, identity: &str) -> String {
         let mut state = lock_shared(shared);
         publish_outcome(&mut state, link, &outcome(link, identity, 47, true), 0, true).unwrap()
+    }
+
+    #[test]
+    fn unmatched_receiver_finishes_discovery_and_preserves_feedback_interface() {
+        let mut state = Shared::new(Settings::default());
+        let iface = interface("unmatched-rog");
+        state.rog_discoveries.push(iface.clone());
+        state.rebuild_readings();
+        let candidate = feedback_candidates(&state).remove(0);
+        assert_eq!(candidate.interface.unwrap().path, iface.path);
+        assert!(candidate.diagnostics.contains("Provider: ROG"));
+        let shared = Arc::new(Mutex::new(state));
+        refresh_parallel_with(&shared, Ok(hid::LinkScan { links: Vec::new(), present_channels: Default::default() }),
+            &BTreeMap::new(), false, 0, |_, _| panic!("no command channel"), || {});
+        assert_eq!(lock_shared(&shared).readings[0].quality, ReadingQuality::Unavailable);
     }
 
     #[test]
