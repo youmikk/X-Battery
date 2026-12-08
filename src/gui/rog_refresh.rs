@@ -224,6 +224,8 @@ pub(super) fn pending_readings(state: &Shared) -> Vec<DeviceReading> {
         !state.devices.values().any(|record| record.link.as_ref()
             .is_some_and(|link| link_contains(link, interface)))
             && !state.key_aliases.get(&discovery_key(interface)).is_some_and(|key| state.devices.contains_key(key))
+            && !state.source_discoveries.get(&BackendId::RogKeyboard).is_some_and(|scan|
+                scan.targets.iter().any(|target| crate::backends::communication_group(target) == communication_group(interface)))
     }).map(|interface| {
         let model = crate::devices::find(interface.product_id);
         let family = model.map(|model| match model.kind {
@@ -545,6 +547,28 @@ mod tests {
         refresh_parallel_with(&shared, Ok(hid::LinkScan { links: Vec::new(), present_channels: Default::default() }),
             &BTreeMap::new(), false, 0, |_, _| panic!("no command channel"), || {});
         assert_eq!(lock_shared(&shared).readings[0].quality, ReadingQuality::Unavailable);
+    }
+
+    #[test]
+    fn confirmed_keyboard_replaces_only_its_own_receiver_placeholder() {
+        let mut state = Shared::new(Settings::default());
+        let mut management = interface(r"\\?\hid#vid_0b05&pid_1ace&mi_02&col01#7&first&0&0000#{fixture}");
+        management.product_id = hid::PID_DONGLE;
+        management.usage_page = 0xff02;
+        let mut keyboard = management.clone();
+        keyboard.path = keyboard.path.replace("col01", "col02").replace("0000", "0001");
+        keyboard.usage_page = 0xff00;
+        let mut independent = management.clone(); independent.path = independent.path.replace("first", "second");
+        state.rog_discoveries = vec![management, independent];
+        state.source_discoveries.insert(BackendId::RogKeyboard, crate::backends::BackendScan {
+            targets: vec![crate::backends::Target::new(BackendId::RogKeyboard, &keyboard, 2)],
+            presence: Default::default(),
+        });
+        let pending = pending_readings(&state);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].key, discovery_key(&state.rog_discoveries[1]));
+        state.source_discoveries.clear();
+        assert_eq!(pending_readings(&state).len(), 2);
     }
 
     #[test]

@@ -1075,7 +1075,7 @@ impl Link {
     }
 }
 
-fn parse_pairing_table(scan: &[u8], wanted: &[u16]) -> Option<u8> {
+pub(crate) fn parse_pairing_table(scan: &[u8], wanted: &[u16]) -> Option<u8> {
     if scan.len() < 5 || !scan.starts_with(&[1, 0xA0, 0]) { return None; }
     let count = u16::from_le_bytes([scan[3], scan[4]]) as usize;
     let entries = scan.get(5..5 + count * 4)?;
@@ -1130,6 +1130,8 @@ pub fn scan_links_with_discovery(
             })
         },
         |iface| {
+            let lock = crate::backends::command_channel_lock(iface);
+            let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
             let mut device = HidDevice::open(iface).map_err(|_| ())?;
             device.xfer_checked(1, 0xA0, 0x00, &[], 2500)
         },

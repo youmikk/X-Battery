@@ -226,6 +226,7 @@ pub fn collect_probe() -> Result<String, String> {
             continue;
         }
         let provider: &dyn super::backends::DeviceBackend = match backend {
+            super::backends::BackendId::RogKeyboard => &super::backends::rog_keyboard::RogKeyboard,
             super::backends::BackendId::RapooVt3Pro => &super::backends::rapoo_vt3pro::RapooVt3Pro,
             super::backends::BackendId::InphicReceiver => &super::backends::inphic_receiver::InphicReceiver,
             super::backends::BackendId::Logitech => &super::backends::logitech::Logitech,
