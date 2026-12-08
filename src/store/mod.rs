@@ -114,12 +114,22 @@ fn save_pending_action_in(dir: &std::path::Path, action: PendingAction) -> Resul
 fn claim_pending_action_at(path: &std::path::Path) -> Option<PathBuf> {
     let seq = PENDING_CLAIM_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = path.file_name()?.to_string_lossy();
+    let name = name.split_once(".act.claim-").map_or_else(|| name.to_string(), |(stem, _)| format!("{stem}.act"));
     let claimed = path.with_file_name(format!(
         "{name}.claim-{}-{seq}.tmp",
         std::process::id(),
     ));
     std::fs::rename(path, &claimed).ok()?;
     Some(claimed)
+}
+
+fn pending_action_file(path: &std::path::Path) -> bool {
+    if path.extension().and_then(|ext| ext.to_str()) == Some("act") { return true; }
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return false; };
+    let Some((_, owner)) = name.rsplit_once(".act.claim-") else { return false; };
+    let Some(owner) = owner.strip_suffix(".tmp") else { return false; };
+    let Some((pid, seq)) = owner.split_once('-') else { return false; };
+    pid.parse::<u32>().is_ok() && seq.parse::<u64>().is_ok()
 }
 
 struct PendingActionConsumer {
@@ -133,10 +143,15 @@ impl PendingActionConsumer {
     }
 
     fn read_claimed(&mut self, claimed: &std::path::Path) -> Option<Option<PendingAction>> {
-        match std::fs::read_to_string(claimed) {
+        use std::io::Read;
+        let read = (|| {
+            let mut text = String::new();
+            std::fs::File::open(claimed)?.take(65).read_to_string(&mut text)?;
+            Ok::<_, std::io::Error>(text)
+        })();
+        match read {
             Ok(text) => {
-                let _ = std::fs::remove_file(claimed);
-                self.claimed = None;
+                self.finish_claim(claimed)?;
                 Some((text.len() <= 64).then(|| PendingAction::parse(&text)).flatten())
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -144,8 +159,7 @@ impl PendingActionConsumer {
                 Some(None)
             }
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-                let _ = std::fs::remove_file(claimed);
-                self.claimed = None;
+                self.finish_claim(claimed)?;
                 Some(None)
             }
             // 临时读锁（例如错误 32）返回 None 表示挂起，保留 self.claimed 下次继续恢复读取。
@@ -153,9 +167,18 @@ impl PendingActionConsumer {
         }
     }
 
+    fn finish_claim(&mut self, claimed: &std::path::Path) -> Option<()> {
+        // 先持久化消费确认；删除失败的文件不能在下次启动时重新执行。
+        let done = claimed.with_extension("done");
+        std::fs::rename(claimed, &done).ok()?;
+        self.claimed = None;
+        let _ = std::fs::remove_file(done);
+        Some(())
+    }
+
     /// 统一队列消费入口（FIFO）：
     /// 1. 优先恢复上次已原子认领但遇到临时读锁的独占文件；
-    /// 2. 否则按文件名升序扫描队列目录下的 `.act` 文件，原子认领一条并读取消费。
+    /// 2. 主实例持有单实例互斥体，可恢复旧进程未确认的 claim，并按文件名消费新动作。
     fn take(&mut self) -> Option<PendingAction> {
         if self.dir.as_os_str().is_empty() {
             return None;
@@ -171,7 +194,7 @@ impl PendingActionConsumer {
         let mut candidates: Vec<PathBuf> = entries
             .filter_map(Result::ok)
             .map(|entry| entry.path())
-            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("act"))
+            .filter(|path| pending_action_file(path))
             .collect();
         candidates.sort();
         for candidate in candidates {
@@ -897,6 +920,30 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_action_survives_recreated_consumer_and_ignores_acknowledged_files() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("xbattery-recovered-claim-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let action = PendingAction::OpenFeedback(local_day(), 31);
+        let path = dir.join("0001.act");
+        std::fs::write(&path, action.encode()).unwrap();
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(2 | 4).open(&path).unwrap();
+        for _ in 0..2 {
+            let mut consumer = PendingActionConsumer::new(dir.clone());
+            assert_eq!(consumer.take(), None);
+            assert!(consumer.claimed.as_ref().is_some_and(|path| path.exists()));
+        }
+        drop(lock);
+        let mut restarted = PendingActionConsumer::new(dir.clone());
+        assert_eq!(restarted.take(), Some(action));
+        assert_eq!(restarted.take(), None);
+        std::fs::write(dir.join("0002.act.claim-1-0.done"), action.encode()).unwrap();
+        std::fs::write(dir.join("unrelated.tmp"), action.encode()).unwrap();
+        assert_eq!(PendingActionConsumer::new(dir.clone()).take(), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn missing_or_invalid_cache_has_no_cached_update() {

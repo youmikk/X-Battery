@@ -23,3 +23,11 @@
 - https://learn.microsoft.com/en-us/windows/win32/rstmgr/guidelines-for-applications
 - https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-iapplicationactivationmanager
 - https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-iapplicationactivationmanager-activateapplication
+
+## 通知动作交接与恢复
+
+更新、稍后和反馈跳转通知共用待处理动作队列。主实例持有单实例互斥体后，统一消费 `.act` 文件及旧进程遗留的 `.act.claim-<pid>-<seq>.tmp`。临时共享锁导致读失败时保留认领文件，下次轮询或重启后恢复；读取最多 65 字节，非法或超长内容不执行。
+
+成功读取后先重命名为 `.done`，再返回动作并尝试删除确认文件。启动扫描忽略 `.done`，因此删除失败不会在重启后重放已确认动作；窗口唤醒也只消费此队列。日期过滤沿用现有规则。确认与执行之间若发生进程崩溃，动作可能尚未执行，因此这是防重复执行的恢复机制，不承诺跨崩溃恰好执行一次。
+
+回归覆盖真实 Windows 共享锁、消费者重建、遗留 claim 恢复以及已确认文件不重放。
