@@ -140,7 +140,7 @@ mod cloud_ii {
     pub(super) fn control_group(interface: &HidInterface) -> Option<String> {
         if interface.vendor_id != 0x03f0 || !matches!(interface.product_id, 0x0696 | 0x018b)
             || interface.usage_page != 0xff90 || interface.usage != 0x0303
-            || interface.input_len != INPUT_LENGTH || interface.output_len != OUTPUT_LENGTH {
+            || interface.input_len != INPUT_LENGTH || !matches!(interface.output_len, 20 | OUTPUT_LENGTH) {
             return None;
         }
         let path = interface.path.to_ascii_lowercase();
@@ -171,7 +171,7 @@ mod cloud_ii {
 
     pub(super) fn proven(api: &HidApi, interface: &HidInterface) -> bool {
         control_group(interface).is_some() && descriptor::Descriptor::open(api, interface)
-            .is_some_and(|caps| caps.single_input_output_byte_report_ids(interface, INPUT_LENGTH, OUTPUT_LENGTH)
+            .is_some_and(|caps| caps.single_input_output_byte_report_ids(interface, INPUT_LENGTH, interface.output_len)
                 == Some((REPORT_ID, REPORT_ID)))
     }
 
@@ -196,8 +196,8 @@ mod cloud_ii {
     impl Query {
         fn command(self) -> u8 { match self { Self::Battery => 2, Self::Charging => 3 } }
 
-        fn packet(self) -> [u8; OUTPUT_LENGTH as usize] {
-            let mut packet = [0; OUTPUT_LENGTH as usize];
+        fn packet(self, length: u16) -> Vec<u8> {
+            let mut packet = vec![0; usize::from(length)];
             packet[..4].copy_from_slice(&[REPORT_ID, 0xff, 0xbb, self.command()]);
             packet
         }
@@ -227,12 +227,12 @@ mod cloud_ii {
 
     fn query(device: &mut HidDevice, interface: &HidInterface, command: Query) -> Option<Reply> {
         let started = Instant::now();
-        let response = device.transact_with_input_report(&command.packet(), REPORT_ID, 1000,
+        let response = device.transact_with_input_report(&command.packet(interface.output_len), REPORT_ID, 1000,
             |frame| reply(frame, command).is_some());
         let parsed = response.as_deref().and_then(|frame| reply(frame, command));
         trace::record(interface, BackendId::HyperX, match command {
             Query::Battery => "cloud-ii-battery", Query::Charging => "cloud-ii-charging",
-        }, 0xffbb, command.command(), usize::from(OUTPUT_LENGTH), response.as_ref().map_or(0, Vec::len),
+        }, 0xffbb, command.command(), usize::from(interface.output_len), response.as_ref().map_or(0, Vec::len),
             started, match &parsed {
                 Some(Reply::Battery(Some(_)) | Reply::Charging(Some(_))) => trace::Outcome::Ok,
                 Some(_) => trace::Outcome::InvalidData, None => trace::Outcome::NoReply,
@@ -305,10 +305,28 @@ mod cloud_ii {
         }
 
         #[test]
+        fn twenty_byte_output_variant_is_discovered_and_uses_its_actual_capacity() {
+            for product in [0x0696, 0x018b] {
+                for length in [20, 52] {
+                    let mut interface = interface(product, "output-variant", 1);
+                    interface.output_len = length;
+                    let targets = discover_with(&[interface], |_| true);
+                    assert_eq!(targets.len(), 1);
+                    for query in [Query::Battery, Query::Charging] {
+                        let packet = query.packet(targets[0].hid().unwrap().output_len);
+                        assert_eq!(packet.len(), usize::from(length));
+                        assert_eq!(&packet[..4], &[6, 0xff, 0xbb, query.command()]);
+                        assert!(packet[4..].iter().all(|byte| *byte == 0));
+                    }
+                }
+            }
+        }
+
+        #[test]
         fn numbered_reports_include_id_once_and_queries_cannot_reset_audio() {
             let mut requests = Vec::new();
             let (reading, _) = sample(|query| {
-                requests.push(query.packet());
+                requests.push(query.packet(OUTPUT_LENGTH));
                 reply(&frame(query, if query == Query::Battery { 64 } else { 1 }, 4012), query)
             }).unwrap();
             assert_eq!((reading.percent, reading.charging, reading.voltage_mv), (Some(64), Some(true), Some(4012)));
@@ -362,7 +380,7 @@ mod cloud_ii {
                 assert_eq!(battery(81, voltage).unwrap().voltage_mv, None);
             }
             for percent in 101..=255 { assert_eq!(battery(percent, 4000), None); }
-            let echo = Query::Battery.packet();
+            let echo = Query::Battery.packet(OUTPUT_LENGTH);
             assert_eq!(reply(&echo[..20], Query::Battery), Some(Reply::Battery(None)));
         }
 
