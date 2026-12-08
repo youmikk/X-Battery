@@ -62,3 +62,67 @@ SOFTWARE.
 
 BenQ ZOWIE wireless mouse read-only battery protocol research (DW series `04A5:800A`, U2 `04A5:8008`, and EC-CW series `04A5:8005` / `04A5:8006` report layouts, LED voltage curve, and dock charging heuristic) references public findings from `zowie-battery-tray` and `Wireless-Device-Battery-Monitor`. X-Battery's `src/backends/zowie.rs` transport, descriptor admission, dual-receiver isolation, silent backoff, and lifecycle integration are independently implemented.
 
+## HyperHeadset
+
+Repository: https://github.com/LennardKittner/HyperHeadset
+Revision: 45757661fdd7bfcd53601f4ca347c5cf7b505a9d
+
+Cloud II Wireless 20-byte request research uses cloud_ii_wireless_dts.rs. Local Rust transport, descriptor checks and integration are independently maintained.
+
+MIT License
+
+Copyright (c) 2023 Lennard Kittner
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## mouse-battery-tray
+
+Repository: https://github.com/minghao680/mouse-battery-tray
+Revision: c94144bdc24bfcabb01badbbcabcf36b30ecdfa3
+
+Inphic 1EA7:0064 protocol and read-before-output ordering refer to MouseBatteryTray.cs. The local adapter uses the existing cancellable Rust HID transport and stricter response validation.
+
+MIT License
+
+Copyright (c) 2026 huanghao680
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## Rapoo and ROG protocol references
+
+- Wireless-Device-Battery-Monitor: https://github.com/ferloom/Wireless-Device-Battery-Monitor at `7f78da506cb7bb12904d1a8e988191854e781ede`, GPL-3.0-or-later, `rapoo.rs`. Used for VT3 PRO MAX receiver identity, seven-byte passive status and battery/charge fields.
+- G-Helper: https://github.com/seerge/g-helper at `ddece35f5cb3b19b46ad88db1e06d3db036f511f`, GPL-3.0, `Azoth.cs`, `AsusKeyboard.cs` and `PeripheralsProvider.cs`. Used for OMNI pairing, keyboard collection identity and Azoth battery fields.
+
+The local Rust adapters, descriptor admission, scheduling and lifecycle integration are independently implemented. Protocol fixtures are reconstructed synthetic tests, not complete recorded captures or this project's hardware acceptance. No implementation from zbndev/rapoo_battery was imported. See docs/PROTOCOLS.md for scope and validation limits.

@@ -134,6 +134,8 @@ Cloud III 暂缓：同固定 HeadsetControl 的 `hyperx_cloud_3.hpp` 是有线 `
 
 所查源码分别为 GPL-3.0 与 MIT。本次复用本项目 HID 传输、状态和诊断层，独立编码协议事实，没有引入上游实现。合成测试不证明 Windows 接收器实机兼容；零百分比的非占位电压门禁是本项目对零填充歧义的保护，不是已验证的离线编码。旧 Alpha 2 路径保留，后端显示名扩展但持久键仍使用 `HyperX Alpha 2`。
 
+补充核对 [HyperHeadset `45757661fdd7bfcd53601f4ca347c5cf7b505a9d`](https://github.com/LennardKittner/HyperHeadset/blob/45757661fdd7bfcd53601f4ca347c5cf7b505a9d/src/devices/cloud_ii_wireless_dts.rs) 的 20 字节请求。输出准入扩展为 20 或 52 字节，发送和诊断长度均取当前描述符容量；VID/PID、接口和 Report ID 门禁不变。回归覆盖两个 PID 的两种容量、零尾填充和仅命令 02/03；测试帧为合成数据，尚未完成本项目实机验收。
+
 ## Corsair Bragi 接收器暂缓接入
 
 复核 OpenMouse `5a4f6433da3d70865d008874c7055016b336c197` 的 [IRONCLAW 抓取说明](https://github.com/OpenMouse-Project/mouse-protocol/blob/5a4f6433da3d70865d008874c7055016b336c197/captures/corsair-ironclaw-rgb-wireless/README.md) 与 [SCIMITAR 抓取说明](https://github.com/OpenMouse-Project/mouse-protocol/blob/5a4f6433da3d70865d008874c7055016b336c197/captures/corsair-scimitar-rgb-elite/README.md)。`1B1C:1BDC` 的 Windows 抓取只有运行 iCUE 时的 DPI 写入及确认，没有 GET 回复、HID 报告描述符或硬件模式电量证据；`1B66` 接收器没有该来源的流量记录。不能将型号目录当成已验证的电量通道。
@@ -824,3 +826,29 @@ GET必须恰好21字节，头`11 F9`，byte2/3取反小端VID为41E4，byte4/5�
 每接收器最少60秒一次查询，每轮只发一帧。POWER成功后暂存原始采样时间，下一轮查询CHARGE；两条回复间隔小于120秒才组合发布，失败丢弃未完成组合，下次从POWER重试。组合的battery_at永远是POWER时间；首次显示多等一轮，之后约120秒更新。旧读数180秒过期；缓存重发和充电查询均不续期电量。路径和序列字段隔离计划，拔除或歧义清理；查询前后证明描述符，收发最多1200ms、轮次1500ms，不涵盖系统打开与内核取消的硬实时保证。
 
 公开完整样本为63%电量回复和未充电回复，测试沿用固定来源中的完整字节；其余0/100%、充电/未知标志、损坏、超时、时间与多实例测试为合成。无本项目实机验收；完整描述符、固件差异、休眠缓存、满电与Synapse并发仍待验证。
+
+## 英菲克 1EA7:0064 接收器
+
+来源：[mouse-battery-tray `c94144bdc24bfcabb01badbbcabcf36b30ecdfa3`](https://github.com/minghao680/mouse-battery-tray/tree/c94144bdc24bfcabb01badbbcabcf36b30ecdfa3)，`MouseBatteryTray.cs` 的协议注释和 `ReadBattery`；MIT 声明见 THIRD_PARTY_NOTICES.md。上游提供先挂异步输入、再调用 `HidD_SetOutputReport` 的 Windows 顺序。本项目复用可取消的 overlapped HID 传输，通过 `IOCTL_HID_SET_OUTPUT_REPORT` 发送，不调用初始化或设置命令。
+
+仅匹配 `1EA7:0064 / Col01 / FFB5:0001 / Input8 Output8 Feature0`，运行时验证双向唯一 Report `B5`，同集合组有歧义时拒绝。只发 `B5 01 00 00 00 00 00 00`，回复必须精确 8 字节、以 `B5 01 01` 开头，byte3 为 0–100%。不把请求回显或其他标记当电量，充电始终未知。每轮一次查询、等待预算 2500ms，先挂起输入，发送失败或等待结束后完成取消收尾。句柄打开、锁等待和驱动取消不属于硬实时保证。
+
+独立 Rust 适配器按实例锁定通道；失败不发布新样本，旧样本 120 秒过期，发布间隔上限 10 秒。合成测试覆盖 0–100%、短帧、超长、错误标记、回显、错误接口和双接收器。当前没有完整原始抓包或本项目实机验收；实际描述符、0%、关机缓存、睡眠和驱动共存待验证。
+
+## 雷柏 VT3 PRO MAX 24AE:1244
+
+主要来源：[Wireless-Device-Battery-Monitor `7f78da506cb7bb12904d1a8e988191854e781ede`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/7f78da506cb7bb12904d1a8e988191854e781ede)，`rapoo.rs` 的 `LISTENED`、`decode` 和 FF00:0002 监听路径（GPL-3.0）。该来源明确列出 `1244`，7 字节 `BB B0`、byte6 百分比、byte5 充电位；详细充电实帧来自同协议 VT9 PRO，不能当作本项目 VT3 PRO MAX 实测。另查阅 `zbndev/rapoo_battery` 的 1244/0–100/状态 1、2 协议说明，没有移植其 GPL-2.0 实现。
+
+仅匹配 `24AE:1244 / FF00:0002 / Input7 Output7 Feature0` 和唯一输入 Report `BB`；打开只读句柄，完全不发送命令。每次最多监听 3500ms 或 32 帧，只接受完整 7 字节 `BB B0`、byte5 为 1（放电）或 2（充电）、byte6 为 0–100。与主要来源相比，对状态字节限定更严格；0% 仅作为协议范围的合成边界，尚无对应实帧验证。拒绝 10 字节 BC 过渡集合和 19 字节 nRF54L 帧。
+
+同实例多候选集合不读取，多接收器保留独立身份。未收到有效帧不续期旧样本，120 秒过期，发布间隔上限 10 秒。这是每轮有限监听，不保证捕获所有推送，也不把一次静默解释成关机。当前测试帧为重建合成数据；实际 1244 充电切换、0%、推送周期、描述符与驱动共存待实机验收。
+
+## ROG Azoth 经 OMNI 接收器
+
+来源：[G-Helper `ddece35f5cb3b19b46ad88db1e06d3db036f511f`](https://github.com/seerge/g-helper/tree/ddece35f5cb3b19b46ad88db1e06d3db036f511f)，`Azoth.cs`、`AsusKeyboard.cs` 和 `PeripheralsProvider.cs`（GPL-3.0）。上游明确给出 OMNI `1ACE` 的 `mi_02&col02`、Report02、64 字节、键盘查询 `12 01` 以及 Azoth PID `1A85` 的配对映射。局部 Rust 适配器独立实现，仅使用此型号，不扩展 Azoth Extreme 或其他共享接收器键盘。
+
+准入要求 `0B05:1ACE` 的唯一键盘 `MI_02/Col02 / FF00:0001 / 64/64/0` 与同实例管理 `MI_02/Col01 / FF02:0001 / 64/64/0`。运行时分别证明双向唯一 Report02/01。发现阶段查询 64 字节 `01 A0 00` 配对表，必须恰有一条 `1A85 → Report02`；一次完整读取按配对表→键盘电量→配对表执行，任一不匹配便不发布。共享通道锁同时用于原鼠标发现阶段的 OMNI 配对查询，避免进程内两个读取者争抢同一管理回复。
+
+键盘查询为 `02 12 01` 加零补足 64 字节；回复要求精确 64 字节和对应前缀，byte6 为 0–100%，byte9 仅 0/1 解释为未充电/充电，其他值未知。原样请求回显拒绝，因此全零电量和全零尾部不能独立证明有效 0%。每次传输预算 1200ms，最坏一轮三次；仅使用配对和电量查询，不写鼠标设置。主界面用键盘条目替代同实例的通用接收器占位；仍配对鼠标时独立鼠标读数保留。
+
+合成测试覆盖鼠标与键盘配对分离、严格长度、错误集合、配对变化、双接收器、共享通道锁及占位替换。失败不续期旧电量，样本 120 秒过期，发布间隔上限 10 秒。未进行本项目实机验收；实际描述符、键盘独占/鼠键共用、休眠和 Armoury Crate 共存待验证。

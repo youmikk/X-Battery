@@ -4,6 +4,16 @@
 
 Upstream records, validation limits and admission criteria are in [Adaptation evidence and validation](PROTOCOLS.en.md#adaptation-evidence-and-validation). Implementation, synthetic tests, upstream hardware observations and this project's hardware validation are distinct evidence levels.
 
+## Additional receiver battery adapters
+
+| Device | Required interface | Current capability |
+| --- | --- | --- |
+| Rapoo VT3 PRO MAX | `24AE:1244 / FF00:0002`, 7-byte input/output, no Feature, sole input Report `BB` | Passive `BB B0` status listener for percentage and known charge states 1/2; sends no commands. |
+| Inphic 2.4 GHz mouse receiver | `1EA7:0064 / Col01 / FFB5:0001`, 8-byte input/output, no Feature, sole bidirectional Report `B5` | Arms input before querying percentage through the control endpoint; charging stays unknown. Receiver identity does not establish a more specific mouse model. |
+| ROG Azoth + OMNI | Receiver `0B05:1ACE` with paired Azoth `1A85`; keyboard `MI_02/Col02 / FF00:0001` and sibling management `Col01 / FF02:0001`, both 64/64/0 | Separate keyboard battery/charging queries with pairing checks before and after each read; no mouse DPI or polling-rate commands. |
+
+All three require runtime descriptor checks and complete validated reports. Failures do not renew old samples, which expire after 120 seconds; publication intervals are capped at 10 seconds and receiver instances remain isolated. Tests use synthetic frames reconstructed from public protocol fields, covering boundaries, short frames, wrong collections, no replies, multiple receivers and pairing changes. Software integration is complete, but this project has no hardware acceptance for these additions. Low battery, sleep/wake, power-off caching and vendor-software coexistence remain unverified. See [protocol evidence](PROTOCOLS.en.md).
+
 ## BenQ ZOWIE wireless mice (DW / U2 / EC-CW)
 
 Adds read-only battery monitoring for BenQ ZOWIE wireless mice (`VID 0x04A5`), strictly sending only documented read-only battery queries so receiver reboot or unpairing commands are never issued:
@@ -106,7 +116,7 @@ VigilWatt publishes Windows interface evidence and readings compared with the of
 
 ## HyperX Cloud II Wireless
 
-Provides read-only battery and charging queries for HP receivers `03F0:0696/018B`. Matching requires `MI_00 / FF90:0303` and descriptor proof of a single Report `06`, 20-byte input and 52-byte output, both including the report ID. Ambiguous control collections are not probed; separate receivers retain independent identities and samples.
+Provides read-only battery and charging queries for HP receivers `03F0:0696/018B`. Matching requires `MI_00 / FF90:0303` and descriptor proof of a single Report `06`, 20-byte input and either 20-byte or 52-byte output, both including the report ID. Ambiguous control collections are not probed; separate receivers retain independent identities and samples.
 
 Only battery `06 FF BB 02` and charging `06 FF BB 03` are sent. Connection command `01`, which can change mute state, and audio settings are excluded. Percentage is byte 7 and voltage is big-endian bytes 5/6; zero percent also requires non-placeholder voltage. Zero-filled or invalid replies do not renew measurements. Charging values 0/1/2 mean not charging, charging, and fully charged; other values remain unknown. A confirmed charging report without a usable percentage produces charging-only state, never an invented full battery.
 
