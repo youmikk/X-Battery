@@ -524,7 +524,7 @@ impl HidDevice {
         timeout_ms: u32,
         matches: impl FnMut(&[u8]) -> bool,
     ) -> Option<Vec<u8>> {
-        self.transact_output(packet, timeout_ms, false, None, matches)
+        self.transact_output(packet, timeout_ms, false, None, false, matches)
     }
 
     /// 部分接收器只接受控制端点 SET_REPORT，不能使用 WriteFile 的中断 OUT。
@@ -535,7 +535,13 @@ impl HidDevice {
         timeout_ms: u32,
         matches: impl FnMut(&[u8]) -> bool,
     ) -> Option<Vec<u8>> {
-        self.transact_output(packet, timeout_ms, true, None, matches)
+        self.transact_output(packet, timeout_ms, true, None, false, matches)
+    }
+
+    /// 个别接收器要求先挂起 Input 读取，再通过控制端点发送 Output 查询。
+    pub fn transact_control_output_armed(&mut self, packet: &[u8], timeout_ms: u32,
+        matches: impl FnMut(&[u8]) -> bool) -> Option<Vec<u8>> {
+        self.transact_output(packet, timeout_ms, true, None, true, matches)
     }
 
     /// Interrupt Output exchange for a collection with one descriptor-proven
@@ -553,6 +559,7 @@ impl HidDevice {
             timeout_ms,
             false,
             Some(input_report_id),
+            false,
             matches,
         )
     }
@@ -563,6 +570,7 @@ impl HidDevice {
         timeout_ms: u32,
         control: bool,
         input_report_id: Option<u8>,
+        arm_input: bool,
         mut matches: impl FnMut(&[u8]) -> bool,
     ) -> Option<Vec<u8>> {
         if !self.writable || packet.is_empty() || packet.len() > self.out_len as usize {
@@ -573,6 +581,8 @@ impl HidDevice {
             + std::time::Duration::from_millis(u64::from(timeout_ms));
         let mut padded = vec![0; self.out_len as usize];
         padded[..packet.len()].copy_from_slice(packet);
+        let mut armed = arm_input;
+        if armed && (self.in_len == 0 || !self.start_read(self.in_len as usize)) { return None; }
         self.write_ov = Overlapped { h_event: self.write_event, ..Default::default() };
         let mut written = 0;
         let ok = unsafe {
@@ -589,15 +599,18 @@ impl HidDevice {
         let success = self.finish_output(ok, written, timeout_ms, control);
         crate::capture::record(&self.capture_path, if control { "set-output" } else { "write" }, &padded, success);
         if !success {
+            if armed { let _ = self.finish_read(0); }
             return None;
         }
         while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
             let read_len = self.in_len as usize;
-            if read_len == 0 || !self.start_read(read_len) { return None; }
+            if read_len == 0 || (!armed && !self.start_read(read_len)) { return None; }
+            armed = false;
             let raw = self.finish_read(left.as_millis().max(1) as u32)?;
             let Some(frame) = protocol_input(raw, input_report_id, read_len) else { continue; };
             if matches(&frame) { return Some(frame); }
         }
+        if armed { let _ = self.finish_read(0); }
         None
     }
 
