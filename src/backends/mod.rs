@@ -50,6 +50,7 @@ pub mod rapoo;
 pub mod rapoo_legacy;
 pub mod rapoo_office;
 pub mod rapoo_mt560;
+pub mod rapoo_vt3pro;
 mod rapoo_config;
 pub mod razer;
 mod razer_capabilities;
@@ -100,6 +101,7 @@ pub enum BackendId {
     RapooLegacy,
     RapooOffice,
     RapooMt560,
+    RapooVt3Pro,
     Vgn,
     VgnBeiying,
     VgnDragonfly3,
@@ -175,8 +177,8 @@ pub enum BackendId {
     Zowie,
 }
 
-pub const ADDITIONAL_BACKENDS: [BackendId; 79] = [
-    BackendId::InphicReceiver,
+pub const ADDITIONAL_BACKENDS: [BackendId; 80] = [
+    BackendId::RapooVt3Pro, BackendId::InphicReceiver,
     BackendId::Logitech, BackendId::LogitechHeadset, BackendId::Rapoo, BackendId::Vgn, BackendId::VgnBeiying, BackendId::VgnDragonfly3, BackendId::VgnKeyboard, BackendId::CompX, BackendId::Razer,
     BackendId::PageCommand, BackendId::Headset, BackendId::Keyboard20, BackendId::MchoseQhw, BackendId::MchoseMouse, BackendId::MchoseGlw, BackendId::Edifier, BackendId::EweadnS9, BackendId::EweadnS9Pro, BackendId::Dareu, BackendId::GearHub, BackendId::G3m, BackendId::Cherry, BackendId::Lofree, BackendId::Nova,
     BackendId::EightBitDo, BackendId::Flydigi, BackendId::GameSir, BackendId::Aula, BackendId::Inzone, BackendId::HyperX, BackendId::DualSense, BackendId::XInput, BackendId::Bluetooth,
@@ -193,6 +195,7 @@ impl BackendId {
     pub fn name(self) -> &'static str {
         match self {
             Self::Rog => "ROG",
+            Self::RapooVt3Pro => "Rapoo VT3 PRO MAX",
             Self::InphicReceiver => "Inphic B5 receiver",
             Self::Logitech => "Logitech HID++",
             Self::LogitechHeadset => "Logitech G PRO X 2",
@@ -276,7 +279,7 @@ impl BackendId {
     }
 
     pub fn precedes_standard(self) -> bool {
-        if matches!(self, Self::InphicReceiver) { return true; }
+        if matches!(self, Self::RapooVt3Pro | Self::InphicReceiver) { return true; }
         if matches!(self, Self::Thunderobot | Self::Akg | Self::LangtuT98 | Self::Pulsar | Self::Inphic | Self::InphicIn9 | Self::Mojhon | Self::Delux | Self::HecateWireless | Self::HecateG5m | Self::AulaG9 | Self::AulaL9 | Self::MchoseA5 | Self::RazerKraken | Self::ViaKeyboard | Self::SteelSeriesMouse | Self::CorsairMouse | Self::Zowie | Self::ReadonlyTable) { return true; }
         if matches!(self, Self::MchoseK99 | Self::Moondrop | Self::RapooLegacy
             | Self::RapooOffice | Self::AulaHfd | Self::MchoseMc | Self::AulaF99
@@ -296,7 +299,7 @@ impl BackendId {
 
     pub fn sample_lifetime(self) -> std::time::Duration {
         std::time::Duration::from_secs(match self {
-            Self::InphicReceiver => 120,
+            Self::RapooVt3Pro | Self::InphicReceiver => 120,
             Self::Thunderobot | Self::LangtuT98 | Self::Pulsar | Self::HecateWireless | Self::HecateG5m => 120,
             Self::Akg | Self::RazerKraken => 180,
             Self::AulaL9 | Self::MchoseA5 | Self::ViaKeyboard | Self::SteelSeriesMouse | Self::CorsairMouse | Self::Zowie | Self::ReadonlyTable => 120,
@@ -326,7 +329,7 @@ impl BackendId {
     /// 被动状态采样需要及时发布到界面，不能沿用主动查询的长间隔。
     pub fn publish_interval_limit_ms(self) -> Option<u64> {
         match self {
-            Self::InphicReceiver => Some(10_000),
+            Self::RapooVt3Pro | Self::InphicReceiver => Some(10_000),
             Self::Thunderobot => Some(10_000),
             Self::Pulsar | Self::Inphic | Self::InphicIn9 | Self::Mojhon | Self::Delux | Self::HecateWireless => Some(10_000),
             Self::Akg | Self::HecateG5m | Self::AulaL9 | Self::MchoseA5 | Self::RazerKraken => Some(60_000),
@@ -685,6 +688,7 @@ pub fn has_configuration(backend: BackendId) -> bool {
 fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
     match backend {
         BackendId::Rog => &rog::Rog,
+        BackendId::RapooVt3Pro => &rapoo_vt3pro::RapooVt3Pro,
         BackendId::InphicReceiver => &inphic_receiver::InphicReceiver,
         BackendId::Logitech => &logitech::Logitech,
         BackendId::LogitechHeadset => &logitech_headset::LogitechHeadset,
