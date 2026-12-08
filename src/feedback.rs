@@ -250,6 +250,8 @@ pub fn collect_probe() -> Result<String, String> {
             super::backends::BackendId::MchoseQhw => &super::backends::mchose_qhw::MchoseQhw,
             super::backends::BackendId::MchoseMouse => &super::backends::mchose_mouse::MchoseMouse,
             super::backends::BackendId::MchoseModern => &super::backends::mchose_modern::MchoseModern,
+            super::backends::BackendId::MchoseG3 => &super::backends::mchose_g3::MchoseG3,
+            super::backends::BackendId::MchoseReadonly => &super::backends::mchose_readonly::MchoseReadonly,
             super::backends::BackendId::MchoseGlw => &super::backends::mchose_glw::MchoseGlw,
             super::backends::BackendId::MchoseK99 => &super::backends::mchose_k99::MchoseK99,
             super::backends::BackendId::MchoseK87s => &super::backends::mchose_k87s::MchoseK87s,

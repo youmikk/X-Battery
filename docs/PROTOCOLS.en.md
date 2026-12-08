@@ -2,6 +2,21 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+## Unreleased: additional MCHOSE receivers
+
+Protocol facts are pinned to [Wireless-Device-Battery-Monitor `7f78da5`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/7f78da506cb7bb12904d1a8e988191854e781ede), files `aula.rs`, `mchose.rs`, `mchose_a5.rs`, `mchose_g3.rs` and `mchose_modern.rs`, and the cited VigilWatt MCHOSE hardware notes. The adapters are independently implemented; upstream VID/PID-wide state, cable-implies-charging and long-lived cached readings are not imported.
+
+- BY `41E4:2001` additionally accepts bidirectional 20-byte Report `13` on `FF02:0002`. Exact product strings, renewed model identification and an unambiguous collection remain required. The FF04 `0/0/8` feature mailbox receives no command. K99 V2P feedback lacks matching interface/model replies, so its retail name alone does not establish a fix.
+- 4D adds `3837:101C/102C/102D` and cable `3837:4028`, retaining Report `4D/64` descriptor/reply checks. Existing A7/V7 descriptor exceptions are not extended. Cable PID does not imply charging.
+- G3 V2 / Pro: `3837:4245/418C`, `FF01:0010`, sole unnumbered input/output reports with 65-byte Windows capacities. Output is `00 55 30 A5 0B 2E 01 01 01` plus zeros. After the zero report slot is removed, a 64-byte `AA 30` reply carries percentage 1–100 at byte8 and known charge values 0/1 at byte9. One second and 32 frames bound the query. Silence produces no new sample. Upstream G3 V2 validation is not project hardware acceptance.
+- First-generation A5 Pro / Pro Max: receivers `2023:F013/F015/F018`, cables `F017/F019`, FFFF collection, independently proven Feature `0/65`. Only `00 00 00 02 02 00 83` plus zeros is sent. Reply markers `A1` and `00 83` precede charge and percentage. Zero, FF and values above100 are rejected rather than clamped; unknown charging remains unknown. AX5 `2023:F024` is excluded.
+- Realtek: `3837:1001/100A/1012` and A5 V2 `41E4:1101/1102`, FF01:0001 with Feature capacity65. Only independently proven reports `12/65` and `11/21` are queried, in that order. Command F9 uses inverted fields. Payload VID, model constraints and percentage are checked; A5 V2 additionally requires model `1101/1102/100C`.
+- First A5 Ultra / G3 Mouse 8K: shared `0BDA:4762` requires exact product `A5 Ultra`, `MCHOSE A5 Ultra` or `g3 mouse 8k`, ignoring case/outer whitespace. `3837:100C` uses this path only for exact `A5 Ultra`, disjoint from the existing A5 V2 reader. Only proven `11/21` is used, requiring payload VID `0001/0BDA` and model `4762`. Tests include upstream #1135's published 15-byte reply; other fixtures are mainly synthetic. AX5 ProMax with unconfirmed identity fields is excluded.
+
+The new Feature reader allows at most three status requests per report within a shared 1.8-second budget and rejects late successes. New G3/Feature backends default to a 60-second background interval and 120-second sample lifetime; failed reads do not refresh timestamps. HID instances stay separate, with collection/descriptor revalidation before I/O. Cable and receiver are not merged without reliable physical association. No DPI, polling-rate, pairing or configuration writes are added.
+
+The K99 V3 fixed 40% issue remains unresolved. Shared PID `3837:3033` alone cannot establish that upstream GLW command 05 configuration semantics replace the existing K99 command 03 response. That path is unchanged. All new paths need matching-device Windows descriptor, sleep/wake, charging and vendor-driver coexistence acceptance.
+
 ## Adaptation evidence and validation
 
 This section covers selected protocols; the full device scope is in [compatibility](COMPATIBILITY.en.md). Implementation, synthetic tests, upstream hardware observations and this project's hardware validation are separate evidence levels. VigilWatt sources are pinned to `c97adc389b60b0e945a62cddacbaaace39887723`; the model sections below retain specific sources and HyperX cross-checks. Unrecorded firmware versions do not establish compatibility across firmware. See [third-party notices](../THIRD_PARTY_NOTICES.md) for license terms.
@@ -402,7 +417,7 @@ BY `keyboardPwds` contains six-byte firmware model identifiers, not login creden
 
 Recognized models also accept `0A`, type `05` battery notifications during the bounded battery-query window. M HUB's `batteryParser(false)` skips bytes 2–4 and takes percentage/flags at 6/7. Both flag nibbles must be 0/1; high nibble 1 means charging only below 100%, and full flags never replace the percentage. Unknown FA09 models accept only valid `4A` percentages, with unknown charging. Other named brands do not receive an extra MCHOSE identity query. Wireless BY zero is suppressed because it may be a sleep placeholder.
 
-FA09 retains captured SET_REPORT transport; Z75S and `41E4:2001` use interrupt OUT without fallback resends. The latter is restricted to exact generic product names, `FF04:0002` and recognized model codes. Cross-USB-interface FF02 sibling pairing is not implemented. All entries require bidirectional Report `13` descriptor evidence and an unambiguous interface-group control collection; feature-only AULA/FA09 paths receive no command.
+FA09 retains captured SET_REPORT transport; Z75S and `41E4:2001` use interrupt OUT without fallback resends. The latter requires exact generic product names, a 20-byte bidirectional `FF02:0002` or `FF04:0002` control collection and recognized model codes. FF02 supplies Report 13 directly without cross-interface pairing; a feature-only FF04 mailbox with capacities `0/0/8` is excluded. All entries require bidirectional Report `13` descriptor evidence and an unambiguous interface-group control collection; feature-only AULA/FA09 paths receive no command.
 
 MyFinder #476 supplies two complete recorded frames: the identity does not prove G75 Pro, while battery gives a neutral 100% with unknown charging. #312 supplies a prefix whose trailing test padding is synthetic. No matching keyboard has undergone this project's hardware acceptance.
 

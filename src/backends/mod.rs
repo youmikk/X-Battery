@@ -5,6 +5,8 @@ pub mod lofree;
 pub mod mchose_qhw;
 pub mod mchose_mouse;
 pub mod mchose_modern;
+pub mod mchose_g3;
+pub mod mchose_readonly;
 pub mod mchose_glw;
 pub mod mchose_k99;
 pub mod mchose_k87s;
@@ -117,6 +119,8 @@ pub enum BackendId {
     MchoseQhw,
     MchoseMouse,
     MchoseModern,
+    MchoseG3,
+    MchoseReadonly,
     MchoseGlw,
     MchoseK99,
     MchoseK87s,
@@ -179,7 +183,8 @@ pub enum BackendId {
     Zowie,
 }
 
-pub const ADDITIONAL_BACKENDS: [BackendId; 81] = [
+pub const ADDITIONAL_BACKENDS: [BackendId; 83] = [
+    BackendId::MchoseG3, BackendId::MchoseReadonly,
     BackendId::RogKeyboard, BackendId::RapooVt3Pro, BackendId::InphicReceiver,
     BackendId::Logitech, BackendId::LogitechHeadset, BackendId::Rapoo, BackendId::Vgn, BackendId::VgnBeiying, BackendId::VgnDragonfly3, BackendId::VgnKeyboard, BackendId::CompX, BackendId::Razer,
     BackendId::PageCommand, BackendId::Headset, BackendId::Keyboard20, BackendId::MchoseQhw, BackendId::MchoseMouse, BackendId::MchoseGlw, BackendId::Edifier, BackendId::EweadnS9, BackendId::EweadnS9Pro, BackendId::Dareu, BackendId::GearHub, BackendId::G3m, BackendId::Cherry, BackendId::Lofree, BackendId::Nova,
@@ -219,6 +224,8 @@ impl BackendId {
             Self::MchoseQhw => "MCHOSE QHW keyboard",
             Self::MchoseMouse => "MCHOSE Feature mouse",
             Self::MchoseModern => "MCHOSE 4D mouse",
+            Self::MchoseG3 => "MCHOSE G3 V2 / Pro",
+            Self::MchoseReadonly => "MCHOSE read-only Feature mouse",
             Self::MchoseGlw => "MCHOSE G87 V2",
             Self::MchoseK99 => "MCHOSE K99 V3",
             Self::MchoseK87s => "MCHOSE K87S",
@@ -282,6 +289,7 @@ impl BackendId {
     }
 
     pub fn precedes_standard(self) -> bool {
+        if matches!(self, Self::MchoseG3 | Self::MchoseReadonly) { return true; }
         if matches!(self, Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver) { return true; }
         if matches!(self, Self::Thunderobot | Self::Akg | Self::LangtuT98 | Self::Pulsar | Self::Inphic | Self::InphicIn9 | Self::Mojhon | Self::Delux | Self::HecateWireless | Self::HecateG5m | Self::AulaG9 | Self::AulaL9 | Self::MchoseA5 | Self::RazerKraken | Self::ViaKeyboard | Self::SteelSeriesMouse | Self::CorsairMouse | Self::Zowie | Self::ReadonlyTable) { return true; }
         if matches!(self, Self::MchoseK99 | Self::Moondrop | Self::RapooLegacy
@@ -302,6 +310,7 @@ impl BackendId {
 
     pub fn sample_lifetime(self) -> std::time::Duration {
         std::time::Duration::from_secs(match self {
+            Self::MchoseG3 | Self::MchoseReadonly => 120,
             Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver => 120,
             Self::Thunderobot | Self::LangtuT98 | Self::Pulsar | Self::HecateWireless | Self::HecateG5m => 120,
             Self::Akg | Self::RazerKraken => 180,
@@ -332,6 +341,7 @@ impl BackendId {
     /// 被动状态采样需要及时发布到界面，不能沿用主动查询的长间隔。
     pub fn publish_interval_limit_ms(self) -> Option<u64> {
         match self {
+            Self::MchoseG3 | Self::MchoseReadonly => Some(60_000),
             Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver => Some(10_000),
             Self::Thunderobot => Some(10_000),
             Self::Pulsar | Self::Inphic | Self::InphicIn9 | Self::Mojhon | Self::Delux | Self::HecateWireless => Some(10_000),
@@ -717,6 +727,8 @@ fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
         BackendId::MchoseQhw => &mchose_qhw::MchoseQhw,
         BackendId::MchoseMouse => &mchose_mouse::MchoseMouse,
         BackendId::MchoseModern => &mchose_modern::MchoseModern,
+        BackendId::MchoseG3 => &mchose_g3::MchoseG3,
+        BackendId::MchoseReadonly => &mchose_readonly::MchoseReadonly,
         BackendId::MchoseGlw => &mchose_glw::MchoseGlw,
         BackendId::MchoseK99 => &mchose_k99::MchoseK99,
         BackendId::MchoseK87s => &mchose_k87s::MchoseK87s,

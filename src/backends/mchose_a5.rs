@@ -17,7 +17,8 @@ fn management(interface: &HidInterface) -> bool {
 }
 
 fn control(interface: &HidInterface) -> bool {
-    management(interface) && (3..=65).contains(&interface.input_len)
+    management(interface) && !super::mchose_readonly::first_a5_ultra(interface)
+        && (3..=65).contains(&interface.input_len)
         && (LENGTH..=65).contains(&interface.feature_len)
 }
 
@@ -217,6 +218,16 @@ mod tests {
         HidInterface { path: format!("hid#vid_3837&pid_100c&mi_01&col01#{id}&0000#hid"), vendor_id: 0x3837,
             product_id: 0x100c, usage_page: 0xff01, usage: 1, input_len: 7, output_len: 0,
             feature_len: 65, product: "A5 receiver".into(), serial: "shared".into() }
+    }
+
+    #[test]
+    fn original_a5_ultra_is_not_misidentified_as_v2_on_shared_receiver() {
+        let mut i = interface("generation");
+        assert!(control(&i));
+        i.product = "A5 Ultra".into();
+        assert!(!control(&i));
+        i.product = "MCHOSE A5 V2 Ultra".into();
+        assert!(control(&i));
     }
     fn upstream_recorded() -> Vec<u8> {
         "11F91BBEFEEEF9FDF9FFF69BFF9BFFFFFFFFFFFFFFFF".as_bytes().as_chunks::<2>().0.iter()

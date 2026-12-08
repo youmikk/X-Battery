@@ -67,7 +67,9 @@ fn model(i: &HidInterface) -> Option<Model> {
     }
     match (i.vendor_id, i.product_id) {
         (0x3554, 0xfa09) => Some(Model::SharedReceiver),
-        (0x41e4, 0x2001) if i.usage_page == 0xff04 && generic_receiver(&i.product) => Some(Model::IdentifiedReceiver),
+        // G87/BY receivers expose the report-13 control collection on FF02;
+        // their FF04 collection may instead be a feature-only 8-byte mailbox.
+        (0x41e4, 0x2001) if generic_receiver(&i.product) => Some(Model::IdentifiedReceiver),
         (0x258a, 0x01bb) if i.usage_page == 0xff02 => Some(Model::Z75sCandidate),
         _ => None,
     }
@@ -686,10 +688,38 @@ mod tests {
         let reading = read_with(&t, |cmd, _| Some(if cmd == 5 { response(5, &[3, 0, 0, 0, 2, 0x1c]) }
             else { response(0x4a, &[51, 0]) })).unwrap();
         assert_eq!(reading.target.name, "MCHOSE G87");
-        i.usage_page = 0xff02; assert!(model(&i).is_none());
+        i.usage_page = 0xff02; assert!(model(&i).is_some());
         i.usage_page = 0xff04; i.product.push_str(" Other"); assert!(model(&i).is_none());
         i.product = "MCHOSE 2.4G Wireless".into(); assert!(model(&i).is_some());
         i.product_id = 0x2203; assert!(model(&i).is_none());
+    }
+
+    #[test]
+    fn by_receiver_ff02_control_and_ff04_mailbox_remain_separate() {
+        let mut control = interface();
+        control.vendor_id = 0x41e4; control.product_id = 0x2001;
+        control.product = "MCHOSE 2.4G Wireless".into(); control.usage_page = 0xff02;
+        control.path = r"\\?\hid#vid_41e4&pid_2001&mi_01&col02#8&unit-a&0002#{hid}".into();
+        let mut mailbox = control.clone();
+        mailbox.path = mailbox.path.replace("col02", "col03").replace("&0002", "&0003");
+        mailbox.usage_page = 0xff04; mailbox.input_len = 0; mailbox.output_len = 0; mailbox.feature_len = 8;
+        let mut second = control.clone(); second.path = second.path.replace("unit-a", "unit-b");
+        let interfaces = [control.clone(), mailbox.clone(), second.clone()];
+        assert_eq!(candidates(&interfaces).len(), 2);
+        assert!(model(&mailbox).is_none());
+        let first_target = Target::new(BackendId::Keyboard20, &control, 0);
+        assert_ne!(first_target.key, Target::new(BackendId::Keyboard20, &second, 0).key);
+        let mut commands = Vec::new();
+        let sample = read_with(&first_target, |command, _| {
+            commands.push(command);
+            Some(if command == 5 { response(5, &[3, 0, 0, 0, 1, 0xdf]) }
+                else { response(0x4a, &[67, 0]) })
+        }).unwrap();
+        assert_eq!(commands, [5, 0x4a]);
+        assert_eq!(sample.target.name, "MCHOSE K99 V2");
+        assert_eq!(sample.battery.unwrap().percent, Some(67));
+        mailbox.input_len = 20; mailbox.output_len = 20;
+        assert!(candidates(&[control, mailbox]).is_empty());
     }
 
     #[test]

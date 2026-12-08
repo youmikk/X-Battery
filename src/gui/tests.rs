@@ -1875,7 +1875,8 @@ use super::store_updates::StorePreparation;
 
     #[test]
     fn batch_query_adapters_preserve_timestamps_and_expire_independently() {
-        for backend in [BackendId::AulaL9, BackendId::MchoseA5, BackendId::RazerKraken] {
+        for backend in [BackendId::AulaL9, BackendId::MchoseA5, BackendId::RazerKraken,
+            BackendId::MchoseG3, BackendId::MchoseReadonly] {
             assert_eq!(Signal::new(60).work_interval_ms(backend.publish_interval_limit_ms()),60000);
             let now=std::time::Instant::now();let mut shared=Shared::new(Settings::default());
             let mut first=snapshot(backend,"batch-first",63);let mut second=snapshot(backend,"batch-second",80);

@@ -1,5 +1,11 @@
 # Third-party notices
 
+## Additional MCHOSE protocol references
+
+Wireless-Device-Battery-Monitor: https://github.com/ferloom/Wireless-Device-Battery-Monitor at `7f78da506cb7bb12904d1a8e988191854e781ede`, GPL-3.0-or-later; `aula.rs`, `mchose.rs`, `mchose_a5.rs`, `mchose_g3.rs`, `mchose_modern.rs`. Used as protocol documentation for BY FF02 admission, additional 4D IDs, G3 V2 battery reads, first-generation A5 and selected inverted Feature status families. Upstream credits Jstdi001/MCHOSE-Monitor, z750sasr/mchose-a5-pro-max-web-driver, HeyOkay/HaloBattery, Klegus/mchose-macos, alexfrih/mchose-linux and HifumiDaisuki01/MchoseBatteryTray for protocol research.
+
+The new Rust transports, per-report descriptor checks, instance isolation and lifecycle integration are independently implemented from those facts. One first-generation A5 Ultra regression vector is the public reply documented in upstream issue #1135. Other new fixtures are synthetic and are not hardware acceptance. See docs/PROTOCOLS.md for admitted identities and excluded variants.
+
 ## VigilWatt
 
 Repository: https://github.com/evren-oct/vigil-watt

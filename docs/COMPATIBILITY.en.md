@@ -4,6 +4,20 @@
 
 Upstream records, validation limits and admission criteria are in [Adaptation evidence and validation](PROTOCOLS.en.md#adaptation-evidence-and-validation). Implementation, synthetic tests, upstream hardware observations and this project's hardware validation are distinct evidence levels.
 
+## Unreleased: additional MCHOSE read paths
+
+| Identity | Added scope | Limits |
+| --- | --- | --- |
+| BY `41E4:2001` | FF02:0002 bidirectional 20-byte Report 13 | Exact products and recognized model codes retained; FF04 feature mailbox excluded. K99 V2P feedback still requires actual IDs/replies |
+| 4D `3837:101C/102C/102D/4028` | Three receiver IDs and 4028 cable on the existing read-only protocol | FF01:0001, per-report 4D/64 proof; existing descriptor exceptions are not widened |
+| G3 V2 / Pro `3837:4245/418C` | Receiver/cable battery and known charge states | FF01:0010, unnumbered 65-byte Windows input/output; cable does not imply charging |
+| First A5 Pro / Pro Max `2023:F013/F015/F018/F017/F019` | Receiver/cable battery | FFFF, Feature 0/65; AX5 `2023:F024` excluded |
+| Realtek `3837:1001/100A/1012`, A5 V2 `41E4:1101/1102` | Inverted Feature status | FF01:0001, proven 12/65 or 11/21 reports, payload identity checked |
+| A5 Ultra / G3 Mouse 8K `0BDA:4762` | Exact-name Feature 11 battery | Only A5 Ultra, MCHOSE A5 Ultra or g3 mouse 8k; no broad Realtek matching |
+| First A5 Ultra `3837:100C` | Distinct payload identity on the shared A5 V2 PID | Exact product A5 Ultra only; A5 V2 retains notification gating |
+
+New G3/Feature paths default to 60-second background polling and a 120-second sample lifetime. Added mouse paths are battery-only with independent receiver instances. Matching-device hardware acceptance remains pending. K99 V3 fixed 40% and AX5 F024 remain unresolved and must not be closed based on this integration.
+
 ## Additional receiver battery adapters
 
 | Device | Required interface | Current capability |
@@ -458,7 +472,7 @@ M HUB and CZ SDK were inspected separately; their keyboard protocols are not int
 | --- | --- | --- |
 | G98 V3 2.4G | `3837:1015`, exact product `MCHOSE G98 V3 2.4G`, `FF80:0001`, Report `4D` only in both directions | Independent QHW command `0904`, matching sequence, percentage 0–100; charger 0/1/2 means discharging/charging/full |
 | Shared BY receiver | `3554:FA09`, `FF02:0002` or `FF04:0002`, 20-byte input/output with Report `13` only | Generic receiver or MCHOSE product names prompt six-byte model identification; an unknown model retains its product or a neutral 2.4G keyboard name, with valid percentage and unknown charging |
-| Selected MCHOSE BY receiver | `41E4:2001`, `FF04:0002`, the same 20-byte Report `13`, exact product `2.4G Wireless Receiver` or `MCHOSE 2.4G Wireless` | Requires an M HUB model-table match before battery; missing/unknown identity stops the query. Cross-interface FF02 sibling pairing is not implemented |
+| Selected MCHOSE BY receiver | `41E4:2001`, `FF02:0002` or `FF04:0002`, the same 20-byte Report `13`, exact product `2.4G Wireless Receiver` or `MCHOSE 2.4G Wireless` | Requires an M HUB model-table match before battery; missing/unknown identity stops the query. The FF04 `0/0/8` feature mailbox is excluded and never paired with FF02 |
 | Existing Z75S | `258A:01BB`, `FF02:0002`, 20-byte Report `13` | Retains complete Z75S identity and existing battery checksum checks; ordinary keyboard input collections are excluded |
 
 The BY model-code table contains G87, K99 / V2, G98 / Pro / V2, X75 / V2, G75 Pro / V2, UT98, Z75 / Z75S, KX75, GX87 / V2, K87 and G87 V2. These identify replies on qualifying connections; **they do not establish hardware compatibility for 18 models**. The separate `3837:3033` G87 V2 GLW protocol is not implemented by this table.

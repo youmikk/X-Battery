@@ -12,7 +12,8 @@ const V7_PID: u16 = 0x101d;
 const V7_NAME: &str = "MCHOSE V7 Pro";
 
 fn management(i: &HidInterface) -> bool {
-    i.vendor_id == 0x3837 && matches!(i.product_id, 0x1014 | 0x1016 | 0x1018 | V7_PID)
+    i.vendor_id == 0x3837
+        && matches!(i.product_id, 0x1014 | 0x1016 | 0x1018 | 0x101c | V7_PID | 0x102c | 0x102d | 0x4028)
         && i.usage_page == 0xff01 && i.usage == 1
 }
 
@@ -337,7 +338,7 @@ mod tests {
 
     #[test]
     fn receiver_generations_and_keyboard_protocols_are_isolated() {
-        for pid in [0x1014, 0x1016, 0x1018] {
+        for pid in [0x1014, 0x1016, 0x1018, 0x101c, 0x102c, 0x102d, 0x4028] {
             let i = interface(pid, "one"); assert!(control(&i));
             let other = interface(pid, "two");
             assert_ne!(target(&i, &[]).key, target(&other, &[]).key);
@@ -366,6 +367,10 @@ mod tests {
         i.product = "MCHOSE K7 V2 Ultra+".into(); assert!(!windows_array_variant(&i));
         i.product = "MCHOSE A7 V3 Ultra+".into();
         i.product_id = 0x1014; assert!(windows_array_variant(&i));
+        for pid in [0x101c, 0x102c, 0x102d, 0x4028] {
+            i.product_id = pid; assert!(!windows_array_variant(&i));
+        }
+        i.product_id = 0x1014;
         i.product = "MCHOSE A7 V3 Pro".into(); assert!(!windows_array_variant(&i));
         i.product = "MCHOSE A7 V3 Ultra+".into();
         i.product_id = 0x1018;
