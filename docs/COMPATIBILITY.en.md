@@ -2,21 +2,21 @@
 
 [简体中文](COMPATIBILITY.md)
 
-## Unreleased: Sony MDR Bluetooth headphones
+## 1.5.18: Sony MDR Bluetooth headphones
 
 Added two MDR battery protocol generations for system-confirmed connected devices with Sony service/audio identity evidence. WH/WI/MDR headbands and neckbands query a single level; WF/LinkBuds query sides and case. The main UI level is the weaker valid ear, while side/case details remain in diagnostics. Existing device keys/preferences persist and Windows battery remains the fallback.
 
-WH-1000XM5 and WF-1000XM5 have upstream hardware reports. This project's protocol and lifecycle tests do not establish hardware acceptance. XM3/XM4/XM6 and other models require actual services, valid replies and device validation; names do not guarantee support. Queries are limited to once per five minutes, with failure backoff and sample expiry. No ANC, volume, equalizer or firmware settings are changed. See [protocol evidence and limits](PROTOCOLS.en.md#unreleased-sony-mdr-bluetooth-battery).
+WH-1000XM5 and WF-1000XM5 have upstream hardware reports. This project's protocol and lifecycle tests do not establish hardware acceptance. XM3/XM4/XM6 and other models require actual services, valid replies and device validation; names do not guarantee support. Queries are limited to once per five minutes, with failure backoff and sample expiry. No ANC, volume, equalizer or firmware settings are changed. See [protocol evidence and limits](PROTOCOLS.en.md#1518-sony-mdr-bluetooth-battery).
 
-## Unreleased: AULA SC580 and Bluetooth corrections
+## 1.5.18: AULA SC580 and Bluetooth corrections
 
 Added read-only battery/charging queries for SC580 receiver `089D:062F` and cable `088D:062E`, restricted to `FF02:0000 / 33/33/0` and validated M137 replies. SC580SE/EVO and DPI/polling-rate writes are excluded. Tests reconstruct public protocol fields; matching-device hardware validation remains pending.
 
-Bluetooth now associates addressless battery subnodes through unique containers and excludes explicitly disconnected stale values. Feedback includes anonymous diagnostic reasons. WH-1000XM6 still requires a user retest; Windows Settings displaying a battery does not prove the same property is available to this reader. See [protocol and validation limits](PROTOCOLS.en.md#unreleased-issues-36--37).
+Bluetooth now associates addressless battery subnodes through unique containers and excludes explicitly disconnected stale values. Feedback includes anonymous diagnostic reasons. WH-1000XM6 still requires a user retest; Windows Settings displaying a battery does not prove the same property is available to this reader. See [protocol and validation limits](PROTOCOLS.en.md#1518-issues-36--37).
 
 Upstream records, validation limits and admission criteria are in [Adaptation evidence and validation](PROTOCOLS.en.md#adaptation-evidence-and-validation). Implementation, synthetic tests, upstream hardware observations and this project's hardware validation are distinct evidence levels.
 
-## Unreleased: NuPhy, Rainy75 V2, Endgame Gear and further MCHOSE paths
+## 1.5.17: NuPhy, Rainy75 V2, Endgame Gear and further MCHOSE paths
 
 Issue additions: dedicated SONiX battery query for exact WEIKAV MAX102 `342D:E537`; approximate `≈` percentage for Logitech HID++ `1001` voltage readings, suppressed while charging; corrected K99 V3 2.4G command05 battery field, suppressing frozen values on external power and leaving actual charging unknown. Matching-device confirmation remains pending. See [protocol details](PROTOCOLS.en.md#issue-30--34--35-additions).
 
@@ -29,9 +29,9 @@ Issue additions: dedicated SONiX battery query for exact WEIKAV MAX102 `342D:E53
 | MCHOSE G98 V2 / G98 Pro | `41E4:2004` | Known model handshake, battery query and model recheck |
 | MCHOSE V9 Turbo headset | `3837:600D` | Discharging percentage, charging state and explicit offline; separate from Turbo+ |
 
-Battery reads only; no new DPI or polling-rate writes. NuPhy wireless variants, Rainy75 V2 continuous refresh, WE exchanges and all new devices still need this project's hardware validation. Silence does not renew battery age and equal model names or serials do not merge physical units. See [protocol evidence](PROTOCOLS.en.md#unreleased-further-batteryhub-protocol-integration).
+Battery reads only; no new DPI or polling-rate writes. NuPhy wireless variants, Rainy75 V2 continuous refresh, WE exchanges and all new devices still need this project's hardware validation. Silence does not renew battery age and equal model names or serials do not merge physical units. See [protocol evidence](PROTOCOLS.en.md#1517-further-batteryhub-protocol-integration).
 
-## Unreleased: additional MCHOSE read paths
+## 1.5.18: additional MCHOSE read paths
 
 | Identity | Added scope | Limits |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ Battery reads only; no new DPI or polling-rate writes. NuPhy wireless variants, 
 | A5 Ultra / G3 Mouse 8K `0BDA:4762` | Exact-name Feature 11 battery | Only A5 Ultra, MCHOSE A5 Ultra or g3 mouse 8k; no broad Realtek matching |
 | First A5 Ultra `3837:100C` | Distinct payload identity on the shared A5 V2 PID | Exact product A5 Ultra only; A5 V2 retains notification gating |
 
-New G3/Feature paths default to 60-second background polling and a 120-second sample lifetime. Added mouse paths are battery-only with independent receiver instances. Matching-device hardware acceptance remains pending. K99 V3 now reads the corrected field but still needs confirmation. AX5 F024 is integrated using public implementations, but no successful battery capture for this exact device was found; see [protocol evidence and limits](PROTOCOLS.en.md#unreleased-issue-29-mchose-ax5).
+New G3/Feature paths default to 60-second background polling and a 120-second sample lifetime. Added mouse paths are battery-only with independent receiver instances. Matching-device hardware acceptance remains pending. K99 V3 now reads the corrected field but still needs confirmation. AX5 F024 is integrated using public implementations, but no successful battery capture for this exact device was found; see [protocol evidence and limits](PROTOCOLS.en.md#1518-issue-29-mchose-ax5).
 
 ## Additional receiver battery adapters
 
@@ -412,7 +412,7 @@ MCHOSE V9 Turbo+ remains limited to `3837:600A / FF90:0001` and 64-byte input/ou
 
 `291D:385D` MCHOSE V9 PRO now requires the same physical receiver's `FF22:0001` descriptor to prove Feature `AA/64` before reading firmware; confirmed versions below `0008` block the battery query, while unknown versions retain the conservative battery fallback. All new headset paths still need matching hardware acceptance.
 
-Unreleased V9 PRO additions preserve valid charging percentages, handle full/offline reports, retry a silent FF90 query and allow one separately proven FF82 sibling query on the same receiver. The existing device key and preferences remain; other V9 models keep their own decoding rules. This does not yet establish resolution of issue #25 on the reporter's hardware.
+1.5.18 V9 PRO additions preserve valid charging percentages, handle full/offline reports, retry a silent FF90 query and allow one separately proven FF82 sibling query on the same receiver. The existing device key and preferences remain; other V9 models keep their own decoding rules. This does not yet establish resolution of issue #25 on the reporter's hardware.
 
 ## AULA SC380 PRO
 

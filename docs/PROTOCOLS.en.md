@@ -2,7 +2,7 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
-## Unreleased: Sony MDR Bluetooth battery
+## 1.5.18: Sony MDR Bluetooth battery
 
 Pinned protocol references: BatteryHub [`829aaf2f84895d19dd862cbfea503090c57c4fd7`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/829aaf2f84895d19dd862cbfea503090c57c4fd7), `sony_mdr.rs` / `bt_link.rs`; MIT [SonyHeadphonesClient / libmdr `6d6296ad48e02d58a9d1eb65a6f546a3a8069824`](https://github.com/mos9527/SonyHeadphonesClient/tree/6d6296ad48e02d58a9d1eb65a6f546a3a8069824), `ProtocolV2T1.hpp` / `HeadphonesV2.cpp`. Rust transport, parsing, lifecycle and tests are independently implemented.
 
@@ -21,7 +21,7 @@ Queries start at most every five minutes per device, backing off to 30 minutes o
 
 Evidence: BatteryHub [#868](https://github.com/ferloom/Wireless-Device-Battery-Monitor/pull/868) reports WH-1000XM5 on Windows 11 with a complete 15% frame replayed by our tests; commit `2b5ed56` reports WF-1000XM5 left94/right97/case93, reconstructed in our tests. libmdr also has a WH-1000XM3 capture directory, which is not this project's hardware acceptance. Windows loopback tests exercise socket IO/deadlines/closure, not real RFCOMM. XM3/XM4/XM6, other firmware, playback, multipoint, official-app contention and Store deployment remain subject to hardware validation.
 
-## Unreleased: issues #36 / #37
+## 1.5.18: issues #36 / #37
 
 ### AULA SC580
 
@@ -41,7 +41,7 @@ Explicitly disconnected nodes are excluded. Connected battery nodes take priorit
 
 Issue #36 contains a HID inventory only, so the exact WH-1000XM6 failure remains unconfirmed. The MDR path above supplements these generic fixes; neither synthetic regressions nor implementation establish XM6 hardware acceptance.
 
-## Unreleased: further BatteryHub protocol integration
+## 1.5.17: further BatteryHub protocol integration
 
 ### Issue #30 / #34 / #35 additions
 
@@ -67,7 +67,7 @@ G98 Pro `258A:01BB` is deferred: upstream #977 supplies an 83% battery frame and
 
 Validation limits: the NuPhy cable WH80 observation is an upstream report about the original project, not this project's hardware test. Its receiver and Kick75 IO remain unconfirmed. Rainy75 V2 issue #1126 contains both successful percentage reports and later refresh complaints; repeated-query tests do not establish hardware recovery. WE sources disagree about model naming, so only exact product names select XM2we/OP1we; otherwise the name remains WE Series. Fixtures use published fields and synthetic frames, not hardware acceptance. No OpenMouse AGPL implementation was imported or translated.
 
-## Unreleased: additional MCHOSE receivers
+## 1.5.18: additional MCHOSE receivers
 
 Protocol facts are pinned to [Wireless-Device-Battery-Monitor `7f78da5`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/7f78da506cb7bb12904d1a8e988191854e781ede), files `aula.rs`, `mchose.rs`, `mchose_a5.rs`, `mchose_g3.rs` and `mchose_modern.rs`, and the cited VigilWatt MCHOSE hardware notes. The adapters are independently implemented; upstream VID/PID-wide state, cable-implies-charging and long-lived cached readings are not imported.
 
@@ -82,7 +82,7 @@ The new Feature reader allows at most three status requests per report within a 
 
 K99 V3 was subsequently corrected using model-specific evidence as described above; feedback-device confirmation is still pending. All new paths need matching-device Windows descriptor, sleep/wake, charging and vendor-driver coexistence acceptance.
 
-### Unreleased: issue #29 MCHOSE AX5
+### 1.5.18: issue #29 MCHOSE AX5
 
 [#29](https://github.com/youmikk/X-Battery/issues/29) reports `2023:F024 / MCHOSE AX5 2.4G`; only the `FFFF:0000` collection among seven HID collections has `0/0/65` Feature capacities. Original BatteryHub [#229](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/229) / [#1151](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/1151) corroborate the identity and interface 2. These are enumeration records, not successful battery captures.
 

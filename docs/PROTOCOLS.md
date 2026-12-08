@@ -2,7 +2,7 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
-## 未发布：索尼 MDR 蓝牙电量
+## 1.5.18：索尼 MDR 蓝牙电量
 
 固定核对 BatteryHub [`829aaf2f84895d19dd862cbfea503090c57c4fd7`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/829aaf2f84895d19dd862cbfea503090c57c4fd7) 的 `sony_mdr.rs`、`bt_link.rs`，以及 MIT 的 [SonyHeadphonesClient / libmdr `6d6296ad48e02d58a9d1eb65a6f546a3a8069824`](https://github.com/mos9527/SonyHeadphonesClient/tree/6d6296ad48e02d58a9d1eb65a6f546a3a8069824) 的 `ProtocolV2T1.hpp`、`HeadphonesV2.cpp`。Rust 收发、解析、生命周期与测试独立实现。
 
@@ -21,7 +21,7 @@
 
 证据：BatteryHub [#868](https://github.com/ferloom/Wireless-Device-Battery-Monitor/pull/868) 记录 WH-1000XM5 在 Windows 11 的完整 15% 回复，本项目回放该完整帧；提交 `2b5ed56` 记录 WF-1000XM5 左94/右97/盒93%，该数值测试为构造帧。libmdr 另有 WH-1000XM3 捕获目录，但未据此宣称本项目验证了该型号。连接读写用 Windows 回环 socket 验证超时与关闭；这不等于 RFCOMM 真机验收。XM3/XM4/XM6、其他固件、音频播放、多点连接、官方应用占用与商城环境仍需对应设备实测。
 
-## 未发布：议题 #36 / #37
+## 1.5.18：议题 #36 / #37
 
 ### 狼蛛 SC580
 
@@ -41,7 +41,7 @@
 
 议题 #36 的 WH-1000XM6 只有 HID 清单，尚不能确定实际触发了哪一条缺口。上述通用修复之外，已增加上文 MDR 路径，仍不代表 XM6 已完成硬件验收。
 
-## 未发布：BatteryHub 协议继续接入
+## 1.5.17：BatteryHub 协议继续接入
 
 ### 议题 #30 / #34 / #35 补充
 
@@ -67,7 +67,7 @@ NuPhy、Rainy75 V2 与 WE 各自按实例路径保留独立设备，序列号相
 
 验证边界：NuPhy 的有线 WH80 只有上游转述的原项目实测；其无线及 Kick75 IO 尚未确认。Rainy75 V2 议题有接收器读数与官方显示相同的反馈，也有后续刷新不稳定的反馈；本项目每轮重新查询并对超时读数过期，但没有实机验证刷新问题已消失。WE 来源对 OP1we/XM2we 的命名不一致，故仅精确产品名决定细分型号，否则显示 WE Series，不把该 PID 宣称为某个特定型号。测试使用公开报文字段及构造帧，不代表硬件验收。没有引入或翻译 OpenMouse 的 AGPL 实现。
 
-## 未发布：迈从接收器补充
+## 1.5.18：迈从接收器补充
 
 协议依据固定为 [Wireless-Device-Battery-Monitor `7f78da5`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/7f78da506cb7bb12904d1a8e988191854e781ede) 的 `aula.rs`、`mchose.rs`、`mchose_a5.rs`、`mchose_g3.rs`、`mchose_modern.rs`，以及上文引用的 VigilWatt MCHOSE 硬件记录。这里只根据公开协议事实独立实现读取；未导入上游按 VID/PID 共用设备状态、强制有线充电或长期保留旧读数的逻辑。
 
@@ -82,7 +82,7 @@ NuPhy、Rainy75 V2 与 WE 各自按实例路径保留独立设备，序列号相
 
 K99 V3 后续已结合型号专属记录修正读取路径，见本页议题补充；仍待对应反馈设备复测。上述新增适配均待 Windows 描述符、休眠/唤醒、充电变化与官方驱动共存验收。
 
-### 未发布：议题 #29 迈从 AX5
+### 1.5.18：议题 #29 迈从 AX5
 
 [#29](https://github.com/youmikk/X-Battery/issues/29) 的设备为 `2023:F024 / MCHOSE AX5 2.4G`，七个 HID 集合中仅 `FFFF:0000` 提供 `0/0/65` Feature 容量。原 BatteryHub [#229](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/229) / [#1151](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/1151) 补充相同身份及 interface 2 记录。这些是枚举证据，不是成功电量回包。
 
@@ -553,7 +553,7 @@ Cyclone 2 只匹配 `3537:100B / FFF0:0040`、64 字节输入输出和输出 Rep
 
 ## 1.4.7：ATK N9 V2 ULTRA / 迈从 V9 耳机
 
-### #25：V9 PRO 读取补充（未发布）
+### #25：V9 PRO 读取补充（1.5.18）
 
 再次核对 BatteryHub [`9aee18ba1a8e4c7d50720ba4a2ddef08e10cf055`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/blob/9aee18ba1a8e4c7d50720ba4a2ddef08e10cf055/src/drivers/mchose_v9.rs)、HaloBattery [`bd54c9af4e37b6edba99f594df82996d13da7703`](https://github.com/HeyOkay/HaloBattery/blob/bd54c9af4e37b6edba99f594df82996d13da7703/providers/mchose_v9.py) 和 [HaloBattery #248](https://github.com/HeyOkay/HaloBattery/pull/248)。后者记录 `291D:385D` 真机充电时百分比从 20% 升至 60%，状态 `00`；不能将其套用 Turbo 系列的充电百分比冻结规则。
 
