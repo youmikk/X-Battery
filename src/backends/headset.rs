@@ -109,7 +109,59 @@ fn pro_cache() -> &'static Mutex<ProCache> {
 fn proven(api: &HidApi, i: &HidInterface) -> bool {
     model(i).is_some()
         && descriptor::Descriptor::open(api, i)
-            .is_some_and(|caps| caps.only_reports(i, 0x55, i.input_len, 0x55, 64))
+            .is_some_and(|caps| caps.only_reports(i, 0x55, i.input_len, 0x55, 64)
+                || model(i) == Some(Model::MchoseV9Pro)
+                    && caps.input_output_byte_reports(i, 0x55, 64, 64))
+}
+
+// The alternate collection is a transport for the existing FF90 target, never
+// a second device. A shared VID/PID or serial alone cannot join two receivers.
+fn pro_fallback_with(primary: &HidInterface, interfaces: &[HidInterface],
+    mut prove: impl FnMut(&HidInterface) -> bool) -> Option<HidInterface> {
+    if model(primary) != Some(Model::MchoseV9Pro) { return None; }
+    let group = channel::collection_group(primary);
+    let siblings: Vec<_> = interfaces.iter().filter(|i| i.vendor_id == 0x291d
+        && i.product_id == 0x385d && i.usage == 1
+        && channel::collection_group(i) == group).collect();
+    let anchors: Vec<_> = siblings.iter().copied().filter(|i| i.usage_page == 0xff90).collect();
+    if anchors.len() != 1 || !anchors[0].path.eq_ignore_ascii_case(&primary.path)
+        || model(anchors[0]) != Some(Model::MchoseV9Pro) { return None; }
+    let alternatives: Vec<_> = siblings.into_iter().filter(|i| i.usage_page == 0xff82).collect();
+    let [alternate] = alternatives.as_slice() else { return None; };
+    (alternate.input_len == 64 && alternate.output_len == 64 && alternate.feature_len == 0
+        && !alternate.path.eq_ignore_ascii_case(&primary.path) && prove(alternate))
+        .then(|| (*alternate).clone())
+}
+
+fn read_pro_with(primary: &HidInterface, version: Option<u16>,
+    fallback: impl FnOnce() -> Option<HidInterface>,
+    mut exchange: impl FnMut(&HidInterface, &[u8], u32) -> Option<Vec<u8>>,
+) -> Result<Reading, String> {
+    if version.is_some_and(|version| version < 8) {
+        return Err(crate::i18n::translate("接收器固件低于 0008").into());
+    }
+    // At most three bounded, read-only exchanges. Try the primary twice for
+    // the receiver's dropped requests, then the separately proven sibling once.
+    for _ in 0..2 {
+        if let Some(parsed) = exchange(primary, &query(), 1200)
+            .as_deref().and_then(|r| reading(Model::MchoseV9Pro, r)) { return Ok(parsed); }
+    }
+    if let Some(alternate) = fallback() {
+        if let Some(parsed) = exchange(&alternate, &query(), 1200)
+            .as_deref().and_then(|r| reading(Model::MchoseV9Pro, r)) { return Ok(parsed); }
+    }
+    Err(crate::i18n::translate("设备暂未响应，请唤醒或检查连接后重试").into())
+}
+
+fn exchange_battery(interface: &HidInterface, selected: Model, request: &[u8], timeout: u32)
+    -> Result<Option<Vec<u8>>, String> {
+    let mut device = HidDevice::open(interface)?;
+    let started = Instant::now();
+    let response = device.transact(request, timeout, |r| reading(selected, r).is_some());
+    trace::record(interface, BackendId::Headset, "query-battery", 0x55, 0x65, request.len(),
+        response.as_ref().map_or(0, Vec::len), started,
+        if response.is_some() { trace::Outcome::Ok } else { trace::Outcome::NoReply });
+    Ok(response)
 }
 
 fn candidates<'a>(api: &HidApi, interfaces: &'a [HidInterface]) -> Vec<&'a HidInterface> {
@@ -135,6 +187,9 @@ enum Reading {
 }
 
 fn reading(model: Model, r: &[u8]) -> Option<Reading> {
+    if model == Model::MchoseV9Pro && r.len() == 64 && r.starts_with(&[0x55, 0x0a]) {
+        return Some(Reading::Offline);
+    }
     if !(22..=64).contains(&r.len()) || !r.starts_with(&[0x55, 0x65]) || r == query() {
         return None;
     }
@@ -155,7 +210,19 @@ fn reading(model: Model, r: &[u8]) -> Option<Reading> {
                 _ => None,
             }
         }
-        Model::MchoseV9 | Model::MchoseV9Pro => {
+        Model::MchoseV9Pro => {
+            if r.len() != 64 { return None; }
+            match r[3] {
+                // HaloBattery #248 measured the level rising while status 00
+                // charged. Unlike the Turbo family this is not a frozen level.
+                0 | 2 | 3 | 4 if r[2] <= 100 => Some(Reading::Level {
+                    percent: r[2], charging: matches!(r[3], 0 | 3),
+                }),
+                0x1a => Some(Reading::Offline),
+                _ => None,
+            }
+        }
+        Model::MchoseV9 => {
             if r.len() != 64 {
                 return None;
             }
@@ -217,7 +284,8 @@ fn snapshot(target: &Target, selected: Model, parsed: Reading) -> Snapshot {
     let (battery, connected) = battery(parsed);
     Snapshot {
         target: target.clone(), battery,
-        battery_unavailable: selected == Model::MchoseX9 && parsed == Reading::Offline,
+        battery_unavailable: matches!(selected, Model::MchoseX9 | Model::MchoseV9Pro)
+            && parsed == Reading::Offline,
         // Charge-only samples carry their own time and no old percentage.
         battery_at: connected.then(Instant::now),
         dpi: Dpi::default(), polling_rate: Default::default(),
@@ -374,29 +442,18 @@ impl DeviceBackend for Headset {
         }
         let lock = channel::lock(&channel::collection_group(target.hid()?));
         let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if selected == Model::MchoseV9Pro
-            && pro_version(target.hid()?)?.is_some_and(|version| version < 8)
-        {
-            return Err(crate::i18n::translate("接收器固件低于 0008").into());
+        if selected == Model::MchoseV9Pro {
+            let primary = target.hid()?;
+            let parsed = read_pro_with(primary, pro_version(primary)?, || {
+                let report = enumeration::scan(api).ok()?;
+                pro_fallback_with(primary, &report.interfaces, |i| {
+                    descriptor::Descriptor::open(api, i)
+                        .is_some_and(|caps| caps.input_output_byte_reports(i, 0x55, 64, 64))
+                })
+            }, |i, request, timeout| exchange_battery(i, selected, request, timeout).ok().flatten())?;
+            return Ok(snapshot(target, selected, parsed));
         }
-        let mut device = HidDevice::open(target.hid()?)?;
-        let started = Instant::now();
-        let response = device.transact(&query(), 1200, |r| reading(selected, r).is_some());
-        trace::record(
-            target.hid()?,
-            BackendId::Headset,
-            "query-battery",
-            0x55,
-            0x65,
-            64,
-            response.as_ref().map_or(0, Vec::len),
-            started,
-            if response.is_some() {
-                trace::Outcome::Ok
-            } else {
-                trace::Outcome::NoReply
-            },
-        );
+        let response = exchange_battery(target.hid()?, selected, &query(), 1200)?;
         let parsed = response
             .as_deref()
             .and_then(|r| reading(selected, r))
@@ -647,10 +704,12 @@ mod tests {
             assert_eq!(reading(model, &reply(model, 1, 2)),
                 Some(Reading::Level { percent: 1, charging: false }));
         }
-        for model in [Model::MchoseV9, Model::MchoseV9Pro] {
-            assert_eq!(reading(model, &reply(model, 0, 0)), Some(Reading::ExternalPower));
-            assert_eq!(reading(model, &reply(model, 1, 3)), Some(Reading::ExternalPower));
-        }
+        assert_eq!(reading(Model::MchoseV9, &reply(Model::MchoseV9, 0, 0)), Some(Reading::ExternalPower));
+        assert_eq!(reading(Model::MchoseV9, &reply(Model::MchoseV9, 1, 3)), Some(Reading::ExternalPower));
+        assert_eq!(reading(Model::MchoseV9Pro, &reply(Model::MchoseV9Pro, 0, 0)),
+            Some(Reading::Level { percent: 0, charging: true }));
+        assert_eq!(reading(Model::MchoseV9Pro, &reply(Model::MchoseV9Pro, 1, 3)),
+            Some(Reading::Level { percent: 1, charging: true }));
     }
 
     #[test]
@@ -785,3 +844,7 @@ mod tests {
         assert_eq!(queries.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
+
+#[cfg(test)]
+#[path = "headset/v9pro_tests.rs"]
+mod v9pro_tests;

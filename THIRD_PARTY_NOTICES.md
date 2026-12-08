@@ -1,5 +1,11 @@
 # Third-party notices
 
+## MCHOSE V9 PRO issue #25 protocol correction
+
+Wireless-Device-Battery-Monitor (BatteryHub), https://github.com/ferloom/Wireless-Device-Battery-Monitor at `9aee18ba1a8e4c7d50720ba4a2ddef08e10cf055`, GPL-3.0-or-later, `src/drivers/mchose_v9.rs`: read-only Output `55 65 01`, FF90-first collection fallback, bounded retries, charge/full/offline states. HaloBattery, https://github.com/HeyOkay/HaloBattery at `bd54c9af4e37b6edba99f594df82996d13da7703`, MIT, `providers/mchose_v9.py` and PR #248 report real V9 PRO levels rising from 20% to 60% while charging with status `00`. Both credit JoaoKSS/MCHOSE_v9_PRO_Controller, `mchose_qt.py`, revision `79724bf9c9f4405bbf08d5522f6006f5a044b257`.
+
+Protocol facts inform our independent implementation. The alternate route is restricted to the same Windows receiver/interface group and a descriptor-proven FF82 Report `55/64`; no settings, EQ, firmware updates or generic vendor-page probes are used. Tests reconstruct protocol responses and do not establish hardware acceptance.
+
 ## Sony MDR protocol references
 
 Wireless-Device-Battery-Monitor (BatteryHub), https://github.com/ferloom/Wireless-Device-Battery-Monitor, revision `829aaf2f84895d19dd862cbfea503090c57c4fd7`, GPL-3.0-or-later: `src/drivers/sony_mdr.rs`, `bt_link.rs`. Protocol facts include two service UUIDs, battery-only framing/queries, per-device scheduling, upstream WH-1000XM5 PR #868 by GooDAnDReaDY and the WF-1000XM5 report in `2b5ed56`. Upstream credits original C++ BatteryHub, Gadgetbridge, Sony Tray and SonyHeadphonesClient.

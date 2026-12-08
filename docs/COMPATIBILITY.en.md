@@ -411,6 +411,8 @@ MCHOSE V9 Turbo+ remains limited to `3837:600A / FF90:0001` and 64-byte input/ou
 
 `291D:385D` MCHOSE V9 PRO now requires the same physical receiver's `FF22:0001` descriptor to prove Feature `AA/64` before reading firmware; confirmed versions below `0008` block the battery query, while unknown versions retain the conservative battery fallback. All new headset paths still need matching hardware acceptance.
 
+Unreleased V9 PRO additions preserve valid charging percentages, handle full/offline reports, retry a silent FF90 query and allow one separately proven FF82 sibling query on the same receiver. The existing device key and preferences remain; other V9 models keep their own decoding rules. This does not yet establish resolution of issue #25 on the reporter's hardware.
+
 ## AULA SC380 PRO
 
 Limited to `258A:0138` receivers, `FF02:0002`, Windows Feature capacity 520 and only report ID `09` in a unique management collection. Each poll checks the six-byte model signature `04 00 00 00 00 2E` and online response; the receiver ID alone cannot establish the mouse model. Wired `0136`, other AULA mice and keyboards are excluded.

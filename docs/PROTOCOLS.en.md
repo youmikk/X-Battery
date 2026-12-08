@@ -462,6 +462,16 @@ Neither path exposes settings writes; rumble, trigger, lighting, button, mode an
 
 ## ATK N9 V2 ULTRA / MCHOSE V9 headsets
 
+### Issue #25: V9 PRO additions (unreleased)
+
+Protocol references: BatteryHub `9aee18ba1a8e4c7d50720ba4a2ddef08e10cf055`, `src/drivers/mchose_v9.rs`, and HaloBattery `bd54c9af4e37b6edba99f594df82996d13da7703`, `providers/mchose_v9.py` / PR #248. The latter reports a real `291D:385D` rising from 20% to 60% on the cable with status `00`, unlike the frozen percentage behavior documented for other V9 models.
+
+V9 PRO alone now accepts valid percentages for `00/03` charging and `04` full, preserving the reported level rather than forcing 100%. `02` is discharging; `1A` and a complete `55 0A` report clear the old battery as offline. All replies still require 64 bytes. Echoes, unknown states and out-of-range levels are rejected. The `03/04/55 0A` interpretation comes from BatteryHub's protocol record, not this project's hardware tests.
+
+The existing FF90 device key remains canonical. Other Report IDs may coexist only when the descriptor separately proves Report `55/64` in each direction. The primary collection gets at most two attempts; after failure, a new enumeration may select exactly one `FF82:0001 / 64/64/0` sibling in the same Windows USB interface instance, independently proven to carry Report `55/64`. Missing/ambiguous primary or alternate collections, different receivers and unproven descriptors prevent fallback. All exchanges share the existing channel lock: at most three 1200 ms battery attempts, with no extra card or settings writes. Confirmed firmware below `0008` blocks both routes. Matching hardware retesting of issue #25 is still pending.
+
+### Existing FF90 paths
+
 The FF90 headset backend gates identities by exact `FF90:0001`, Reports `55` in both directions and descriptor capacity. `373B:12D6` ATK N9 V2 ULTRA accepts a 22–64 byte input range; `373B:1262` N9 V2 Ultimate uses the same protocol. The fixed request is `55 65 01` plus 61 zeroes. ATK states `02/03/04` mean discharging, charging and full, all with byte 2 in 0–100; state 4 preserves the reported percentage.
 
 `3837:600A` MCHOSE V9 Turbo+ retains 64/64 bytes. State `02` reads a percentage, `00/03` means external power with unknown level, and `1A` means explicitly offline; other states are rejected. External power carries a charging flag without substituting 100% or the previous percentage. Offline and silence are separate outcomes. The `3837:6008` lighting interface is never probed.
