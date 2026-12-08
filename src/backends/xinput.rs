@@ -83,7 +83,7 @@ pub(crate) fn target(slot: u8) -> Target {
         name: format!("XInput {} {}", if crate::i18n::english() { "Controller" } else { "手柄" }, slot + 1),
         family: DeviceFamily::Gamepad,
         backend: BackendId::XInput, endpoint: Endpoint::XInput(slot), address: slot,
-        verified_identity: false }
+        verified_identity: false, battery_source: BatterySource::Device }
 }
 
 fn collect(mut sample: impl FnMut(u8) -> Sample, now: Instant) -> Poll {

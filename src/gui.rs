@@ -462,8 +462,9 @@ fn feedback_candidates(shared: &Shared) -> Vec<crate::feedback::Candidate> {
         let connection = link.map(|link| match link.mode.as_str() {
             "Wireless24G" => "2.4GHz", "Wired" => "USB", "Bluetooth" => "Bluetooth", _ => "unknown",
         }).unwrap_or("unknown");
-        let lifetime = backend.filter(|backend| *backend != crate::backends::BackendId::Rog)
-            .map(|backend| backend.sample_lifetime()).unwrap_or_else(|| rog_sample_lifetime(&shared.cfg));
+        let lifetime = basic.map(|basic| basic.target.sample_lifetime()).or_else(||
+            backend.filter(|backend| *backend != crate::backends::BackendId::Rog).map(|backend| backend.sample_lifetime()))
+            .unwrap_or_else(|| rog_sample_lifetime(&shared.cfg));
         let address = basic.map(|basic| basic.target.address);
         let (dpi, polling_rate) = if let Some(basic) = basic {
             (basic.dpi.clone(), basic.polling_rate.clone())
@@ -495,7 +496,7 @@ fn record_reading_diagnostic(surface: crate::diagnostics::readings::Surface,
     let matching = record.filter(|record| &record.reading == reading);
     let interface = matching.and_then(|record| record.basic.as_ref()
         .and_then(|snapshot| snapshot.target.hid().ok()).or_else(|| record.link.as_ref().map(|link| &link.iface)));
-    let lifetime = matching.map(|record| record.basic.as_ref().map(|snapshot| snapshot.target.backend.sample_lifetime())
+    let lifetime = matching.map(|record| record.basic.as_ref().map(|snapshot| snapshot.target.sample_lifetime())
         .unwrap_or_else(|| rog_sample_lifetime(cfg)));
     crate::diagnostics::readings::observe(surface, reading, matching.and_then(|record| record.battery_at),
         interface.map(|interface| interface.path.as_str()), lifetime,
@@ -817,7 +818,7 @@ fn merge_additional_update(shared: &mut Shared, backend: crate::backends::Backen
             if publication == Publication::Presence && connection.is_none()
                 && shared.source_discoveries.get(&backend).is_some_and(|scan|
                     scan.targets.iter().any(|target| target.same_channel(&basic.target))) { continue; }
-            status.observe(connection, None, now, backend.sample_lifetime());
+            status.observe(connection, None, now, basic.target.sample_lifetime());
             if backend == crate::backends::BackendId::XInput && connection == Some(false) {
                 // A slot can be reused by a different controller after disconnection.
                 status.clear_battery();
@@ -937,9 +938,16 @@ fn merge_additional_update(shared: &mut Shared, backend: crate::backends::Backen
             true
         };
         let mut status = previous.and_then(|device| device.basic_status.clone()).unwrap_or_default();
+        if backend == crate::backends::BackendId::Bluetooth && previous.and_then(|d| d.basic.as_ref())
+            .is_some_and(|old| old.target.battery_source != snapshot.target.battery_source) {
+            // Windows can carry an older measurement timestamp than MDR. Switch
+            // the whole sample so a stale MDR value cannot survive via PnP confirmation.
+            status.clear_battery();
+        }
         status.observe_sample(Some(snapshot.connected), snapshot.battery.as_ref(), snapshot.battery_at,
-            now, backend.sample_lifetime());
-        if backend == crate::backends::BackendId::Bluetooth && snapshot.connected {
+            now, snapshot.target.sample_lifetime());
+        if backend == crate::backends::BackendId::Bluetooth && snapshot.connected
+            && snapshot.target.battery_source != crate::backends::BatterySource::SonyMdr {
             status.confirm_cached(now, snapshot.battery.as_ref());
         }
         if snapshot.battery_unavailable { status.clear_battery(); }
@@ -1066,7 +1074,7 @@ impl Shared {
         let rog_lifetime = rog_sample_lifetime(&self.cfg);
         for device in self.devices.values_mut() {
             if let (Some(basic), Some(status)) = (&mut device.basic, &mut device.basic_status) {
-                if status.expire(now, basic.target.backend.sample_lifetime()) {
+                if status.expire(now, basic.target.sample_lifetime()) {
                     device.reading.quality = status.quality;
                     basic.disable_writes();
                     if status.quality == crate::device::ReadingQuality::Stale {
@@ -1182,7 +1190,7 @@ impl Shared {
             let mode = match device.link.as_ref().map(|link| link.mode.as_str()) {
                 Some("Wired") => 1, Some("Wireless24G") => 2, Some("Bluetooth") => 3, _ => 0,
             };
-            let lifetime = device.basic.as_ref().map(|basic| basic.target.backend.sample_lifetime())
+            let lifetime = device.basic.as_ref().map(|basic| basic.target.sample_lifetime())
                 .unwrap_or_else(|| rog_sample_lifetime(&self.cfg));
             self.history_tracker.observe(&device.reading, device.battery_at, mode, now, unix, lifetime);
             if !device.reading.connected || device.reading.display_percent().is_none() {

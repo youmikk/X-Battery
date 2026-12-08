@@ -65,6 +65,7 @@ pub mod rog;
 pub mod rog_keyboard;
 pub mod standard;
 pub mod sony;
+pub mod sony_mdr;
 pub mod steelseries;
 pub mod status;
 pub mod trace;
@@ -403,9 +404,24 @@ pub struct Target {
     /// 多设备接收器内的地址，与 report ID 分开。
     pub address: u8,
     pub verified_identity: bool,
+    pub battery_source: BatterySource,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BatterySource {
+    #[default]
+    Device,
+    Windows,
+    SonyMdr,
 }
 
 impl Target {
+    pub fn sample_lifetime(&self) -> std::time::Duration {
+        if self.backend == BackendId::Bluetooth && self.battery_source == BatterySource::SonyMdr {
+            sony_mdr::SAMPLE_LIFETIME
+        } else { self.backend.sample_lifetime() }
+    }
+
     pub fn hid(&self) -> Result<&HidInterface, String> {
         match &self.endpoint {
             Endpoint::Hid(interface) => Ok(interface),
@@ -482,6 +498,7 @@ impl Target {
             endpoint: Endpoint::Hid(interface.clone()),
             address,
             verified_identity: false,
+            battery_source: BatterySource::Device,
         }
     }
 }

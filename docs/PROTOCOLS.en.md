@@ -2,6 +2,25 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+## Unreleased: Sony MDR Bluetooth battery
+
+Pinned protocol references: BatteryHub [`829aaf2f84895d19dd862cbfea503090c57c4fd7`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/829aaf2f84895d19dd862cbfea503090c57c4fd7), `sony_mdr.rs` / `bt_link.rs`; MIT [SonyHeadphonesClient / libmdr `6d6296ad48e02d58a9d1eb65a6f546a3a8069824`](https://github.com/mos9527/SonyHeadphonesClient/tree/6d6296ad48e02d58a9d1eb65a6f546a3a8069824), `ProtocolV2T1.hpp` / `HeadphonesV2.cpp`. Rust transport, parsing, lifecycle and tests are independently implemented.
+
+RFCOMM services: legacy `96CC203E-5068-46AD-B32D-E316F5E069BA`, newer `956C7B26-D49A-4BA8-B03F-B17D393CB6E2`. Frames use `3E/3C` delimiters, type, alternating sequence, four-byte big-endian payload length, payload and an eight-bit sum. Reserved `3C..3E` bytes escape as `3D` plus the byte with bit4 cleared. Type `0C` carries data and `01` acknowledges with the next sequence. Only protocol-info `00 00`, battery queries and ACKs are sent.
+
+| Protocol | Query / reply | Battery payload |
+| --- | --- | --- |
+| Legacy | `10 00 / 11 00` single; `10 01 / 11 01` sides; `10 0A / 11 0A` case | Percent and charge per component |
+| Newer | `22 00 / 23 00` single; `22 01 / 23 01` sides; `22 02 / 23 02` case | Same fields; threshold types `08/09/0A` add 1/2/1 threshold bytes |
+
+Charge codes 0/1/2/3/FF map to not charging/charging/unknown/full/unknown; full never overwrites percentage. Single-device 0% is valid. Following upstream, zero on sides/case means unavailable, and FF is a missing side. The weaker valid ear supplies the main level; case never replaces it. Side/case details currently appear only in anonymous diagnostics, with one headset card in the UI. Length, checksum, binary sequence, ranges and threshold ranges are validated; notifications and malformed frames cannot satisfy queries.
+
+Admission requires a live system connection plus an exact MDR service or Sony VID054C audio-service/class evidence. Names alone never admit devices, and known controller classes are excluded. Addresses isolate devices while existing Bluetooth keys persist. Names select query order: WF/LinkBuds try sides first; headbands query only single-device battery, avoiding upstream #1160's erroneous earbud interpretation. New services are preferred; advertised services restrict the attempted set. Valid MDR readings take priority, with Windows fallback on failure/expiry, and missing Windows battery does not prevent a query.
+
+Queries start at most every five minutes per device, backing off to 30 minutes on repeated failures. Temporary workers are bounded to four and cache slots to 32. Nonblocking connect allows 2.5 seconds, sessions seven seconds and a device attempt fourteen seconds total. Partial writes, bounded streams, one outstanding request and ACK-gated sequencing are handled; sockets close after attempts. Disconnect evicts the slot and generation tokens discard late results. Samples retain their actual timestamp and expire after 660 seconds; PnP confirmation cannot extend them. Results appear on the next ordinary Bluetooth poll, usually within 30 seconds.
+
+Evidence: BatteryHub [#868](https://github.com/ferloom/Wireless-Device-Battery-Monitor/pull/868) reports WH-1000XM5 on Windows 11 with a complete 15% frame replayed by our tests; commit `2b5ed56` reports WF-1000XM5 left94/right97/case93, reconstructed in our tests. libmdr also has a WH-1000XM3 capture directory, which is not this project's hardware acceptance. Windows loopback tests exercise socket IO/deadlines/closure, not real RFCOMM. XM3/XM4/XM6, other firmware, playback, multipoint, official-app contention and Store deployment remain subject to hardware validation.
+
 ## Unreleased: issues #36 / #37
 
 ### AULA SC580
@@ -20,7 +39,7 @@ Battery-bearing service/audio nodes without their own Bluetooth address are asso
 
 Explicitly disconnected nodes are excluded. Connected battery nodes take priority over nodes with unknown status; conflicts within the selected tier remain unknown. Final connection checks still require classic Bluetooth, WinRT or PnP evidence. Unchanged cached levels retain their original measurement time. Feedback appends the last background poll's anonymous report, capped at 4096 bytes, with node counts, container links, ignored/invalid values, levels and skip reasons. It contains no names, MACs, container GUIDs, instance paths or raw errors, and opening feedback starts no additional query.
 
-Issue #36 contains a HID inventory only, so the exact WH-1000XM6 failure remains unconfirmed. These generic fixes and synthetic regressions do not establish XM6 hardware acceptance. No Sony MDR private transport was added.
+Issue #36 contains a HID inventory only, so the exact WH-1000XM6 failure remains unconfirmed. The MDR path above supplements these generic fixes; neither synthetic regressions nor implementation establish XM6 hardware acceptance.
 
 ## Unreleased: further BatteryHub protocol integration
 

@@ -1149,9 +1149,40 @@ use super::store_updates::StorePreparation;
         assert!(reordered_device_keys(&displayed, &[], 2, 0).is_none());
     }
 
+    #[test]
+    fn sony_mdr_samples_expire_and_switch_to_older_windows_sample_without_duplicate_cards() {
+        use crate::backends::BatterySource;
+        let now = std::time::Instant::now();
+        let mut shared = Shared::new(Settings::default());
+        let mut sample = snapshot(BackendId::Bluetooth, "sony-headset", 15);
+        sample.target.battery_source = BatterySource::SonyMdr;
+        sample.battery_at = Some(now);
+        merge_additional_at(&mut shared, BackendId::Bluetooth, vec![sample.clone()].into(), now);
+        let later = now + Duration::from_secs(400);
+        merge_additional_at(&mut shared, BackendId::Bluetooth, vec![sample.clone()].into(), later);
+        assert_eq!(shared.devices["sony-headset"].reading.percent(), Some(15));
+        assert_eq!(shared.devices["sony-headset"].basic_status.as_ref().unwrap().confirmed_at, None);
+        shared.expire_readings_at(now + crate::backends::sony_mdr::SAMPLE_LIFETIME);
+        assert_eq!(shared.devices["sony-headset"].reading.percent(), None);
+        sample.target.battery_source = BatterySource::Windows;
+        sample.battery_at = Some(now - Duration::from_secs(10));
+        sample.battery.as_mut().unwrap().percent = Some(20);
+        merge_additional_at(&mut shared, BackendId::Bluetooth, vec![sample.clone()].into(), now + Duration::from_secs(700));
+        assert_eq!(shared.devices.len(), 1);
+        assert_eq!(shared.devices["sony-headset"].reading.percent(), Some(20));
+        assert_eq!(shared.devices["sony-headset"].battery_at, sample.battery_at);
+        sample.target.battery_source = BatterySource::SonyMdr;
+        sample.battery_at = Some(now + Duration::from_secs(710));
+        sample.battery.as_mut().unwrap().percent = Some(14);
+        merge_additional_at(&mut shared, BackendId::Bluetooth, vec![sample].into(), now + Duration::from_secs(710));
+        assert_eq!(shared.devices.len(), 1);
+        assert_eq!(shared.devices["sony-headset"].reading.percent(), Some(14));
+        assert_eq!(shared.devices["sony-headset"].basic_status.as_ref().unwrap().confirmed_at, None);
+    }
+
     fn snapshot(backend: BackendId, key: &str, percent: u8) -> Snapshot {
         Snapshot { target: Target { key: key.into(), name: "Test mouse".into(), family: DeviceFamily::Mouse,
-            backend, address: 1, verified_identity: false, endpoint: crate::backends::Endpoint::Hid(hid::HidInterface {
+            backend, address: 1, verified_identity: false, battery_source: crate::backends::BatterySource::Device, endpoint: crate::backends::Endpoint::Hid(hid::HidInterface {
                 path: key.into(), serial: String::new(), product: "Test mouse".into(),
                 vendor_id: 0, product_id: 0, usage_page: 1, usage: 2,
                 input_len: 20, output_len: 20, feature_len: 0,

@@ -2,6 +2,12 @@
 
 [简体中文](COMPATIBILITY.md)
 
+## Unreleased: Sony MDR Bluetooth headphones
+
+Added two MDR battery protocol generations for system-confirmed connected devices with Sony service/audio identity evidence. WH/WI/MDR headbands and neckbands query a single level; WF/LinkBuds query sides and case. The main UI level is the weaker valid ear, while side/case details remain in diagnostics. Existing device keys/preferences persist and Windows battery remains the fallback.
+
+WH-1000XM5 and WF-1000XM5 have upstream hardware reports. This project's protocol and lifecycle tests do not establish hardware acceptance. XM3/XM4/XM6 and other models require actual services, valid replies and device validation; names do not guarantee support. Queries are limited to once per five minutes, with failure backoff and sample expiry. No ANC, volume, equalizer or firmware settings are changed. See [protocol evidence and limits](PROTOCOLS.en.md#unreleased-sony-mdr-bluetooth-battery).
+
 ## Unreleased: AULA SC580 and Bluetooth corrections
 
 Added read-only battery/charging queries for SC580 receiver `089D:062F` and cable `088D:062E`, restricted to `FF02:0000 / 33/33/0` and validated M137 replies. SC580SE/EVO and DPI/polling-rate writes are excluded. Tests reconstruct public protocol fields; matching-device hardware validation remains pending.
@@ -195,7 +201,7 @@ Logitech supports `0x2202` extended DPI reads and validated scalar writes, with 
 
 ## generic Bluetooth devices
 
-When Windows exposes a valid `DEVPKEY_Bluetooth_Battery` property and the connection is confirmed, the app can display that level for a classic, dual-mode or pure BLE / GATT device without a vendor protocol. A battery shown in Windows Settings does not guarantee this property is accessible. The app sends no query, pairing, audio or settings commands. Device types include mice, keyboards, headsets, speakers and controllers; their names and types remain editable in the app.
+When Windows exposes a valid `DEVPKEY_Bluetooth_Battery` property and the connection is confirmed, the generic path can display that level for a classic, dual-mode or pure BLE / GATT device. A battery shown in Windows Settings does not guarantee this property is accessible. This generic path sends no device commands; Sony's dedicated MDR queries are described above. Device types include mice, keyboards, headsets, speakers and controllers; their names and types remain editable in the app.
 
 Discovery aggregates classic Bluetooth (`BTHENUM`) and BLE / GATT (`BTHLE` / `BTHLEDEVICE`) PnP nodes by normalized 12-hex Bluetooth address and strips system suffixes such as `Hands-Free AG Audio`. Addressless battery service nodes require a unique nonzero Container ID association, without guessing from names. Battery data accepts only complete `BYTE` or `UINT32` values in the `0–100` range. Explicitly disconnected nodes are excluded; connected nodes take priority, with unknown-status nodes as fallback. Conflicts within the selected tier, missing data and invalid values do not create a new reading. Devices absent from classic enumeration require live WinRT `BluetoothLEDevice` / `BluetoothDevice` `ConnectionStatus` or `DEVPKEY_Aep_IsConnected` evidence. Re-reading an unchanged cached value does not renew its measurement time, and charging remains unknown. The system Bluetooth card is merged with vendor and standard HID routes for the same physical device through the PnP Container ID, with a conservative address-and-name fallback for older drivers.
 

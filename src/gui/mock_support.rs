@@ -64,6 +64,7 @@ pub(super) fn mock_basic_snapshot(reading: &crate::device::DeviceReading) -> cra
             endpoint: crate::backends::Endpoint::XInput(0),
             address: 0,
             verified_identity: true,
+            battery_source: crate::backends::BatterySource::Device,
         },
         battery: reading.battery.clone(),
         dpi: crate::device::Dpi {

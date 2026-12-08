@@ -1025,6 +1025,8 @@ fn devnode_name(set: Handle, device: &SpDevInfoData) -> Option<String> {
 
 #[derive(Default)]
 struct PnpGroup {
+    mdr_services: BTreeSet<u128>,
+    sony_vendor: bool,
     batteries: BTreeSet<u8>,
     connected_batteries: BTreeSet<u8>,
     nodes: usize,
@@ -1045,6 +1047,16 @@ struct PnpGroup {
 impl PnpGroup {
     fn selected_batteries(&self) -> &BTreeSet<u8> {
         if self.connected_batteries.is_empty() { &self.batteries } else { &self.connected_batteries }
+    }
+
+    fn mdr_request(&self, address: &str, name: &str, class: u32) -> Option<sony_mdr::Request> {
+        let major = ((class >> 8) & 0x1f) as u8;
+        if major != 0 && major != 4 { return None; }
+        let audio = major == 4 || self.has_audio_service;
+        if self.mdr_services.is_empty() && !(self.sony_vendor && audio) { return None; }
+        let services = sony_mdr::SERVICES.iter().rev().copied()
+            .filter(|s| self.mdr_services.is_empty() || self.mdr_services.contains(s)).collect();
+        Some(sony_mdr::Request { address: parse_address_u64(address)?, services, earbuds: sony_mdr::earbuds(name) })
     }
 }
 
@@ -1086,6 +1098,11 @@ fn group_pnp_nodes(nodes: Vec<PnpNode>) -> PnpScan {
             continue;
         };
         let group = scan.groups.entry(address.to_string()).or_default();
+        if let Some(service) = node.id.strip_prefix("BTHENUM\\{").and_then(|s| s.split_once('}')).map(|(s, _)| s)
+            .filter(|s| s.len() == 36).and_then(|s| u128::from_str_radix(&s.replace('-', ""), 16).ok()) {
+            if sony_mdr::SERVICES.contains(&service) { group.mdr_services.insert(service); }
+            group.sony_vendor |= node.id.contains("_VID&0002054C_");
+        }
         group.nodes += 1;
         group.inherited_nodes += usize::from(node.address.is_none());
         let is_ble_root = node.id.starts_with("BTHLE\\DEV_");
@@ -1240,6 +1257,7 @@ fn target(candidate: &Candidate) -> Target {
         candidate.audio_hint,
     );
     target.verified_identity = true;
+    target.battery_source = BatterySource::Windows;
     target
 }
 
@@ -1307,11 +1325,13 @@ fn render_diagnostics(
             else if levels.is_empty() { "no_valid_battery" }
             else if levels.len() != 1 { "conflicting_battery" }
             else { "connection_unconfirmed" };
-        let row = format!("device={:016x}; nodes={}; container_linked={}; ignored_disconnected={}; invalid_battery={}; levels={:?}; classic={}; winrt={}; pnp={}; result={}\n",
+        let source = snapshots.iter().find(|s| bluetooth_address(&s.target).as_ref() == Some(address))
+            .map_or("none", |s| if s.target.battery_source == BatterySource::SonyMdr { "sony_mdr" } else { "windows" });
+        let row = format!("device={:016x}; nodes={}; container_linked={}; ignored_disconnected={}; invalid_battery={}; levels={:?}; classic={}; winrt={}; pnp={}; result={}; source={}\n",
             crate::diagnostics::anonymous_id(address), group.nodes, group.inherited_nodes,
             group.disconnected_battery_nodes, group.invalid_battery_nodes, levels,
             if classic.contains(address) { "connected" } else { "not_listed" },
-            live_checks.get(address).map_or("not_queried", |v| state(*v)), state(group.pnp_connected), decision);
+            live_checks.get(address).map_or("not_queried", |v| state(*v)), state(group.pnp_connected), decision, source);
         if report.len() + row.len() > 3900 { break; }
         report.push_str(&row); listed += 1;
     }
@@ -1320,19 +1340,30 @@ fn render_diagnostics(
 }
 
 pub fn poll() -> Result<Poll, String> {
-    poll_from_scans(connected_devices(), scan_pnp_groups(), query_ble_live_status)
+    poll_with_hooks(connected_devices(), scan_pnp_groups(), query_ble_live_status, sony_mdr::poll)
 }
 
+#[cfg(test)]
 fn poll_from_scans(
     classic_result: Result<Vec<Candidate>, String>,
     pnp_result: Result<PnpScan, String>,
+    live_status: impl FnMut(&str, &PnpGroup) -> Option<bool>,
+) -> Result<Poll, String> {
+    poll_with_hooks(classic_result, pnp_result, live_status, |_| HashMap::new())
+}
+
+fn poll_with_hooks(
+    classic_result: Result<Vec<Candidate>, String>,
+    pnp_result: Result<PnpScan, String>,
     mut live_status: impl FnMut(&str, &PnpGroup) -> Option<bool>,
+    mut mdr_poll: impl FnMut(&[sony_mdr::Request]) -> HashMap<u64, sony_mdr::Outcome>,
 ) -> Result<Poll, String> {
     let classic_ok = classic_result.is_ok();
     let (mut connected, scan) = match (classic_result, pnp_result) {
         (Ok(classic), Ok(pnp)) => (classic, pnp),
         (Err(_), Ok(pnp)) => (Vec::new(), pnp),
         (_, Err(error)) => {
+            mdr_poll(&[]);
             save_diagnostic_report(failed_scan_diagnostics(classic_ok));
             return Err(error);
         }
@@ -1364,7 +1395,8 @@ fn poll_from_scans(
     // 合并纯 BLE / GATT 在线设备（仅保留通过 WinRT 或 DEVPKEY_Aep_IsConnected 证实在线的节点）。
     let mut known: BTreeSet<String> = connected.iter().map(|d| d.address.clone()).collect();
     for (address, group) in pnp_groups {
-        if known.contains(address) || !batteries.contains_key(address) {
+        let name = group.root_name.clone().or_else(|| group.battery_name.clone()).unwrap_or_else(|| "Bluetooth Device".into());
+        if known.contains(address) || (!batteries.contains_key(address) && group.mdr_request(address, &name, group.class_of_device).is_none()) {
             continue;
         }
         let winrt_conn = live_status(address, group);
@@ -1372,11 +1404,6 @@ fn poll_from_scans(
         if !is_live_ble_connected(winrt_conn, None, group.pnp_connected) {
             continue;
         }
-        let name = group
-            .root_name
-            .clone()
-            .or_else(|| group.battery_name.clone())
-            .unwrap_or_else(|| "Bluetooth Device".into());
         known.insert(address.clone());
         connected.push(Candidate {
             address: address.clone(),
@@ -1387,6 +1414,10 @@ fn poll_from_scans(
     }
     connected.sort_by(|a, b| a.address.cmp(&b.address));
 
+    let requests: Vec<_> = connected.iter().filter_map(|device| pnp_groups.get(&device.address)?
+        .mdr_request(&device.address, &device.name, device.class_of_device)).collect();
+    let mdr = mdr_poll(&requests);
+
     let now = Instant::now();
     let connected_addresses: BTreeSet<String> =
         connected.iter().map(|device| device.address.clone()).collect();
@@ -1394,30 +1425,43 @@ fn poll_from_scans(
     let mut present = BTreeSet::new();
     let mut snapshots = Vec::new();
     for device in connected {
-        let target = target(&device);
+        let mut target = target(&device);
         present.insert(target.channel_key());
-        let Some(level) = batteries.get(&device.address).copied() else {
-            continue;
-        };
-        snapshots.push(Snapshot {
-            target,
-            battery: Some(Battery {
+        let fresh_mdr = parse_address_u64(&device.address).and_then(|address| mdr.get(&address))
+            .and_then(|outcome| outcome.sample.as_ref())
+            .filter(|sample| now.saturating_duration_since(sample.measured_at) < sony_mdr::SAMPLE_LIFETIME);
+        let (battery, battery_at) = if let Some(sample) = fresh_mdr {
+            target.battery_source = BatterySource::SonyMdr;
+            (sample.battery(), Some(sample.measured_at))
+        } else if let Some(level) = batteries.get(&device.address).copied() {
+            (Battery {
                 percent: Some(level),
                 estimated_percent: None,
                 charging: None,
                 voltage_mv: None,
                 approximate: false,
                 level: None,
-            }),
+            }, battery_times.get(&device.address).copied())
+        } else { continue; };
+        snapshots.push(Snapshot {
+            target,
+            battery: Some(battery),
             dpi: Dpi::default(),
             polling_rate: Default::default(),
             sensor_mode: Default::default(),
             connected: true,
-            battery_at: battery_times.get(&device.address).copied(),
+            battery_at,
             battery_unavailable: false,
         });
     }
-    save_diagnostic_report(render_diagnostics(&scan, classic_ok, &classic, &live_checks, &snapshots));
+    let mut report = render_diagnostics(&scan, classic_ok, &classic, &live_checks, &snapshots);
+    // Keep the entire Bluetooth attachment bounded, including per-ear diagnostics.
+    for (address, outcome) in &mdr {
+        let row = format!("sony_mdr device={:016x}; {}\n", crate::diagnostics::anonymous_id(&format!("{address:012X}")), outcome.detail());
+        if report.len() + row.len() > 4096 { break; }
+        report.push_str(&row);
+    }
+    save_diagnostic_report(report);
     Ok(Poll {
         snapshots,
         present_channels: Some(present),
@@ -1433,6 +1477,70 @@ mod tests {
         PnpNode { id: format!("BTHENUM\\DEV_{address}"), address: Some(address.into()),
             container: Some(container.into()), connected: None, class_of_device: 0x400,
             name: Some("Private headphone name".into()), battery: None, has_battery_property: false }
+    }
+
+    fn sony_service(address: &str, container: &str) -> PnpNode {
+        let mut node = root(address, container);
+        node.id = format!("BTHENUM\\{{956C7B26-D49A-4BA8-B03F-B17D393CB6E2}}_VID&0002054C_PID&0D58\\8&x&0&{address}_C00000000");
+        node.name = Some("WH-1000XM5".into());
+        node
+    }
+
+    #[test]
+    fn sony_admission_needs_service_or_sony_audio_evidence_never_just_a_name() {
+        let address = "AABB12340001";
+        let scan = group_pnp_nodes(vec![sony_service(address, "one")]);
+        let group = &scan.groups[address];
+        let request = group.mdr_request(address, "WF-1000XM5", 0x400).unwrap();
+        assert_eq!(request.services, [sony_mdr::SERVICES[1]]); assert!(request.earbuds);
+        assert!(group.mdr_request(address, "WH-1000XM5", 0x500).is_none());
+        assert!(PnpGroup::default().mdr_request(address, "WH-1000XM6", 0x400).is_none());
+        let mut vendor = sony_service(address, "one");
+        vendor.id = vendor.id.replace("956C7B26-D49A-4BA8-B03F-B17D393CB6E2", "0000110B-0000-1000-8000-00805F9B34FB");
+        let scan = group_pnp_nodes(vec![vendor]);
+        assert_eq!(scan.groups[address].mdr_request(address, "WH-1000XM6", 0x400).unwrap().services.len(), 2);
+        assert_eq!(address_from_id(&sony_service(address, "one").id).as_deref(), Some(address));
+    }
+
+    #[test]
+    fn sony_without_windows_battery_enters_poll_and_keeps_existing_identity() {
+        let address = "AABB12340001";
+        let scan = group_pnp_nodes(vec![root(address, "one"), sony_service(address, "one")]);
+        let now = Instant::now();
+        let result = poll_with_hooks(Ok(vec![]), Ok(scan), |_, _| Some(true), |requests| {
+            assert_eq!(requests.len(), 1);
+            HashMap::from([(requests[0].address, sony_mdr::Outcome { sample: Some(sony_mdr::sample_for_test(15, now)), status: "sample" })])
+        }).unwrap();
+        let s = &result.snapshots[0];
+        assert_eq!(s.target.battery_source, BatterySource::SonyMdr);
+        assert_eq!(s.battery.as_ref().unwrap().percent, Some(15));
+        assert_eq!(s.battery_at, Some(now));
+        let generic = target(&Candidate { address: address.into(), name: s.target.name.clone(), class_of_device: 0x400, audio_hint: true });
+        assert_eq!(s.target.key, generic.key);
+        assert_eq!(s.target.channel_key(), generic.channel_key());
+    }
+
+    #[test]
+    fn sony_query_failure_or_expiration_falls_back_and_offline_never_queries() {
+        let address = "AABB12340001";
+        for stale in [false, true] {
+            let scan = group_pnp_nodes(vec![root(address, "one"), sony_service(address, "one"), service("one", 80, None)]);
+            let result = poll_with_hooks(Ok(vec![]), Ok(scan), |_, _| Some(true), |requests| {
+                assert_eq!(requests.len(), 1);
+                HashMap::from([(requests[0].address, sony_mdr::Outcome {
+                    sample: stale.then(|| sony_mdr::sample_for_test(15, Instant::now()-sony_mdr::SAMPLE_LIFETIME-Duration::from_secs(1))),
+                    status: "no_reply_backoff" })])
+            }).unwrap();
+            assert_eq!(result.snapshots[0].target.battery_source, BatterySource::Windows);
+            assert_eq!(result.snapshots[0].battery.as_ref().unwrap().percent, Some(80));
+        }
+        for state in [Some(false), None] {
+            let scan = group_pnp_nodes(vec![root(address, "one"), sony_service(address, "one")]);
+            let result = poll_with_hooks(Ok(vec![]), Ok(scan), |_, _| state, |requests| {
+                assert!(requests.is_empty()); HashMap::new()
+            }).unwrap();
+            assert!(result.snapshots.is_empty());
+        }
     }
 
     fn service(container: &str, percent: u8, connected: Option<bool>) -> PnpNode {

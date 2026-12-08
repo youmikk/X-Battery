@@ -1,5 +1,11 @@
 # Third-party notices
 
+## Sony MDR protocol references
+
+Wireless-Device-Battery-Monitor (BatteryHub), https://github.com/ferloom/Wireless-Device-Battery-Monitor, revision `829aaf2f84895d19dd862cbfea503090c57c4fd7`, GPL-3.0-or-later: `src/drivers/sony_mdr.rs`, `bt_link.rs`. Protocol facts include two service UUIDs, battery-only framing/queries, per-device scheduling, upstream WH-1000XM5 PR #868 by GooDAnDReaDY and the WF-1000XM5 report in `2b5ed56`. Upstream credits original C++ BatteryHub, Gadgetbridge, Sony Tray and SonyHeadphonesClient.
+
+SonyHeadphonesClient / libmdr, https://github.com/mos9527/SonyHeadphonesClient at `6d6296ad48e02d58a9d1eb65a6f546a3a8069824`, MIT: `libmdr/include/mdr/Generated/ProtocolV2T1.hpp` and `libmdr/src/HeadphonesV2.cpp` corroborate charge enums, power inquiries and full threshold response layouts. Our Rust socket transport, frame parser, worker cache and integration are independently implemented from protocol facts. The complete public WH-1000XM5 15% frame is a replay fixture; other cases are synthetic. No hardware-compatibility claim is inferred solely from tests.
+
 ## AULA SC580 protocol references
 
 Wireless-Device-Battery-Monitor (BatteryHub), https://github.com/ferloom/Wireless-Device-Battery-Monitor, revision `7f78da506cb7bb12904d1a8e988191854e781ede`, GPL-3.0-or-later, `src/drivers/aula_sc580.rs`; upstream credits noonomyen's SC580 research.
