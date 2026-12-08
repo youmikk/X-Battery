@@ -2,6 +2,12 @@
 
 [简体中文](COMPATIBILITY.md)
 
+## Unreleased: AULA SC580 and Bluetooth corrections
+
+Added read-only battery/charging queries for SC580 receiver `089D:062F` and cable `088D:062E`, restricted to `FF02:0000 / 33/33/0` and validated M137 replies. SC580SE/EVO and DPI/polling-rate writes are excluded. Tests reconstruct public protocol fields; matching-device hardware validation remains pending.
+
+Bluetooth now associates addressless battery subnodes through unique containers and excludes explicitly disconnected stale values. Feedback includes anonymous diagnostic reasons. WH-1000XM6 still requires a user retest; Windows Settings displaying a battery does not prove the same property is available to this reader. See [protocol and validation limits](PROTOCOLS.en.md#unreleased-issues-36--37).
+
 Upstream records, validation limits and admission criteria are in [Adaptation evidence and validation](PROTOCOLS.en.md#adaptation-evidence-and-validation). Implementation, synthetic tests, upstream hardware observations and this project's hardware validation are distinct evidence levels.
 
 ## Unreleased: NuPhy, Rainy75 V2, Endgame Gear and further MCHOSE paths
@@ -189,9 +195,9 @@ Logitech supports `0x2202` extended DPI reads and validated scalar writes, with 
 
 ## generic Bluetooth devices
 
-When Windows already exposes a battery level for a connected classic, dual-mode or pure BLE / GATT Bluetooth device, the app can display it without a vendor protocol. It does not send query, pairing, audio or settings commands. This applies to mice, keyboards, headsets, speakers and controllers that Windows has identified, and their names and device types remain editable in the app.
+When Windows exposes a valid `DEVPKEY_Bluetooth_Battery` property and the connection is confirmed, the app can display that level for a classic, dual-mode or pure BLE / GATT device without a vendor protocol. A battery shown in Windows Settings does not guarantee this property is accessible. The app sends no query, pairing, audio or settings commands. Device types include mice, keyboards, headsets, speakers and controllers; their names and types remain editable in the app.
 
-Discovery aggregates classic Bluetooth (`BTHENUM`) and BLE / GATT (`BTHLE` / `BTHLEDEVICE`) PnP nodes by normalized 12-hex Bluetooth address and strips system suffixes such as `Hands-Free AG Audio`. Battery data comes from Windows `DEVPKEY_Bluetooth_Battery` and is accepted only for complete `BYTE` or `UINT32` values in the `0–100` range. Conflicting values across nodes for one address, missing data, invalid values and disconnected devices do not create a new reading. Pure BLE / GATT nodes are verified for live connection via WinRT `BluetoothLEDevice` / `BluetoothDevice` `ConnectionStatus` and `DEVPKEY_Aep_IsConnected` so stale disconnected caches are filtered out. Re-reading an unchanged cached value does not renew its measurement time, and charging remains unknown. The system Bluetooth card is merged with vendor and standard HID routes for the same physical device through the PnP Container ID, with a conservative address-and-name fallback for older drivers.
+Discovery aggregates classic Bluetooth (`BTHENUM`) and BLE / GATT (`BTHLE` / `BTHLEDEVICE`) PnP nodes by normalized 12-hex Bluetooth address and strips system suffixes such as `Hands-Free AG Audio`. Addressless battery service nodes require a unique nonzero Container ID association, without guessing from names. Battery data accepts only complete `BYTE` or `UINT32` values in the `0–100` range. Explicitly disconnected nodes are excluded; connected nodes take priority, with unknown-status nodes as fallback. Conflicts within the selected tier, missing data and invalid values do not create a new reading. Devices absent from classic enumeration require live WinRT `BluetoothLEDevice` / `BluetoothDevice` `ConnectionStatus` or `DEVPKEY_Aep_IsConnected` evidence. Re-reading an unchanged cached value does not renew its measurement time, and charging remains unknown. The system Bluetooth card is merged with vendor and standard HID routes for the same physical device through the PnP Container ID, with a conservative address-and-name fallback for older drivers.
 
 The background query interval is 30 seconds, and valid samples expire after 120 seconds. Sleep caching, wake recovery and diverse BLE firmware behavior continue to be validated on hardware.
 

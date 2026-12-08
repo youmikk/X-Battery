@@ -276,6 +276,7 @@ pub fn collect_probe() -> Result<String, String> {
             super::backends::BackendId::G3m => &super::backends::g3m::G3m,
             super::backends::BackendId::AjazzAk980 => &super::backends::ajazz_ak980::AjazzAk980,
             super::backends::BackendId::VeekosShine60 => &super::backends::veekos::VeekosShine60,
+            super::backends::BackendId::AulaSc580 => &super::backends::aula_sc580::AulaSc580,
             super::backends::BackendId::Aula => &super::backends::aula::Aula,
             super::backends::BackendId::AulaHfd => &super::backends::aula_hfd::AulaHfd,
             super::backends::BackendId::AulaHfdMechanical => &super::backends::aula_hfd_mechanical::AulaHfdMechanical,
@@ -455,7 +456,10 @@ mod tests {
 
     #[test]
     fn report_budget_preserves_inventory_and_marks_truncated_history() {
-        let inventory = format!("HID interface inventory\n{}", "VID/PID=24AE:1415\n".repeat(500));
+        let mut inventory = "HID interface inventory\n".to_string();
+        inventory.extend(std::iter::repeat_n('x', 10 * 1024 - inventory.len()));
+        inventory.push_str("\nBluetooth battery diagnostics\n");
+        inventory.extend(std::iter::repeat_n('y', 14 * 1024 + 1 - inventory.len()));
         let summary = "battery state change\n".repeat(1500);
         let report = with_inventory(&summary, &inventory);
         assert!(report.len() <= 20 * 1024);

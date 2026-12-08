@@ -2,6 +2,26 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+## Unreleased: issues #36 / #37
+
+### AULA SC580
+
+Protocol references: BatteryHub `7f78da506cb7bb12904d1a8e988191854e781ede`, `src/drivers/aula_sc580.rs`, and the original [noonomyen/aula-sc580-cli protocol document](https://github.com/noonomyen/aula-sc580-cli/blob/4820c99b38b1a1288784842b64fcd4a59f09db9d/PROTOCOL.md). The Rust adapter is independently implemented from protocol facts, without copying the original implementation.
+
+- Receiver `089D:062F`, cable `088D:062E`; only `FF02:0000 / 33/33/0` with descriptor-proven sole bidirectional unnumbered Report 0 and an unambiguous management collection. Separate from EWEADN S9's `FF01:0010 / M156`; SC580SE/EVO are excluded.
+- Sends only `00 30 00 01 00 ...` device-info queries. After removing the Windows zero report slot, require exactly 32 bytes, header `30 00 01 0B`, identity `M137`, online byte14 = 1, and byte31 = the wrapping sum of bytes4..30. Byte13 is 0–100%; byte12 is 0 discharging, 1 charging or 2 full. Full does not overwrite the percentage.
+- Name becomes SC580 only after identity validation. Every read rechecks the interface and descriptor; physical instances remain separate. Polling is capped at 60 seconds and samples expire after 120 seconds. Sleep, offline and invalid replies do not renew samples. No DPI, polling-rate or firmware writes.
+
+The original project reports a wireless 72% trace and wired queries. Our tests reconstruct the documented prefix and checksum with zero padding; omitted source bytes are not represented as a complete capture. Matching-device hardware, sleep/wake and vendor-software coexistence remain unverified here.
+
+### Bluetooth battery subnodes
+
+Battery-bearing service/audio nodes without their own Bluetooth address are associated only when their valid nonzero Container ID uniquely identifies one address from recognized Bluetooth nodes. Missing, invalid and ambiguous containers do not borrow another device's battery; names are not association keys.
+
+Explicitly disconnected nodes are excluded. Connected battery nodes take priority over nodes with unknown status; conflicts within the selected tier remain unknown. Final connection checks still require classic Bluetooth, WinRT or PnP evidence. Unchanged cached levels retain their original measurement time. Feedback appends the last background poll's anonymous report, capped at 4096 bytes, with node counts, container links, ignored/invalid values, levels and skip reasons. It contains no names, MACs, container GUIDs, instance paths or raw errors, and opening feedback starts no additional query.
+
+Issue #36 contains a HID inventory only, so the exact WH-1000XM6 failure remains unconfirmed. These generic fixes and synthetic regressions do not establish XM6 hardware acceptance. No Sony MDR private transport was added.
+
 ## Unreleased: further BatteryHub protocol integration
 
 ### Issue #30 / #34 / #35 additions

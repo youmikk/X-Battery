@@ -1,5 +1,11 @@
 # Third-party notices
 
+## AULA SC580 protocol references
+
+Wireless-Device-Battery-Monitor (BatteryHub), https://github.com/ferloom/Wireless-Device-Battery-Monitor, revision `7f78da506cb7bb12904d1a8e988191854e781ede`, GPL-3.0-or-later, `src/drivers/aula_sc580.rs`; upstream credits noonomyen's SC580 research.
+
+Original protocol documentation: https://github.com/noonomyen/aula-sc580-cli/blob/4820c99b38b1a1288784842b64fcd4a59f09db9d/PROTOCOL.md. The repository did not declare a license in the reviewed metadata. Only protocol facts and the documented trace prefix/checksum inform our independent Rust adapter and reconstructed tests; no implementation code is copied. The public trace omits padding, and our reconstruction is not a full raw capture or this project's hardware acceptance.
+
 ## Current issue protocol corrections
 
 Wireless-Device-Battery-Monitor (BatteryHub), revision `7f78da506cb7bb12904d1a8e988191854e781ede`, GPL-3.0-or-later: `sonix.rs`, `logitech.rs`, `mchose_glw.rs` provide MAX102 admission/query, HID++ voltage and GLW function-config protocol references. Upstream credits the original C++ BatteryHub, SONiX community tools, MCHOSE's M HUB protocol and Solaar.

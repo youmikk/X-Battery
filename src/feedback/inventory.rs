@@ -27,7 +27,10 @@ pub fn collect_for_devices(devices: &[super::Candidate]) -> DeviceInventory {
         .map_err(|reason| CollectionFailure::new(Stage::Load, &reason))
         .and_then(|api| crate::hid::enumerate_all_grouped_report(&api)
             .map_err(|reason| CollectionFailure::new(Stage::Enumeration, &reason)));
-    inventory_for_devices(collected_at, result, devices, crate::diagnostics::anonymous_id)
+    let mut inventory = inventory_for_devices(collected_at, result, devices, crate::diagnostics::anonymous_id);
+    inventory.report.push('\n');
+    inventory.report.push_str(&crate::backends::bluetooth::diagnostic_report());
+    inventory
 }
 
 fn inventory_for_devices(
