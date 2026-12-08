@@ -38,12 +38,13 @@ Battery reads only; no new DPI or polling-rate writes. NuPhy wireless variants, 
 | BY `41E4:2001` | FF02:0002 bidirectional 20-byte Report 13 | Exact products and recognized model codes retained; FF04 feature mailbox excluded. K99 V2P feedback still requires actual IDs/replies |
 | 4D `3837:101C/102C/102D/4028` | Three receiver IDs and 4028 cable on the existing read-only protocol | FF01:0001, per-report 4D/64 proof; existing descriptor exceptions are not widened |
 | G3 V2 / Pro `3837:4245/418C` | Receiver/cable battery and known charge states | FF01:0010, unnumbered 65-byte Windows input/output; cable does not imply charging |
-| First A5 Pro / Pro Max `2023:F013/F015/F018/F017/F019` | Receiver/cable battery | FFFF, Feature 0/65; AX5 `2023:F024` excluded |
+| First A5 Pro / Pro Max `2023:F013/F015/F018/F017/F019` | Receiver/cable battery | FFFF, Feature 0/65 |
+| AX5 2.4G `2023:F024` (#29) | Existing first-generation A5 battery query with the original AX5 product name | Exact `MCHOSE AX5 2.4G`, `MI_02 / FFFF:0000 / 0/0/65`, descriptor-proven Feature 0/65; no other AX5 identities added |
 | Realtek `3837:1001/100A/1012`, A5 V2 `41E4:1101/1102` | Inverted Feature status | FF01:0001, proven 12/65 or 11/21 reports, payload identity checked |
 | A5 Ultra / G3 Mouse 8K `0BDA:4762` | Exact-name Feature 11 battery | Only A5 Ultra, MCHOSE A5 Ultra or g3 mouse 8k; no broad Realtek matching |
 | First A5 Ultra `3837:100C` | Distinct payload identity on the shared A5 V2 PID | Exact product A5 Ultra only; A5 V2 retains notification gating |
 
-New G3/Feature paths default to 60-second background polling and a 120-second sample lifetime. Added mouse paths are battery-only with independent receiver instances. Matching-device hardware acceptance remains pending. K99 V3 now reads the corrected field but still needs confirmation; AX5 F024 lacks protocol evidence.
+New G3/Feature paths default to 60-second background polling and a 120-second sample lifetime. Added mouse paths are battery-only with independent receiver instances. Matching-device hardware acceptance remains pending. K99 V3 now reads the corrected field but still needs confirmation. AX5 F024 is integrated using public implementations, but no successful battery capture for this exact device was found; see [protocol evidence and limits](PROTOCOLS.en.md#unreleased-issue-29-mchose-ax5).
 
 ## Additional receiver battery adapters
 

@@ -16,9 +16,31 @@ pub(super) fn first_a5_ultra(i: &HidInterface) -> bool {
     i.vendor_id == 0x3837 && i.product_id == 0x100c && i.product.trim().eq_ignore_ascii_case("a5 ultra")
 }
 
+// Issue #29's AX5 receiver uses the old A5 command on one Feature-only
+// collection. Other AX5 identities (including 0BDA:4762) are different paths.
+fn ax5_receiver(i: &HidInterface) -> bool {
+    if (i.vendor_id, i.product_id, i.usage_page, i.usage) != (0x2023, 0xf024, 0xffff, 0)
+        || (i.input_len, i.output_len, i.feature_len) != (0, 0, 65)
+        || !i.product.trim().eq_ignore_ascii_case("MCHOSE AX5 2.4G") {
+        return false;
+    }
+    let path = i.path.to_ascii_lowercase();
+    let parts: Vec<_> = path.split('#').collect();
+    if parts.len() != 4 || parts[0] != r"\\?\hid" || parts[2].is_empty() || parts[3].is_empty()
+        || path.contains('\0') || parts[1].contains('\\') || parts[2].contains('\\') {
+        return false;
+    }
+    // Match hardware fields, not an MI substring in an instance or class name.
+    [("vid_", "vid_2023"), ("pid_", "pid_f024"), ("mi_", "mi_02")].into_iter().all(|(prefix, expected)| {
+        let mut fields = parts[1].split('&').filter(|field| field.starts_with(prefix));
+        fields.next() == Some(expected) && fields.next().is_none()
+    })
+}
+
 fn protocol(i: &HidInterface) -> Option<Protocol> {
     match (i.vendor_id, i.product_id) {
         (0x2023, 0xf013 | 0xf015 | 0xf018 | 0xf017 | 0xf019) if i.usage_page == 0xffff => Some(Protocol::LegacyA5),
+        _ if ax5_receiver(i) => Some(Protocol::LegacyA5),
         _ if i.usage_page != 0xff01 || i.usage != 1 => None,
         (0x3837, 0x1001 | 0x100a | 0x1012) => Some(Protocol::Realtek),
         (0x41e4, 0x1101 | 0x1102) => Some(Protocol::A5V2),
@@ -58,6 +80,7 @@ fn target(i: &HidInterface) -> Target {
     let mut t = Target::new(BackendId::MchoseReadonly, i, 0);
     t.family = DeviceFamily::Mouse;
     t.name = match protocol(i) {
+        Some(Protocol::LegacyA5) if i.product_id == 0xf024 => i.product.trim().into(),
         Some(Protocol::LegacyA5) => "MCHOSE A5 Pro / Pro Max".into(),
         Some(Protocol::A5V2) => "MCHOSE A5 V2 Ultra".into(),
         _ if !i.product.trim().is_empty() => i.product.trim().into(),
@@ -204,6 +227,112 @@ mod tests {
         frame[10] = !9; frame[11] = !level; frame[12] = !charge; frame
     }
 
+    fn ax5(instance: &str) -> HidInterface {
+        let mut i = interface(0x2023, 0xf024, "MCHOSE AX5 2.4G", instance);
+        i.usage = 0;
+        i
+    }
+
+    // Reconstructed protocol fields, not an AX5 hardware capture.
+    fn a5_reply(level: u8, charge: u8) -> Vec<u8> {
+        let mut frame = vec![0; 65];
+        frame[1] = 0xa1; frame[6] = 0x83; frame[7] = charge; frame[8] = level;
+        frame
+    }
+
+    #[test]
+    fn ax5_selects_only_the_reported_feature_collection_and_preserves_its_name() {
+        let control = ax5("one");
+        // The seven collections reported in issue #29, including two other
+        // vendor input collections that must never receive the Feature query.
+        let shapes = [(1, 2, 9, 0, 0), (0x0c, 1, 3, 0, 0), (1, 0x80, 2, 0, 0),
+            (1, 6, 9, 2, 0), (0xffa0, 1, 9, 0, 0), (0xffff, 1, 9, 0, 0), (0xffff, 0, 0, 0, 65)];
+        let interfaces: Vec<_> = shapes.into_iter().enumerate().map(|(n, (page, usage, input, output, feature))| {
+            let mut i = control.clone();
+            i.path = format!(r"\\?\hid#vid_2023&pid_f024&mi_02&col{:02x}#8&one&{:04x}#{{hid}}", n + 1, n);
+            i.usage_page = page; i.usage = usage;
+            i.input_len = input; i.output_len = output; i.feature_len = feature;
+            i
+        }).collect();
+        let selected = candidates(&interfaces);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].path, interfaces[6].path);
+        assert_eq!(protocol(&interfaces[6]), Some(Protocol::LegacyA5));
+        assert_eq!(target(&interfaces[6]).name, "MCHOSE AX5 2.4G");
+        assert_eq!(target(&interfaces[6]).family, DeviceFamily::Mouse);
+        let mut normalized = control;
+        normalized.product = "  mchose ax5 2.4g  ".into();
+        normalized.path = normalized.path.to_ascii_uppercase();
+        assert!(ax5_receiver(&normalized));
+        assert_eq!(target(&normalized).name, "mchose ax5 2.4g");
+    }
+
+    #[test]
+    fn ax5_rejects_unconfirmed_names_interfaces_and_report_shapes() {
+        let valid = ax5("one");
+        let mut rejected = Vec::new();
+        for name in ["", "AX5", "MCHOSE AX5 Pro", "MCHOSE AX5 2.4G Bootloader", "MCHOSE A5 2.4G"] {
+            let mut i = valid.clone(); i.product = name.into(); rejected.push(i);
+        }
+        for (vid, pid) in [(0x2023, 0xf023), (0x2023, 0xf025), (0x2023, 0xf026), (0x0bda, 0x4762)] {
+            let mut i = valid.clone(); i.vendor_id = vid; i.product_id = pid; rejected.push(i);
+        }
+        for (page, usage, input, output, feature) in [(1, 0, 0, 0, 65), (0xffff, 1, 0, 0, 65),
+            (0xffff, 0, 9, 0, 65), (0xffff, 0, 0, 2, 65), (0xffff, 0, 0, 0, 64), (0xffff, 0, 0, 0, 66)] {
+            let mut i = valid.clone(); i.usage_page = page; i.usage = usage;
+            i.input_len = input; i.output_len = output; i.feature_len = feature; rejected.push(i);
+        }
+        for (from, to) in [("&mi_02", ""), ("mi_02", "mi_01"), ("mi_02", "mi_020"),
+            ("mi_02", "mi_02&mi_01"), ("mi_02", "mi_02&mi_02"),
+            ("pid_f024", "pid_f025"), ("pid_f024", "pid_f024&pid_f024"),
+            ("vid_2023", "vid_2023&vid_0000"), ("mi_02&col01#8&one", "col01#8&mi_02"),
+            ("#8&one&0001#", "##"), ("#{hid}", "#"), ("#{hid}", "#{hid}#extra"),
+            ("#8&one", "#8&one\0"), ("hid#", "usb#")] {
+            let mut i = valid.clone(); i.path = i.path.replace(from, to); rejected.push(i);
+        }
+        for i in rejected {
+            assert!(!control(&i), "unexpected AX5 admission: {i:?}");
+            assert!(read_with(&target(&i), &[(0, 65)], |_, _, _| panic!("unconfirmed AX5 query")).is_err());
+        }
+    }
+
+    #[test]
+    fn ax5_keeps_receivers_separate_and_blocks_ambiguous_sibling_collections() {
+        let first = ax5("one");
+        let second = ax5("two");
+        assert_eq!(candidates(&[first.clone(), second.clone()]).len(), 2);
+        assert_ne!(target(&first).key, target(&second).key);
+        let mut duplicate = first.clone();
+        duplicate.path = duplicate.path.replace("col01", "col02").replace("&0001#", "&0002#");
+        // Even an ineligible sibling must prevent false uniqueness.
+        duplicate.product = "Other".into(); duplicate.feature_len = 64;
+        let interfaces = [first, duplicate, second];
+        let selected = candidates(&interfaces);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].path, interfaces[2].path);
+    }
+
+    #[test]
+    fn ax5_requires_report_zero_proof_and_exposes_only_battery() {
+        let i = ax5("one");
+        let t = target(&i);
+        for proof in [vec![], vec![(0, 64)], vec![(1, 65)], vec![(0x11, 21), (0x12, 65)]] {
+            assert!(read_with(&t, &proof, |_, _, _| panic!("unproved AX5 report")).is_err());
+        }
+        let mut asked = Vec::new();
+        let sample = read_with(&t, &[(0, 65), (0x11, 21), (0x12, 65)], |p, id, len| {
+            asked.push((p, id, len)); battery(p, id, &a5_reply(64, 1))
+        }).unwrap();
+        assert_eq!(asked, [(Protocol::LegacyA5, 0, 65)]);
+        assert_eq!(sample.target.key, t.key);
+        assert_eq!(sample.target.name, "MCHOSE AX5 2.4G");
+        assert!(sample.target.verified_identity && sample.connected && sample.battery_at.is_some());
+        let value = sample.battery.unwrap();
+        assert_eq!((value.percent, value.charging), (Some(64), Some(true)));
+        assert!(!sample.dpi.writable && !sample.polling_rate.writable);
+        assert!(read_with(&t, &[(0, 65)], |_, _, _| None).is_err());
+    }
+
     #[test]
     fn feature_admission_keeps_shared_ids_and_existing_control_backends_disjoint() {
         for (vid, pid, name, expected) in [(0x2023, 0xf013, "", Protocol::LegacyA5),
@@ -297,6 +426,43 @@ mod tests {
             self.replies.pop_front().ok_or_else(|| "timeout".into())
         }
         fn pause(&mut self, duration: Duration) { self.now += duration; }
+    }
+
+    #[test]
+    fn ax5_retries_only_the_battery_query_and_rejects_failed_or_late_reads() {
+        let p = protocol(&ax5("one")).unwrap();
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(1800);
+        let mut expected = vec![0; 65];
+        expected[..7].copy_from_slice(&[0, 0, 0, 2, 2, 0, 0x83]);
+        let valid = a5_reply(64, 1);
+        let mut io = Mock { now: start, operations: Vec::new(),
+            replies: VecDeque::from([expected.clone(), valid.clone()]), slow: false };
+        let result = read_with(&target(&ax5("one")), &[(0, 65)], |p, id, len|
+            query_with(p, id, len, deadline, &mut io)).unwrap();
+        assert_eq!(result.battery.unwrap().percent, Some(64));
+        assert_eq!(io.operations, vec![expected.clone(); 2]);
+        assert_eq!(io.now.duration_since(start), Duration::from_millis(68));
+        io.operations.clear();
+        assert!(query_with(p, 0, 65, deadline, &mut io).is_none());
+        assert_eq!(io.operations, vec![expected.clone(); 3]);
+        io.operations.clear(); io.now = start; io.slow = true; io.replies.push_back(valid.clone());
+        assert!(query_with(p, 0, 65, deadline, &mut io).is_none());
+        assert_eq!(io.operations, [expected]);
+        io.operations.clear();
+        assert!(query_with(p, 0, 65, start, &mut io).is_none());
+        assert!(io.operations.is_empty());
+        for (index, value) in [(1, 0xa3), (5, 1), (6, 0x82), (8, 0), (8, 101), (8, 255)] {
+            let mut invalid = valid.clone(); invalid[index] = value;
+            assert!(battery(p, 0, &invalid).is_none());
+        }
+        for length in 0..9 { assert!(battery(p, 0, &valid[..length]).is_none()); }
+        let mut oversized = valid.clone(); oversized.push(0);
+        assert!(battery(p, 0, &oversized).is_none());
+        assert!(battery(p, 1, &valid).is_none());
+        for state in [2, 3, 255] {
+            assert_eq!(battery(p, 0, &a5_reply(64, state)).unwrap().charging, None);
+        }
     }
 
     #[test]

@@ -1,5 +1,11 @@
 # Third-party notices
 
+## MCHOSE AX5 issue #29 protocol references
+
+Klegus/mchose-macos, https://github.com/Klegus/mchose-macos at `7fd17a6664c59053de75facee3ee2fce7d631eea`, MIT: `README.md` and `mchose_config.py` document the DriverCore.exe Ver2066 device table, `2023:F024`, interface 2, Feature0/65 transport and A1 success marker. Its hardware validation covers A5 Pro + 4K; AX5 testing is listed as pending.
+
+Mightling/vigil-watt, https://github.com/Mightling/vigil-watt at `81660ffd7dd6a1bce3d70732108b21c430ebd7c2`, MIT: `src/VigilWatt.Core/Plugins/Mchose/MchoseMouseCodec.cs` documents the A5/AX5 IDs, battery query `00 00 00 02 02 00 83`, and charge/percentage at Windows-frame bytes 7/8. These protocol facts inform our independent extension of the existing Rust battery reader; no C# or Python implementation is copied. Admission uses issue #29's exact product/interface shape rather than importing upstream's broader device or bootloader table. Synthetic tests do not establish AX5 hardware acceptance; see docs/PROTOCOLS.md for evidence and limits.
+
 ## MCHOSE V9 PRO issue #25 protocol correction
 
 Wireless-Device-Battery-Monitor (BatteryHub), https://github.com/ferloom/Wireless-Device-Battery-Monitor at `9aee18ba1a8e4c7d50720ba4a2ddef08e10cf055`, GPL-3.0-or-later, `src/drivers/mchose_v9.rs`: read-only Output `55 65 01`, FF90-first collection fallback, bounded retries, charge/full/offline states. HaloBattery, https://github.com/HeyOkay/HaloBattery at `bd54c9af4e37b6edba99f594df82996d13da7703`, MIT, `providers/mchose_v9.py` and PR #248 report real V9 PRO levels rising from 20% to 60% while charging with status `00`. Both credit JoaoKSS/MCHOSE_v9_PRO_Controller, `mchose_qt.py`, revision `79724bf9c9f4405bbf08d5522f6006f5a044b257`.
