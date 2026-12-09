@@ -202,6 +202,12 @@ fn usb_group_with(interface: &HidInterface, mut instance: u32,
 
 fn usb_group(interface: &HidInterface) -> Option<String> {
     if interface.serial.is_empty() { return None; }
+    physical_usb_parent(interface)
+}
+
+// The Windows USB instance identifies the attached receiver even when its
+// firmware does not publish a serial number. Never infer it from a HID path.
+pub(super) fn physical_usb_parent(interface: &HidInterface) -> Option<String> {
     usb_group_with(interface, interface_devnode(&interface.path)?, |instance| {
         let mut buffer = [0u16; MAX_DEVICE_ID_LEN];
         if unsafe { CM_Get_Device_IDW(instance, buffer.as_mut_ptr(), buffer.len() as u32, 0) } != CR_SUCCESS {

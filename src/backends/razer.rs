@@ -18,18 +18,32 @@ fn battery_only_interface(interface: &HidInterface) -> bool {
         && interface.feature_len == 0
         && interface.usage_page == 1
         && interface.usage == 2
-        && interface.path.split('#').nth(1).is_some_and(|hardware_id| {
-            hardware_id.split('&').any(|part| part.eq_ignore_ascii_case("mi_00"))
-        })
+        && primary_interface(interface)
+}
+
+// Match the reviewed primary USB fallback without accepting malformed IDs.
+fn primary_interface(interface: &HidInterface) -> bool {
+    let path = interface.path.to_ascii_lowercase();
+    let Some(hardware_id) = path.split('#').nth(1) else { return false; };
+    let fields: Vec<_> = hardware_id.split('&').collect();
+    [("vid_", format!("vid_{:04x}", interface.vendor_id)),
+        ("pid_", format!("pid_{:04x}", interface.product_id)),
+        ("mi_", "mi_00".into())].iter().all(|(prefix, expected)| {
+        let actual: Vec<_> = fields.iter().copied().filter(|field| field.starts_with(prefix)).collect();
+        actual == [expected.as_str()]
+    })
 }
 
 fn control(i: &HidInterface) -> bool {
     i.vendor_id == 0x1532
+        // Mouse Dock Chroma implements the lighting protocol but has no battery.
+        && i.product_id != 0x007e
         && (i.feature_len == LENGTH as u16
             || battery_only_interface(i)
             || i.feature_len == 0
                 && i.usage_page == 1
                 && i.usage == 2
+                && (i.product_id != 0x00a6 || primary_interface(i))
                 && razer_capabilities::for_product(i.product_id).is_some())
 }
 
@@ -646,10 +660,25 @@ impl StageTable {
 }
 
 fn discover_targets(interfaces: &[HidInterface]) -> Vec<Target> {
+    discover_targets_with_parents(interfaces, super::standard::physical_usb_parent)
+}
+
+fn discover_targets_with_parents(interfaces: &[HidInterface],
+    mut physical_parent: impl FnMut(&HidInterface) -> Option<String>) -> Vec<Target> {
+    let candidates: Vec<_> = interfaces.iter().filter(|i| control(i)).collect();
+    let advertised_parents: std::collections::BTreeSet<_> = if candidates.iter().any(|i|
+        i.product_id == 0x00a6 && i.feature_len == 0) {
+        candidates.iter().filter(|i| i.product_id == 0x00a6 && i.feature_len == LENGTH as u16)
+            .filter_map(|i| physical_parent(i)).collect()
+    } else { Default::default() };
     // Probe all matching collections; a silent collection cannot permanently hide its sibling.
-    interfaces
-        .iter()
-        .filter(|i| control(i))
+    let mut targets: Vec<_> = candidates
+        .into_iter()
+        // Viper V2 Pro's extra mouse input is not another battery device (#40).
+        // Resolve real ancestry across USB MIs; equal names, VID/PID or firmware
+        // serials are not physical identity. Keep other models' fallback rules.
+        .filter(|i| i.product_id != 0x00a6 || i.feature_len != 0 || advertised_parents.is_empty()
+            || physical_parent(i).is_none_or(|parent| !advertised_parents.contains(&parent)))
         .map(|i| {
             let mut target = Target::new(BackendId::Razer, i, 0);
             if battery_only_interface(i) {
@@ -665,7 +694,11 @@ fn discover_targets(interfaces: &[HidInterface]) -> Vec<Target> {
             }
             target
         })
-        .collect()
+        .collect();
+    // A descriptor-backed channel wins over an unadvertised sibling. Existing
+    // same_channel handling still retries a sibling if that channel fails.
+    targets.sort_by_key(|target| target.hid().map_or(true, |i| i.feature_len == 0));
+    targets
 }
 
 impl DeviceBackend for Razer {
@@ -846,6 +879,102 @@ mod tests {
         let mut unknown = battery_interface(0x00ce, "aaaa");
         unknown.feature_len = 0;
         assert!(!control(&unknown));
+    }
+
+    #[test]
+    fn viper_v2_pro_does_not_create_cards_for_secondary_mouse_input_collections() {
+        let mut primary = battery_interface(0x00a6, "receiver-a");
+        primary.feature_len = 91;
+        primary.input_len = 9;
+        let mut secondary = primary.clone();
+        secondary.feature_len = 0;
+        secondary.path = secondary.path.replace("mi_00", "mi_01");
+        let mut other_receiver = primary.clone();
+        other_receiver.path = other_receiver.path.replace("receiver-a", "receiver-b");
+        let targets = discover_targets(&[secondary, other_receiver.clone(), primary.clone()]);
+        assert_eq!(targets.len(), 2);
+        assert!(!targets[0].same_channel(&targets[1]));
+        assert!(targets.iter().all(|t| t.hid().unwrap().feature_len == 91));
+        assert_eq!(targets[1].key, Target::new(BackendId::Razer, &primary, 0).key);
+        // A different physical receiver with only the reviewed fallback is retained.
+        other_receiver.feature_len = 0;
+        assert_eq!(discover_targets(&[primary.clone(), other_receiver]).len(), 2);
+        for mi in ["mi_01", "mi_03", "mi_000", "mi_00&mi_01", ""] {
+            let mut invalid = primary.clone();
+            invalid.feature_len = 0;
+            invalid.path = invalid.path.replace("mi_00", mi);
+            assert!(discover_targets(&[invalid]).is_empty());
+        }
+    }
+
+    #[test]
+    fn advertised_channel_precedes_fallback_without_changing_receiver_identity() {
+        let mut fallback = battery_interface(0x00a6, "receiver");
+        let mut advertised = fallback.clone();
+        advertised.feature_len = 91;
+        advertised.path = advertised.path.replace("col01", "col02").replace("0001#", "0002#");
+        let targets = discover_targets(&[fallback.clone(), advertised]);
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0].hid().unwrap().feature_len, 91);
+        assert!(targets[0].same_channel(&targets[1]));
+        fallback.path = fallback.path.replace("pid_00a6", "pid_00a6&pid_007b");
+        assert!(!control(&fallback));
+    }
+
+    #[test]
+    fn advertised_channel_excludes_only_fallbacks_on_the_same_physical_receiver() {
+        let fallback = battery_interface(0x00a6, "receiver-a");
+        let mut advertised = fallback.clone();
+        advertised.feature_len = 91;
+        advertised.path = advertised.path.replace("mi_00", "mi_02");
+        let mut second_receiver = fallback.clone();
+        second_receiver.path = second_receiver.path.replace("receiver-a", "receiver-b");
+        let mut unresolved = fallback.clone();
+        unresolved.path = unresolved.path.replace("receiver-a", "unknown");
+        // Empty or duplicated firmware serials must not join physical receivers.
+        for serial in ["", "same-firmware-serial"] {
+            let mut interfaces = [fallback.clone(), second_receiver.clone(), unresolved.clone(), advertised.clone()];
+            for interface in &mut interfaces { interface.serial = serial.into(); }
+            let targets = discover_targets_with_parents(&interfaces, |i| {
+                if i.path.contains("receiver-a") { Some("usb\\vid_1532&pid_00a6\\first".into()) }
+                else if i.path.contains("receiver-b") { Some("usb\\vid_1532&pid_00a6\\second".into()) }
+                else { None }
+            });
+            assert_eq!(targets.len(), 3);
+            assert_eq!(targets[0].hid().unwrap().path, advertised.path);
+            assert!(targets.iter().any(|t| t.hid().unwrap().path == second_receiver.path));
+            assert!(targets.iter().any(|t| t.hid().unwrap().path == unresolved.path));
+            assert!(targets.iter().all(|t| t.hid().unwrap().path != fallback.path));
+        }
+        // A failed Windows topology lookup must not guess which receiver owns an interface.
+        assert_eq!(discover_targets_with_parents(&[fallback, advertised], |_| None).len(), 2);
+    }
+
+    #[test]
+    fn viper_v2_pro_filter_does_not_remove_other_models_fallback_channels() {
+        let mut fallback = battery_interface(0x00c1, "receiver");
+        fallback.path = fallback.path.replace("mi_00", "mi_01");
+        let mut advertised = fallback.clone();
+        advertised.feature_len = 91;
+        advertised.path = advertised.path.replace("mi_01", "mi_02");
+        assert_eq!(discover_targets_with_parents(&[fallback, advertised],
+            |_| Some("same-parent".into())).len(), 2);
+    }
+
+    #[test]
+    fn mouse_dock_is_excluded_while_viper_ultimate_receiver_stays_discoverable() {
+        let receiver = interface("hid#vid_1532&pid_007b&mi_00#receiver#{hid}");
+        let mut dock = receiver.clone();
+        dock.product_id = 0x007e;
+        dock.path = dock.path.replace("pid_007b", "pid_007e");
+        dock.product = "Razer Mouse Dock".into();
+        for (page, usage) in [(1, 2), (1, 6), (0xff00, 1)] {
+            dock.usage_page = page;
+            dock.usage = usage;
+            let targets = discover_targets(&[dock.clone(), receiver.clone()]);
+            assert_eq!(targets.len(), 1);
+            assert_eq!(targets[0].hid().unwrap().product_id, 0x007b);
+        }
     }
 
     #[test]
@@ -1168,6 +1297,7 @@ mod tests {
         assert!(!control(&unsupported));
         unsupported.feature_len = 0;
         unsupported.product_id = 0x00c1;
+        unsupported.path = unsupported.path.replace("pid_007b", "pid_00c1");
         assert!(control(&unsupported));
         unsupported.usage = 6;
         assert!(!control(&unsupported));
