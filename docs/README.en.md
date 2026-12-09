@@ -141,11 +141,11 @@
 2. **Quick view &amp; controls**: Click the taskbar battery strip or numeric tray icon to open quick view, or double-click for the main window. Left-click any device to expand its inline controls/drawer, or right-click to jump straight to Device Details.
 3. **Customize**: Rename devices, override icons, toggle taskbar visibility and set per-device low-battery thresholds in device details; adjust taskbar side (Left / Right), global low-battery threshold, full-charge alerts, theme, language (Follow system / 简体中文 / English), refresh interval and startup behavior in **Settings**.
 
-### Latest Release `v1.5.19`
+### Latest Release `v1.5.20`
 
-- Fix occasional taskbar display crashes and overlap with Argus and other widgets when Windows system panels are open.
-- Fix duplicate Razer Viper V2 Pro entries and exclude the Razer Mouse Dock Chroma. Viper Ultimate wireless battery reading remains under investigation.
-- Add HyperX Cloud II Wireless support for MI_03 interfaces and button-based HID descriptors. See the [full changelog](../CHANGELOG.md).
+- Restore Home navigation in single-device details and support Esc to close editing or dialogs; add a blinking caret and focus border to DPI inputs.
+- Correct the four-level ROG STRIX IMPACT II WIRELESS battery display, add exact battery interfaces for Barracuda X, MCHOSE G75 V2 2.4G and Magic Trackpad 2, and improve wireless query retries.
+- Read Bluetooth battery properties published by MagicTrackpad2ForWindows v2.3. A compatible driver is required, and new device paths still need hardware validation. See the [full changelog](../CHANGELOG.md).
 
 <a id="requirements"></a>
 

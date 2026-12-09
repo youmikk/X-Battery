@@ -169,6 +169,11 @@ extern "system" {
     fn GetWindowLongPtrW(hwnd: Handle, index: i32) -> isize;
     fn InvalidateRect(hwnd: Handle, rect: *const Rect, erase: i32) -> i32;
     fn SetFocus(hwnd: Handle) -> Handle;
+    fn GetFocus() -> Handle;
+    fn CreateCaret(hwnd: Handle, bitmap: Handle, width: i32, height: i32) -> i32;
+    fn DestroyCaret() -> i32;
+    fn SetCaretPos(x: i32, y: i32) -> i32;
+    fn ShowCaret(hwnd: Handle) -> i32;
     fn SetCapture(hwnd: Handle) -> Handle;
     fn ReleaseCapture() -> i32;
     fn SetCursor(cursor: Handle) -> Handle;
@@ -332,6 +337,7 @@ pub fn draw_frame(
     theme: &Theme,
     data: &Data,
 ) -> crate::ui::gfx::Gdi {
+    ui.edit_caret = None;
     let mem = inner.ensure(0, a.pixel_w, a.pixel_h);
     if mem == 0 {
         return 0;
@@ -454,6 +460,62 @@ struct Ctx {
     /// 注册进来的绘制过程。`None` = gui.rs 还没注册，此时只铺底色。
     paint: Rc<RefCell<Option<PaintFn>>>,
     animation: Rc<Animation>,
+    caret: InputCaret,
+}
+
+/// Windows owns the blink cycle; editing never needs a repaint timer.
+#[derive(Default)]
+struct InputCaret {
+    rect: Cell<Option<Rect>>,
+}
+
+fn input_caret_rect(ui: &Ui, scale: f32, pixel_w: i32, pixel_h: i32) -> Option<Rect> {
+    if ui.focus.is_none() || ui.show_close_dialog || ui.show_update_dialog
+        || ui.show_onboarding_dialog || ui.open_drop().is_some() {
+        return None;
+    }
+    let caret = ui.edit_caret?;
+    let y = caret.y - ui.scroll_y(ui.page);
+    let view_top = if ui.page == Page::Settings { crate::ui::layout::SETTINGS_BODY_TOP }
+        else { crate::ui::layout::CONTENT_TOP };
+    let left = (caret.x * scale).round() as i32;
+    let top = (y * scale).round() as i32;
+    let rect = Rect::new(left, top, left + (caret.w * scale).round().max(1.0) as i32,
+        top + (caret.h * scale).round().max(1.0) as i32);
+    (y >= view_top && rect.left >= 0 && rect.right <= pixel_w && rect.bottom <= pixel_h)
+        .then_some(rect)
+}
+
+impl InputCaret {
+    fn clear(&self) {
+        if self.rect.replace(None).is_some() {
+            unsafe { DestroyCaret() };
+        }
+    }
+
+    fn sync(&self, hwnd: Handle, ui: &Ui, scale: f32) {
+        let (pixel_w, pixel_h) = client_pixel_size(hwnd);
+        let rect = input_caret_rect(ui, scale, pixel_w, pixel_h)
+            .filter(|_| unsafe { GetFocus() == hwnd && IsWindowVisible(hwnd) != 0 });
+        let Some(rect) = rect else {
+            self.clear();
+            return;
+        };
+        if self.rect.get() == Some(rect) { return; }
+        let create = self.rect.get().is_none_or(|previous|
+            previous.width() != rect.width() || previous.height() != rect.height());
+        if create {
+            self.clear();
+            if unsafe { CreateCaret(hwnd, std::ptr::null_mut(), rect.width(), rect.height()) } == 0 {
+                return;
+            }
+        }
+        self.rect.set(Some(rect));
+        if unsafe { SetCaretPos(rect.left, rect.top) } == 0
+            || (create && unsafe { ShowCaret(hwnd) } == 0) {
+            self.clear();
+        }
+    }
 }
 
 /// 自绘内容区。
@@ -580,6 +642,7 @@ impl Canvas {
             scale: me.scale,
             cursor: Cell::new(IDC_ARROW),
             animation: Rc::clone(&me.animation),
+            caret: InputCaret::default(),
         });
         let raw = Box::into_raw(ctx);
         // SAFETY: 指针来自 `Box::into_raw`，在 `WM_DESTROY` 里用 `Box::from_raw` 收回。
@@ -682,6 +745,7 @@ impl Canvas {
     /// 只在**确实不可见**时调：窗口还露着就释放，下一帧立刻又分配回来，
     /// 白折腾一遍还要多一次 3 MB 的分配。
     pub fn release_render_memory(&self) {
+        if let Some(c) = unsafe { ctx_of(self.hwnd) } { c.caret.clear(); }
         self.animation.suspend(self.hwnd);
         self.inner.borrow_mut().release();
         self.fonts.borrow_mut().clear();
@@ -934,6 +998,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             }
             EndPaint(hwnd, &ps);
             if let Some(c) = ctx_of(hwnd) {
+                c.caret.sync(hwnd, &c.ui.borrow(), c.scale);
                 c.animation.sync(hwnd);
             }
             0
@@ -1025,6 +1090,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
 
         WM_KILLFOCUS => {
             if let Some(c) = ctx_of(hwnd) {
+                c.caret.clear();
                 // 焦点走了就把输入框当失焦提交，否则用户点了别处草稿还挂着，
                 // 界面上显示的文字和设备里的值不是一回事。
                 if c.ui.borrow_mut().commit_edit_on_blur() {
@@ -1350,9 +1416,17 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
 
         WM_KEYDOWN => {
             if let Some(c) = ctx_of(hwnd) {
+                if wp == VK_ESCAPE {
+                    let action = c.ui.borrow_mut().escape_action();
+                    if let Some(action) = action {
+                        c.acts.borrow_mut().push(action);
+                        (c.damage)();
+                    }
+                    return 0;
+                }
                 if c.ui.borrow().show_update_dialog && !c.ui.borrow().show_close_dialog {
-                    if wp == VK_ESCAPE || wp == VK_RETURN {
-                        c.acts.borrow_mut().push(if wp == VK_ESCAPE { Act::CloseUpdateDialog } else { Act::UpdateNow });
+                    if wp == VK_RETURN {
+                        c.acts.borrow_mut().push(Act::UpdateNow);
                         (c.damage)();
                     }
                     return 0;
@@ -1361,12 +1435,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     && !c.ui.borrow().show_close_dialog
                     && !c.ui.borrow().show_update_dialog
                 {
-                    if wp == VK_ESCAPE || wp == VK_RETURN {
-                        c.acts.borrow_mut().push(if wp == VK_ESCAPE {
-                            Act::SkipOnboarding
-                        } else {
-                            Act::ApplyOnboarding
-                        });
+                    if wp == VK_RETURN {
+                        c.acts.borrow_mut().push(Act::ApplyOnboarding);
                         (c.damage)();
                     }
                     return 0;
@@ -1374,7 +1444,6 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 let mut changed = false;
                 match wp {
                     VK_BACK => changed = c.ui.borrow_mut().backspace(),
-                    VK_ESCAPE => changed = c.ui.borrow_mut().cancel_edit(),
                     // 回车 = 点「应用」：把草稿交给页面去校验并写设备。
                     // 制表符只收焦点，不提交（用户还在往下填）。
                     VK_RETURN => {
@@ -1439,6 +1508,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
         WM_DESTROY => {
             let raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Ctx;
             if !raw.is_null() {
+                (*raw).caret.clear();
                 (*raw).animation.suspend(hwnd);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 // SAFETY: 指针由 `Canvas::create` 用 `Box::into_raw` 写入，此处只收回一次。
@@ -1456,6 +1526,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
 /// 最小化或收进托盘后没有任何可见像素，留着一张 32bpp 位图（1100x740 约
 /// 3.1 MB、曾最大化则约 14 MB）纯属浪费。
 fn release_render_memory(c: &Ctx) {
+    c.caret.clear();
     c.inner.borrow_mut().release();
     c.fonts.borrow_mut().clear();
     crate::win32::trim_working_set();
@@ -1505,6 +1576,10 @@ mod animation_tests {
         }
 
         fn paint_pages(&self) {
+            self.paint_pages_with_count(2);
+        }
+
+        fn paint_pages_with_count(&self, count: usize) {
             let readings = [crate::device::DeviceReading {
                 key: "animation-device".into(), name: "Test mouse".into(),
                 family: crate::device::DeviceFamily::Mouse,
@@ -1518,7 +1593,7 @@ mod animation_tests {
                 key: "second-animation-device".into(), name: "Second test mouse".into(),
                 family: crate::device::DeviceFamily::Mouse, connected: true,
                 ..Default::default()
-            }];
+            }].into_iter().take(count).collect::<Vec<_>>();
             self.canvas.with_ui_mut(|ui| ui.sync_devices(&readings));
             let cfg = crate::settings::Settings::default();
             let estimate = crate::history::Estimate::default();
@@ -1627,6 +1702,144 @@ mod animation_tests {
         fixture.dispatch_timer(SETTLE_TIMER_ID);
         fixture.dispatch_timer(ANIM_TIMER_ID);
         fixture.assert_no_settle_timer();
+    }
+
+    #[test]
+    fn single_device_details_keep_home_button_and_escape_enqueues_the_same_navigation() {
+        let fixture = TestCanvas::new();
+        for count in [1, 2] {
+            for page in [Page::Battery, Page::Perf, Page::Light, Page::Keys] {
+                fixture.canvas.with_ui_mut(|ui| ui.page = page);
+                fixture.paint_pages_with_count(count);
+                let back = fixture.canvas.with_ui(|ui| ui.hots.iter()
+                    .find(|hot| hot.act == Act::Nav(Page::Home)).unwrap().rect);
+                let position = back.cx() as isize | ((back.cy() as isize) << 16);
+                unsafe {
+                    SendMessageW(fixture.canvas.hwnd(), WM_LBUTTONDOWN, 0, position);
+                    SendMessageW(fixture.canvas.hwnd(), WM_LBUTTONUP, 0, position);
+                }
+                assert_eq!(fixture.canvas.take_acts(), [Act::Nav(Page::Home)]);
+                fixture.send(WM_KEYDOWN, VK_ESCAPE);
+                assert_eq!(fixture.canvas.take_acts(), [Act::Nav(Page::Home)]);
+            }
+        }
+        fixture.canvas.with_ui_mut(|ui| ui.page = Page::Home);
+        fixture.send(WM_KEYDOWN, VK_ESCAPE);
+        assert!(fixture.canvas.take_acts().is_empty());
+    }
+
+    #[test]
+    fn escape_consumes_modal_dropdown_and_editing_before_home_navigation() {
+        let fixture = TestCanvas::new();
+        fixture.canvas.with_ui_mut(|ui| {
+            ui.page = Page::Battery;
+            ui.begin_edit(crate::ui::widget::Edit::BasicDpiX(0), "1600".into());
+            ui.set_open_drop(Some(crate::ui::widget::Drop::Poll));
+        });
+        fixture.send(WM_KEYDOWN, VK_ESCAPE);
+        assert_eq!(fixture.canvas.take_acts(), [Act::None]);
+        assert!(fixture.canvas.with_ui(|ui| ui.open_drop().is_none() && ui.focus.is_some()));
+        fixture.send(WM_KEYDOWN, VK_ESCAPE);
+        assert_eq!(fixture.canvas.take_acts(), [Act::None]);
+        assert!(fixture.canvas.with_ui(|ui| ui.focus.is_none()));
+        fixture.canvas.with_ui_mut(|ui| ui.show_close_dialog = true);
+        fixture.send(WM_KEYDOWN, VK_ESCAPE);
+        assert_eq!(fixture.canvas.take_acts(), [Act::CancelCloseDialog]);
+        assert_eq!(fixture.canvas.with_ui(|ui| ui.page), Page::Battery);
+        fixture.canvas.with_ui_mut(|ui| {
+            ui.show_close_dialog = false;
+            ui.show_update_dialog = true;
+        });
+        fixture.send(WM_KEYDOWN, VK_ESCAPE);
+        assert_eq!(fixture.canvas.take_acts(), [Act::CloseUpdateDialog]);
+        fixture.canvas.with_ui_mut(|ui| {
+            ui.show_update_dialog = false;
+            ui.show_onboarding_dialog = true;
+        });
+        fixture.send(WM_KEYDOWN, VK_ESCAPE);
+        assert_eq!(fixture.canvas.take_acts(), [Act::SkipOnboarding]);
+    }
+
+    #[test]
+    fn dpi_edit_keeps_plain_text_and_owns_a_native_caret_until_commit_or_blur() {
+        use crate::ui::widget::Edit;
+        let fixture = TestCanvas::new();
+        fixture.canvas.with_ui_mut(|ui| {
+            ui.page = Page::Perf;
+            ui.begin_edit(Edit::Dpi(1), "800".into());
+        });
+        fixture.paint_pages();
+        fixture.canvas.focus();
+        fixture.canvas.repaint_now();
+        let caret_info = || {
+            let mut info: wu::GUITHREADINFO = unsafe { std::mem::zeroed() };
+            info.cbSize = std::mem::size_of::<wu::GUITHREADINFO>() as u32;
+            assert_ne!(unsafe { wu::GetGUIThreadInfo(winapi::um::processthreadsapi::GetCurrentThreadId(), &mut info) }, 0);
+            info
+        };
+        let info = caret_info();
+        assert_eq!(info.hwndCaret, fixture.canvas.hwnd() as _);
+        let first = unsafe { ctx_of(fixture.canvas.hwnd()) }.unwrap().caret.rect.get().unwrap();
+        assert_eq!((info.rcCaret.left, info.rcCaret.top, info.rcCaret.right, info.rcCaret.bottom),
+            (first.left, first.top, first.right, first.bottom));
+        let highlight_pixels = || {
+            let input = fixture.canvas.with_ui(|ui| ui.hots.iter()
+                .find(|hot| hot.act == Act::Focus(Edit::Dpi(1))).unwrap().rect);
+            let dc = fixture.canvas.inner.borrow_mut().ensure(0, 800, 600);
+            let accent = crate::ui::theme::LIGHT.accent;
+            let color = (accent >> 16 & 0xff) | (accent & 0xff00) | (accent & 0xff) << 16;
+            let mut count = 0;
+            for y in (input.cy() - 8.0) as i32..(input.cy() + 8.0) as i32 {
+                for x in (input.x + 12.0) as i32..(input.right() - 12.0) as i32 {
+                    if unsafe { winapi::um::wingdi::GetPixel(dc as _, x, y) } == color { count += 1; }
+                }
+            }
+            count
+        };
+        assert_eq!(highlight_pixels(), 0, "editing must not highlight the number");
+        fixture.send(WM_CHAR, '1' as usize);
+        fixture.canvas.repaint_now();
+        assert_eq!(fixture.canvas.with_ui(|ui| ui.edit_text(Edit::Dpi(1)).map(str::to_string)), Some("1".into()));
+        assert_eq!(highlight_pixels(), 0);
+        assert!(caret_info().rcCaret.left < first.left);
+        fixture.send(WM_KEYDOWN, VK_BACK);
+        fixture.canvas.repaint_now();
+        assert_eq!(caret_info().hwndCaret, fixture.canvas.hwnd() as _);
+        fixture.send(WM_KEYDOWN, VK_RETURN);
+        fixture.canvas.repaint_now();
+        assert_eq!(fixture.canvas.take_acts(), [Act::ApplyEdit(Edit::Dpi(1))]);
+        assert!(caret_info().hwndCaret.is_null());
+        fixture.canvas.with_ui_mut(|ui| ui.begin_edit(Edit::Dpi(1), "1600".into()));
+        fixture.canvas.repaint_now();
+        assert_eq!(caret_info().hwndCaret, fixture.canvas.hwnd() as _);
+        fixture.send(WM_KILLFOCUS, 0);
+        assert!(caret_info().hwndCaret.is_null());
+        assert_eq!(fixture.canvas.with_ui(|ui| ui.edit_text(Edit::Dpi(1)).map(str::to_string)), Some("".into()));
+    }
+
+    #[test]
+    fn input_caret_tracks_scroll_and_scale_and_hides_under_overlays_or_outside_view() {
+        use crate::ui::widget::{Drop, Edit};
+        let mut ui = Ui::default();
+        ui.page = Page::Perf;
+        ui.begin_edit(Edit::Dpi(0), "800".into());
+        ui.edit_caret = Some(R::new(100.0, 180.0, 1.5, 16.0));
+        assert_eq!(input_caret_rect(&ui, 1.5, 1200, 900), Some(Rect::new(150, 270, 152, 294)));
+        *ui.scroll_mut(Page::Perf) = 80.0;
+        assert_eq!(input_caret_rect(&ui, 1.5, 1200, 900), Some(Rect::new(150, 150, 152, 174)));
+        assert!(input_caret_rect(&ui, 1.5, 1200, 160).is_none());
+        assert!(input_caret_rect(&ui, 1.5, 150, 900).is_none());
+        *ui.scroll_mut(Page::Perf) = 180.0;
+        assert!(input_caret_rect(&ui, 1.5, 1200, 900).is_none());
+        *ui.scroll_mut(Page::Perf) = 0.0;
+        ui.show_close_dialog = true;
+        assert!(input_caret_rect(&ui, 1.5, 1200, 900).is_none());
+        ui.show_close_dialog = false;
+        ui.set_open_drop(Some(Drop::Poll));
+        assert!(input_caret_rect(&ui, 1.5, 1200, 900).is_none());
+        ui.set_open_drop(None);
+        ui.begin_frame();
+        assert!(input_caret_rect(&ui, 1.5, 1200, 900).is_none());
     }
 
     #[test]

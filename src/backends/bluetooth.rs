@@ -48,6 +48,18 @@ const BATTERY: DevPropKey = DevPropKey {
     pid: 2,
 };
 
+// System.Devices.BatteryLife. MagicTrackpad2ForWindows v2.3 publishes this
+// alongside the Bluetooth battery property on its physical device node.
+const BATTERY_LIFE: DevPropKey = DevPropKey {
+    fmtid: GUID {
+        Data1: 0x49cd_1f76,
+        Data2: 0x5626,
+        Data3: 0x4b17,
+        Data4: [0xa4, 0xe8, 0x18, 0xb4, 0xaa, 0x1a, 0x22, 0x13],
+    },
+    pid: 10,
+};
+
 const ADDRESS: DevPropKey = DevPropKey {
     fmtid: GUID {
         Data1: 0x2bd6_7d8b,
@@ -516,6 +528,40 @@ fn is_bluetooth_instance_id(upper_id: &str) -> bool {
         || upper_id.starts_with("BTHLEDEVICE\\")
 }
 
+// A filter can publish the battery on a HID child whose VID and container
+// differ from the original Bluetooth device. Follow only its actual HID
+// ancestry, stopping at the first Bluetooth node or any other transport.
+fn ancestor_bluetooth_address_with(
+    mut instance: u32,
+    mut device_id: impl FnMut(u32) -> Option<String>,
+    mut parent: impl FnMut(u32) -> Option<u32>,
+) -> Option<String> {
+    let mut visited = BTreeSet::new();
+    for _ in 0..16 {
+        if !visited.insert(instance) { return None; }
+        let id = device_id(instance)?.to_ascii_uppercase();
+        if is_bluetooth_instance_id(&id) { return address_from_id(&id); }
+        if !id.starts_with("HID\\") { return None; }
+        instance = parent(instance)?;
+    }
+    None
+}
+
+fn ancestor_bluetooth_address(instance: u32) -> Option<String> {
+    use winapi::um::cfgmgr32::{CM_Get_Device_IDW, CM_Get_Parent, CR_SUCCESS, MAX_DEVICE_ID_LEN};
+    ancestor_bluetooth_address_with(instance, |instance| {
+        let mut buffer = [0u16; MAX_DEVICE_ID_LEN];
+        if unsafe { CM_Get_Device_IDW(instance, buffer.as_mut_ptr(), buffer.len() as u32, 0) } != CR_SUCCESS {
+            return None;
+        }
+        let end = buffer.iter().position(|&unit| unit == 0)?;
+        String::from_utf16(&buffer[..end]).ok()
+    }, |instance| {
+        let mut parent = 0;
+        (unsafe { CM_Get_Parent(&mut parent, instance, 0) } == CR_SUCCESS).then_some(parent)
+    })
+}
+
 fn is_live_ble_connected(
     winrt_conn: Option<bool>,
     classic_conn: Option<bool>,
@@ -842,6 +888,14 @@ fn decode_battery(kind: u32, bytes: &[u8]) -> Option<u8> {
     (level <= 100).then_some(level)
 }
 
+fn battery_property_with(
+    mut get: impl FnMut(&DevPropKey) -> Option<(u32, Vec<u8>)>,
+) -> Option<(u32, Vec<u8>)> {
+    // Only fall back when the primary property is absent. An invalid primary
+    // value must not be hidden by a possibly stale secondary value.
+    get(&BATTERY).or_else(|| get(&BATTERY_LIFE))
+}
+
 #[derive(Clone, Copy)]
 struct TrackedBattery {
     level: u8,
@@ -1031,6 +1085,7 @@ struct PnpGroup {
     connected_batteries: BTreeSet<u8>,
     nodes: usize,
     inherited_nodes: usize,
+    ancestor_linked_nodes: usize,
     disconnected_battery_nodes: usize,
     invalid_battery_nodes: usize,
     pnp_connected: Option<bool>,
@@ -1063,6 +1118,7 @@ impl PnpGroup {
 struct PnpNode {
     id: String,
     address: Option<String>,
+    ancestor_address: Option<String>,
     container: Option<String>,
     connected: Option<bool>,
     class_of_device: u32,
@@ -1077,19 +1133,20 @@ struct PnpScan {
     unresolved_battery_nodes: usize,
 }
 
-/// Battery-bearing audio/service nodes may not carry an address. A unique,
-/// non-zero Windows container links them to a Bluetooth node without guessing
-/// from the device name or accidentally borrowing another headset's battery.
+/// Battery-bearing driver/audio/service nodes may not carry an address.
+/// Prefer their actual Bluetooth ancestry, then a unique nonzero Windows
+/// container. Names never associate one device with another device's battery.
 fn group_pnp_nodes(nodes: Vec<PnpNode>) -> PnpScan {
     let mut containers: HashMap<&str, BTreeSet<&str>> = HashMap::new();
     for node in &nodes {
-        if let (Some(container), Some(address)) = (&node.container, &node.address) {
+        if let (Some(container), Some(address)) = (&node.container,
+            node.address.as_ref().or(node.ancestor_address.as_ref())) {
             containers.entry(container).or_default().insert(address);
         }
     }
     let mut scan = PnpScan::default();
     for node in &nodes {
-        let address = node.address.as_deref().or_else(|| {
+        let address = node.address.as_deref().or(node.ancestor_address.as_deref()).or_else(|| {
             let addresses = containers.get(node.container.as_deref()?)?;
             (addresses.len() == 1).then(|| *addresses.first().unwrap())
         });
@@ -1104,7 +1161,8 @@ fn group_pnp_nodes(nodes: Vec<PnpNode>) -> PnpScan {
             group.sony_vendor |= node.id.contains("_VID&0002054C_");
         }
         group.nodes += 1;
-        group.inherited_nodes += usize::from(node.address.is_none());
+        group.inherited_nodes += usize::from(node.address.is_none() && node.ancestor_address.is_none());
+        group.ancestor_linked_nodes += usize::from(node.address.is_none() && node.ancestor_address.is_some());
         let is_ble_root = node.id.starts_with("BTHLE\\DEV_");
         let is_classic_root = node.id.starts_with("BTHENUM\\DEV_");
         group.is_ble |= node.id.starts_with("BTHLE");
@@ -1171,11 +1229,13 @@ fn scan_pnp_groups() -> Result<PnpScan, String> {
         };
         let id = id.to_ascii_uppercase();
         let bluetooth = is_bluetooth_instance_id(&id);
-        let battery_property = property(set.0, &device, &BATTERY);
+        let battery_property = battery_property_with(|key| property(set.0, &device, key));
         if !bluetooth && battery_property.is_none() { continue; }
         let address = bluetooth.then(|| property_address(set.0, &device).or_else(|| address_from_id(&id))).flatten();
+        let ancestor_address = (address.is_none() && battery_property.is_some())
+            .then(|| ancestor_bluetooth_address(device.dev_inst)).flatten();
         nodes.push(PnpNode {
-            id, address, container: container_property(set.0, &device),
+            id, address, ancestor_address, container: container_property(set.0, &device),
             connected: property_connected(set.0, &device),
             class_of_device: if bluetooth { property_class_of_device(set.0, &device).unwrap_or(0) } else { 0 },
             name: devnode_name(set.0, &device),
@@ -1327,8 +1387,8 @@ fn render_diagnostics(
             else { "connection_unconfirmed" };
         let source = snapshots.iter().find(|s| bluetooth_address(&s.target).as_ref() == Some(address))
             .map_or("none", |s| if s.target.battery_source == BatterySource::SonyMdr { "sony_mdr" } else { "windows" });
-        let row = format!("device={:016x}; nodes={}; container_linked={}; ignored_disconnected={}; invalid_battery={}; levels={:?}; classic={}; winrt={}; pnp={}; result={}; source={}\n",
-            crate::diagnostics::anonymous_id(address), group.nodes, group.inherited_nodes,
+        let row = format!("device={:016x}; nodes={}; container_linked={}; ancestor_linked={}; ignored_disconnected={}; invalid_battery={}; levels={:?}; classic={}; winrt={}; pnp={}; result={}; source={}\n",
+            crate::diagnostics::anonymous_id(address), group.nodes, group.inherited_nodes, group.ancestor_linked_nodes,
             group.disconnected_battery_nodes, group.invalid_battery_nodes, levels,
             if classic.contains(address) { "connected" } else { "not_listed" },
             live_checks.get(address).map_or("not_queried", |v| state(*v)), state(group.pnp_connected), decision, source);
@@ -1475,6 +1535,7 @@ mod tests {
 
     fn root(address: &str, container: &str) -> PnpNode {
         PnpNode { id: format!("BTHENUM\\DEV_{address}"), address: Some(address.into()),
+            ancestor_address: None,
             container: Some(container.into()), connected: None, class_of_device: 0x400,
             name: Some("Private headphone name".into()), battery: None, has_battery_property: false }
     }
@@ -1545,9 +1606,146 @@ mod tests {
 
     fn service(container: &str, percent: u8, connected: Option<bool>) -> PnpNode {
         PnpNode { id: "BTHHFENUM\\PRIVATE_AUDIO_PATH".into(), address: None,
+            ancestor_address: None,
             container: Some(container.into()), connected, class_of_device: 0,
             name: Some("Private headphone name Hands-Free AG Audio".into()),
             battery: Some(percent), has_battery_property: true }
+    }
+
+    fn trackpad_battery(address: &str, percent: u8) -> PnpNode {
+        let mut node = service("driver-container", percent, None);
+        node.id = "HID\\VID_8910&PID_0265\\PRIVATE_FILTER_NODE".into();
+        node.name = Some("Apple Multi-touch Trackpad HID Filter".into());
+        node.ancestor_address = ancestor_bluetooth_address_with(1, |instance| match instance {
+            1 => Some(node.id.clone()),
+            2 => Some(format!("BTHENUM\\{{00001124-0000-1000-8000-00805F9B34FB}}_VID&0001004C_PID&0265\\7&x&0&{address}_C00000000")),
+            _ => None,
+        }, |instance| (instance == 1).then_some(2));
+        node
+    }
+
+    #[test]
+    fn trackpad_driver_battery_uses_its_bluetooth_ancestor_despite_different_container_and_vid() {
+        let address = "AABB12340001";
+        let mut trackpad = root(address, "bluetooth-container");
+        trackpad.name = Some("Magic Trackpad 2".into());
+        trackpad.class_of_device = 0x580;
+        let scan = group_pnp_nodes(vec![trackpad_battery(address, 72), trackpad]);
+        assert_eq!(scan.unresolved_battery_nodes, 0);
+        assert_eq!(scan.groups[address].ancestor_linked_nodes, 1);
+        let result = poll_from_scans(Ok(vec![]), Ok(scan), |actual, _| {
+            assert_eq!(actual, address); Some(true)
+        }).unwrap();
+        assert_eq!(result.snapshots.len(), 1);
+        let snapshot = &result.snapshots[0];
+        assert_eq!(snapshot.target.name, "Magic Trackpad 2");
+        assert_eq!(snapshot.target.family, DeviceFamily::Mouse);
+        assert_eq!(snapshot.target.battery_source, BatterySource::Windows);
+        assert_eq!(snapshot.battery.as_ref().unwrap().percent, Some(72));
+        assert_eq!(snapshot.battery.as_ref().unwrap().charging, None);
+        assert!(!snapshot.dpi.writable && !snapshot.polling_rate.writable);
+        assert_eq!(bluetooth_address(&snapshot.target).as_deref(), Some(address));
+    }
+
+    #[test]
+    fn trackpad_ancestry_keeps_identically_named_devices_separate_and_rejects_unrelated_battery() {
+        let first = "AABB12340001";
+        let second = "AABB12340002";
+        let mut nodes = vec![trackpad_battery(second, 31), trackpad_battery(first, 83),
+            root(first, "driver-container"), root(second, "driver-container"),
+            service("driver-container", 99, None)];
+        for node in &mut nodes { node.name = Some("Magic Trackpad 2".into()); }
+        let scan = group_pnp_nodes(nodes);
+        assert_eq!(scan.unresolved_battery_nodes, 1);
+        let result = poll_from_scans(Ok(vec![]), Ok(scan), |_, _| Some(true)).unwrap();
+        let readings: HashMap<_, _> = result.snapshots.iter().map(|snapshot| (
+            bluetooth_address(&snapshot.target).unwrap(), snapshot.battery.as_ref().unwrap().percent.unwrap()
+        )).collect();
+        assert_eq!(readings, HashMap::from([(first.to_string(), 83), (second.to_string(), 31)]));
+        assert_ne!(result.snapshots[0].target.key, result.snapshots[1].target.key);
+    }
+
+    #[test]
+    fn trackpad_driver_battery_still_requires_connection_and_a_published_valid_value() {
+        let address = "AABB12340001";
+        for state in [None, Some(false)] {
+            let scan = group_pnp_nodes(vec![root(address, "one"), trackpad_battery(address, 72)]);
+            let result = poll_from_scans(Ok(vec![]), Ok(scan), |_, _| state).unwrap();
+            assert!(result.snapshots.is_empty());
+        }
+        let mut disconnected = trackpad_battery(address, 72);
+        disconnected.connected = Some(false);
+        let mut unpublished = trackpad_battery(address, 0);
+        unpublished.battery = None;
+        unpublished.has_battery_property = false;
+        for node in [disconnected, unpublished] {
+            let scan = group_pnp_nodes(vec![root(address, "one"), node]);
+            let result = poll_from_scans(Ok(vec![]), Ok(scan), |_, _| panic!("no usable battery")).unwrap();
+            assert!(result.snapshots.is_empty());
+        }
+        let scan = group_pnp_nodes(vec![root(address, "one"), trackpad_battery(address, 0)]);
+        let result = poll_from_scans(Ok(vec![]), Ok(scan), |_, _| Some(true)).unwrap();
+        assert_eq!(result.snapshots[0].battery.as_ref().unwrap().percent, Some(0));
+    }
+
+    #[test]
+    fn battery_life_fallback_is_used_only_when_primary_property_is_absent() {
+        for primary in [None, Some((DEVPROP_TYPE_BYTE, vec![72])),
+            Some((DEVPROP_TYPE_BYTE, vec![101])), Some((DEVPROP_TYPE_STRING, vec![72]))] {
+            let mut reads = 0;
+            let value = battery_property_with(|key| {
+                reads += 1;
+                if key.fmtid.Data1 == BATTERY.fmtid.Data1 {
+                    assert_eq!(key.pid, 2); primary.clone()
+                } else {
+                    assert_eq!(key.fmtid.Data1, 0x49cd_1f76);
+                    assert_eq!(key.pid, 10);
+                    Some((DEVPROP_TYPE_BYTE, vec![83]))
+                }
+            });
+            assert_eq!(reads, if primary.is_none() { 2 } else { 1 });
+            let expected = primary.as_ref().map_or(Some(83), |(kind, bytes)| decode_battery(*kind, bytes));
+            assert_eq!(value.and_then(|(kind, bytes)| decode_battery(kind, &bytes)), expected);
+        }
+        assert!(battery_property_with(|_| None).is_none());
+        for value in [vec![], vec![0], vec![100], vec![101], vec![50, 0]] {
+            let result = battery_property_with(|key| (key.pid == 10).then(|| (DEVPROP_TYPE_BYTE, value.clone())));
+            assert_eq!(result.and_then(|(kind, bytes)| decode_battery(kind, &bytes)),
+                match value.as_slice() { [0] => Some(0), [100] => Some(100), _ => None });
+        }
+    }
+
+    #[test]
+    fn bluetooth_ancestry_never_parses_a_hid_identifier_as_a_mac_or_crosses_other_transports() {
+        let address = "AABB12340001";
+        let child = "HID\\VID_8910&PID_0265\\FAKE_AABB12340099";
+        assert_eq!(ancestor_bluetooth_address_with(1, |instance| match instance {
+            1 => Some(child.into()), 2 => Some(format!("BTHENUM\\DEV_{address}")), _ => None,
+        }, |instance| (instance == 1).then_some(2)).as_deref(), Some(address));
+        for boundary in ["USB\\VID_05AC&PID_0265\\wire", "PCI\\radio\\adapter", "ROOT\\system\\0",
+            "BTHENUM\\{00001124-0000-1000-8000-00805F9B34FB}\\NO_ADDRESS"] {
+            assert!(ancestor_bluetooth_address_with(1, |instance| match instance {
+                1 => Some(child.into()), 2 => Some(boundary.into()),
+                3 => Some(format!("BTHENUM\\DEV_{address}")), _ => None,
+            }, |instance| Some(instance + 1)).is_none());
+        }
+    }
+
+    #[test]
+    fn bluetooth_ancestry_stops_on_missing_nodes_cycles_and_excessive_depth() {
+        let child = "HID\\VID_8910&PID_0265\\filter";
+        assert!(ancestor_bluetooth_address_with(1, |_| None, |_| panic!("missing node")).is_none());
+        assert!(ancestor_bluetooth_address_with(1, |_| Some(child.into()), |_| None).is_none());
+        let mut reads = 0;
+        assert!(ancestor_bluetooth_address_with(1, |_| {
+            reads += 1; Some(child.into())
+        }, |instance| Some(if instance == 1 { 2 } else { 1 })).is_none());
+        assert_eq!(reads, 2);
+        reads = 0;
+        assert!(ancestor_bluetooth_address_with(1, |_| {
+            reads += 1; Some(child.into())
+        }, |instance| Some(instance + 1)).is_none());
+        assert_eq!(reads, 16);
     }
 
     #[test]

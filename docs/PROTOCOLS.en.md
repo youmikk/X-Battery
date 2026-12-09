@@ -2,6 +2,14 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+## 1.5.20: issue #48 Magic Trackpad 2 Bluetooth battery
+
+Pinned reference: [MagicTrackpad2ForWindows v2.3 / `3392291af4814efb33d0d2b8b99948eca33a77a1`](https://github.com/vitoplantamura/MagicTrackpad2ForWindows/tree/3392291af4814efb33d0d2b8b99948eca33a77a1), `AmtPtpHidFilter/Battery.c` and `Device.c`. The driver reads Input `90` over Bluetooth and publishes validated percentages as `DEVPKEY_Bluetooth_Battery` and `System.Devices.BatteryLife` on the physical device node. The original imbushuo driver does not implement this Bluetooth publication path; issue #49's USB `05AC:0265 / FF00:0014` reader does not replace it.
+
+X-Battery uses its generic Bluetooth reader, falling back to `System.Devices.BatteryLife` only when the primary property is absent. An invalid primary value is not masked by a secondary cached value. Addressless HID battery nodes can resolve through their real HID ancestry to the first Bluetooth node, with a 16-level bound and rejection of cycles, missing nodes and other transports such as USB / PCI / ROOT. Ancestry takes priority over the existing unique nonzero container fallback. Anonymous diagnostics add an `ancestor_linked` count. Existing connection checks, disconnected-node filtering, value validation, sample times and per-device isolation remain in effect.
+
+A compatible driver that publishes Bluetooth battery data is required (v2.3 was reviewed). X-Battery does not install drivers, consume touch input or open the driver's administrator control device. Tests use synthetic device trees and properties for association, two devices, disconnection, absent/invalid values and traversal bounds; issue #48's hardware has not been validated.
+
 ## 1.5.18: Sony MDR Bluetooth battery
 
 Pinned protocol references: BatteryHub [`829aaf2f84895d19dd862cbfea503090c57c4fd7`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/829aaf2f84895d19dd862cbfea503090c57c4fd7), `sony_mdr.rs` / `bt_link.rs`; MIT [SonyHeadphonesClient / libmdr `6d6296ad48e02d58a9d1eb65a6f546a3a8069824`](https://github.com/mos9527/SonyHeadphonesClient/tree/6d6296ad48e02d58a9d1eb65a6f546a3a8069824), `ProtocolV2T1.hpp` / `HeadphonesV2.cpp`. Rust transport, parsing, lifecycle and tests are independently implemented.
@@ -35,7 +43,7 @@ The original project reports a wireless 72% trace and wired queries. Our tests r
 
 ### Bluetooth battery subnodes
 
-Battery-bearing service/audio nodes without their own Bluetooth address are associated only when their valid nonzero Container ID uniquely identifies one address from recognized Bluetooth nodes. Missing, invalid and ambiguous containers do not borrow another device's battery; names are not association keys.
+Battery-bearing service/audio nodes without their own Bluetooth address can use a bounded real HID ancestor chain to the first Bluetooth node, or a valid nonzero Container ID that uniquely identifies one Bluetooth address. `System.Devices.BatteryLife` is read only when the primary Bluetooth property is absent. Missing, invalid and ambiguous containers do not borrow another device's battery; names are not association keys.
 
 Explicitly disconnected nodes are excluded. Connected battery nodes take priority over nodes with unknown status; conflicts within the selected tier remain unknown. Final connection checks still require classic Bluetooth, WinRT or PnP evidence. Unchanged cached levels retain their original measurement time. Feedback appends the last background poll's anonymous report, capped at 4096 bytes, with node counts, container links, ignored/invalid values, levels and skip reasons. It contains no names, MACs, container GUIDs, instance paths or raw errors, and opening feedback starts no additional query.
 

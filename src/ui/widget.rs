@@ -466,6 +466,8 @@ pub struct Ui {
     drop_btn: Option<R>,
     /// 正在编辑的输入框。
     pub focus: Option<Edit>,
+    /// 本帧输入光标的内容坐标；画布负责交给 Windows 闪烁。
+    pub edit_caret: Option<R>,
     /// 各输入框的编辑中文本。
     ///
     /// **用列表不用单个 `String`**：DPI 一行里有两个输入框（数值 + 颜色），
@@ -589,6 +591,7 @@ impl Default for Ui {
             drop_rect: None,
             drop_btn: None,
             focus: None,
+            edit_caret: None,
             edits: Vec::new(),
             basic_dpi_drafts: Default::default(),
             new_basic_dpi_count: 0,
@@ -756,6 +759,7 @@ impl Ui {
 
     /// 开始新一帧：清空登记的命中区与动效标记。
     pub fn begin_frame(&mut self) {
+        self.edit_caret = None;
         self.hots.clear();
         self.chrome.clear();
         self.dialog_hots.clear();
@@ -870,9 +874,12 @@ impl Ui {
         let Some(slot) = self.edits.iter_mut().find(|(k, _)| *k == e) else {
             return false;
         };
-        // 退格是在改原值了，不能再算「还没碰过」。
+        // 新草稿的首次输入会替换原值，退格也应一次清空。
         if self.edit_fresh == Some(e) {
             self.edit_fresh = None;
+            let changed = !slot.1.is_empty();
+            slot.1.clear();
+            return changed;
         }
         slot.1.pop().is_some()
     }
@@ -1192,6 +1199,27 @@ impl Ui {
         true
     }
 
+    /// Esc resolves the current interaction before navigating away.
+    pub fn escape_action(&mut self) -> Option<Act> {
+        if self.show_close_dialog { return Some(Act::CancelCloseDialog); }
+        if self.show_update_dialog { return Some(Act::CloseUpdateDialog); }
+        if self.show_onboarding_dialog { return Some(Act::SkipOnboarding); }
+        if self.open_drop.is_some() {
+            self.set_open_drop(None);
+            self.cancel_press();
+            return Some(Act::None);
+        }
+        if self.cancel_edit() {
+            self.cancel_press();
+            return Some(Act::None);
+        }
+        if self.pressed.is_some() || self.pointer.down || self.device_drag.is_some() {
+            self.cancel_press();
+            return Some(Act::None);
+        }
+        (self.page != Page::Home).then_some(Act::Nav(Page::Home))
+    }
+
     /// 焦点离开窗口：把输入框当失焦提交（草稿留着，`focus` 清掉）。
     ///
     /// **不清草稿**：用户点了别的程序再点回来，输入框里敲了一半的字应该还在。
@@ -1221,6 +1249,29 @@ impl Ui {
 #[cfg(test)]
 mod drag_tests {
     use super::*;
+
+    #[test]
+    fn fresh_edit_replacement_matches_typing_and_backspace() {
+        let mut ui = Ui::default();
+        let edit = Edit::Dpi(1);
+        ui.begin_edit(edit, "800".into());
+        assert_eq!(ui.edit_fresh, Some(edit));
+        assert!(!ui.type_char('x'));
+        assert_eq!(ui.edit_fresh, Some(edit));
+        assert!(ui.type_char('1'));
+        assert_eq!(ui.edit_text(edit), Some("1"));
+        assert_eq!(ui.edit_fresh, None);
+        assert!(ui.type_char('6'));
+        assert_eq!(ui.edit_text(edit), Some("16"));
+        assert!(ui.backspace());
+        assert_eq!(ui.edit_text(edit), Some("1"));
+        ui.cancel_edit();
+        ui.begin_edit(edit, "800".into());
+        assert!(ui.backspace());
+        assert_eq!(ui.edit_text(edit), Some(""));
+        assert_eq!(ui.edit_fresh, None);
+        assert!(!ui.backspace());
+    }
 
     #[test]
     fn automatic_update_reminders_are_limited_to_home() {

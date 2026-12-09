@@ -2,6 +2,14 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
+## 1.5.20：#48 Magic Trackpad 2 蓝牙电量
+
+固定核对 [MagicTrackpad2ForWindows v2.3 / `3392291af4814efb33d0d2b8b99948eca33a77a1`](https://github.com/vitoplantamura/MagicTrackpad2ForWindows/tree/3392291af4814efb33d0d2b8b99948eca33a77a1) 的 `AmtPtpHidFilter/Battery.c` 与 `Device.c`。该驱动在蓝牙传输上查询 Input `90`，校验百分比后向物理设备节点发布 `DEVPKEY_Bluetooth_Battery` 和 `System.Devices.BatteryLife`。原版 imbushuo 驱动未实现这条蓝牙上报路径，#49 的 USB `05AC:0265 / FF00:0014` 读取不能替代它。
+
+程序复用通用蓝牙后端读取系统属性；仅当主电量属性缺失时读取 `System.Devices.BatteryLife`，主属性存在但非法时不以备用缓存掩盖错误。驱动 HID 电量节点没有独立蓝牙地址时，沿真实 HID 父链查找首个 Bluetooth 节点，最多 16 层，拒绝循环、缺失节点和 USB / PCI / ROOT 等其他传输；该关联优先于 Container ID，仍保留唯一非零容器回退。匿名诊断新增 `ancestor_linked` 数量。连接确认、断开过滤、数值范围、样本时间和设备隔离规则沿用原路径。
+
+此方案要求用户安装支持蓝牙电量上报的兼容驱动（已核对 v2.3），程序不安装驱动、不读取触摸流，也不访问驱动的管理员控制接口。测试使用合成设备树与属性值验证关联、双设备、断开、属性缺失/非法及遍历边界，尚未取得 #48 反馈设备的实机验收。
+
 ## 1.5.18：索尼 MDR 蓝牙电量
 
 固定核对 BatteryHub [`829aaf2f84895d19dd862cbfea503090c57c4fd7`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/829aaf2f84895d19dd862cbfea503090c57c4fd7) 的 `sony_mdr.rs`、`bt_link.rs`，以及 MIT 的 [SonyHeadphonesClient / libmdr `6d6296ad48e02d58a9d1eb65a6f546a3a8069824`](https://github.com/mos9527/SonyHeadphonesClient/tree/6d6296ad48e02d58a9d1eb65a6f546a3a8069824) 的 `ProtocolV2T1.hpp`、`HeadphonesV2.cpp`。Rust 收发、解析、生命周期与测试独立实现。
@@ -35,7 +43,7 @@
 
 ### 蓝牙电量子节点关联
 
-枚举带 `DEVPKEY_Bluetooth_Battery` 属性的服务/音频节点，即使该节点没有蓝牙地址；只有其非零 Container ID 唯一对应一个可识别蓝牙节点的地址时才关联。缺失、非法或对应多个地址的容器均不猜测，也不按相同设备名称借用电量。
+枚举带 `DEVPKEY_Bluetooth_Battery` 属性的服务/音频节点，即使该节点没有蓝牙地址；主属性缺失时兼容 `System.Devices.BatteryLife`。驱动 HID 节点可沿有界真实父链关联到首个蓝牙节点，否则仅在非零 Container ID 唯一对应一个可识别蓝牙节点的地址时关联。缺失、非法或对应多个地址的容器均不猜测，也不按相同设备名称借用电量。
 
 明确断开的节点不参与电量选择；优先明确在线节点，其次连接状态未知的节点，同级冲突继续拒绝。最终仍需经典蓝牙、WinRT 或 PnP 在线证据，相同缓存值不刷新采样时间。反馈仅附最近后台轮询的匿名诊断（最多 4096 字节），含节点数量、容器关联、忽略旧值/无效值、候选电量和跳过原因，无名称、MAC、容器 GUID、实例路径及原始错误；打开反馈不新增查询。
 
@@ -955,7 +963,7 @@ GET必须恰好21字节，头`11 F9`，byte2/3取反小端VID为41E4，byte4/5�
 
 合成测试覆盖鼠标与键盘配对分离、严格长度、错误集合、配对变化、双接收器、共享通道锁及占位替换。失败不续期旧电量，样本 120 秒过期，发布间隔上限 10 秒。未进行本项目实机验收；实际描述符、键盘独占/鼠键共用、休眠和 Armoury Crate 共存待验证。
 
-## 未发布：2026-12-09 电量适配
+## 1.5.20：2026-12-09 电量适配
 
 - Viper Ultimate `1532:007B`：电量/充电读取对旧回复、回显和暂时离线增加有限重试；匹配 busy 只继续读取，设置写入仍不重发。
 - MCHOSE `5253:1020`：每次重新请求 `06`，间隔 120ms，最多八次，仍要求两次连续一致的有效状态；不由接收器 PID 推断型号或写入权限。
@@ -964,7 +972,7 @@ GET必须恰好21字节，头`11 F9`，byte2/3取反小端VID为41E4，byte4/5�
 
 来源、未解决型号与测试执行限制见 [议题复核记录](ISSUE_REVIEW_2026-12-09.md)。这些实现仍待对应设备实测。
 
-## 未发布：#54 / #55
+## 1.5.20：#54 / #55
 
 ### ROG STRIX IMPACT II WIRELESS
 

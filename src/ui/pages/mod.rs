@@ -241,20 +241,25 @@ fn danger_button(p: &mut Painter, ui: &mut Ui, r: R, label: &str, act: Act) {
     ui.hot(r, act);
 }
 
-/// 数字输入框（`.num`）。`active` = 正在编辑，边框变强调色。
-fn num_box(p: &mut Painter, r: R, text: &str, active: bool) {
+/// 输入框：显示焦点并登记原生插入光标。
+fn num_box(p: &mut Painter, ui: &mut Ui, r: R, text: &str, edit: Edit) {
+    let active = ui.focus == Some(edit) && !ui.show_close_dialog
+        && !ui.show_update_dialog && !ui.show_onboarding_dialog && ui.open_drop().is_none();
     p.round(r, layout::R_CTL, p.t.bg_sunken);
     p.round_stroke(
         r,
         layout::R_CTL,
         if active { p.t.accent } else { p.t.border_strong },
-        1.0,
+        if active { 1.5 } else { 1.0 },
     );
-    // 数字水平居中对齐，排版更对称平衡。
-    // 左右各让 6px：万一草稿比框还宽（用户硬敲到上限），字也不会压到描边上。
+    let text_r = R::new(r.x + 6.0, r.y, (r.w - 12.0).max(8.0), r.h);
+    if active {
+        let width = p.measure(text, 12.5, false).0.min((text_r.w - 4.0).max(0.0));
+        ui.edit_caret = Some(R::new(text_r.cx() + width / 2.0 + 1.0, r.cy() - 8.0, 1.5, 16.0));
+    }
     p.text(
         text,
-        R::new(r.x + 6.0, r.y, (r.w - 12.0).max(8.0), r.h),
+        text_r,
         12.5,
         false,
         p.t.text,
@@ -416,8 +421,7 @@ fn device_header(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
         .selected
         .map(|r| d.cfg.device_name(r))
         .unwrap_or(crate::tr!("设备详情"));
-    let back = (d.readings.len() > 1).then_some(Act::Nav(Page::Home));
-    page_heading(p, ui, c, name, back);
+    page_heading(p, ui, c, name, Some(Act::Nav(Page::Home)));
     let tabs = [
         (Page::Battery, crate::tr!("电量与设置")),
         (Page::Perf, crate::tr!("性能")),

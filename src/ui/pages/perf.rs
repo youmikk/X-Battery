@@ -51,7 +51,7 @@ fn dpi_preset_editor(p: &mut Painter, ui: &mut Ui, basic: &crate::backends::Snap
         );
         let input = R::new(card.x + 74.0, row.cy() - 15.0, 76.0, 30.0);
         let text = ui.edit_text(edit).map(str::to_string).unwrap_or_else(|| value.to_string());
-        num_box(p, input, &text, ui.focus == Some(edit));
+        num_box(p, ui, input, &text, edit);
         if basic.dpi.write_effect.is_some() && !basic.dpi.values.is_empty() {
             ui.hot(input, Act::Focus(edit));
             let apply_button = R::new(row.right() - 62.0, row.cy() - 15.0, 52.0, 30.0);
@@ -155,8 +155,8 @@ fn basic_dpi(p: &mut Painter, ui: &mut Ui, basic: &crate::backends::Snapshot,
                 p.text("Y", R::new(box_x.right() + 10.0, row.y, 14.0, row.h), 11.5, false, t.text3, Align::Left);
                 let box_y = R::new(box_x.right() + 26.0, row.cy() - 15.0, 68.0, 30.0);
                 if basic.dpi.stage_editable {
-                    num_box(p, box_x, &text_x, ui.focus == Some(edit_x));
-                    num_box(p, box_y, &text_y, ui.focus == Some(edit_y));
+                    num_box(p, ui, box_x, &text_x, edit_x);
+                    num_box(p, ui, box_y, &text_y, edit_y);
                     if basic.connected {
                         ui.hot(box_x, Act::Focus(edit_x));
                         ui.hot(box_y, Act::Focus(edit_y));
@@ -172,7 +172,7 @@ fn basic_dpi(p: &mut Painter, ui: &mut Ui, basic: &crate::backends::Snapshot,
                     .unwrap_or_else(|| stage.value.to_string());
                 let value_box = R::new(card.x + 74.0, row.cy() - 15.0, 76.0, 30.0);
                 if basic.dpi.stage_editable {
-                    num_box(p, value_box, &text, ui.focus == Some(edit_x));
+                    num_box(p, ui, value_box, &text, edit_x);
                     if basic.connected {
                         ui.hot(value_box, Act::Focus(edit_x));
                     }
@@ -232,15 +232,15 @@ fn basic_dpi(p: &mut Painter, ui: &mut Ui, basic: &crate::backends::Snapshot,
             );
             let edit_x = Edit::NewBasicDpiX(slot as u8);
             let edit_y = Edit::NewBasicDpiY(slot as u8);
-            let text_x = ui.edit_text(edit_x).unwrap_or("");
-            let text_y = ui.edit_text(edit_y).unwrap_or("");
+            let text_x = ui.edit_text(edit_x).unwrap_or("").to_string();
+            let text_y = ui.edit_text(edit_y).unwrap_or("").to_string();
             p.text("X", R::new(card.x + 74.0, row.y, 14.0, row.h), 11.5, false, t.text3, Align::Left);
             let box_x = R::new(card.x + 90.0, row.cy() - 15.0, 68.0, 30.0);
             p.text("Y", R::new(box_x.right() + 10.0, row.y, 14.0, row.h), 11.5, false, t.text3, Align::Left);
             let box_y = R::new(box_x.right() + 26.0, row.cy() - 15.0, 68.0, 30.0);
             let has_input = !text_x.trim().is_empty() || !text_y.trim().is_empty();
-            num_box(p, box_x, text_x, ui.focus == Some(edit_x));
-            num_box(p, box_y, text_y, ui.focus == Some(edit_y));
+            num_box(p, ui, box_x, &text_x, edit_x);
+            num_box(p, ui, box_y, &text_y, edit_y);
             ui.hot(box_x, Act::Focus(edit_x));
             ui.hot(box_y, Act::Focus(edit_y));
             p.text("DPI", R::new(box_y.right() + 8.0, row.y, 30.0, row.h), 12.0, false, t.text3, Align::Left);
@@ -280,7 +280,7 @@ fn basic_dpi(p: &mut Painter, ui: &mut Ui, basic: &crate::backends::Snapshot,
         let text = ui.edit_text(edit).map(str::to_string)
             .or_else(|| basic.dpi.current.map(|dpi| dpi.to_string())).unwrap_or_else(|| "—".into());
         let box_r = R::new(control.x, control.cy() - 15.0, 95.0, 30.0);
-        num_box(p, box_r, &text, ui.focus == Some(edit));
+        num_box(p, ui, box_r, &text, edit);
         ui.hot(box_r, Act::Focus(edit));
         button(p, ui, R::new(control.right() - 65.0, control.cy() - 15.0, 65.0, 30.0),
             crate::tr!("应用"), false, Act::ApplyEdit(edit));
@@ -488,7 +488,7 @@ pub(super) fn perf(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
             .map(|s| s.to_string())
             .unwrap_or_else(|| val.map(|v| v.to_string()).unwrap_or_else(|| "—".into()));
         let box_r = R::new(card.x + 74.0, row.cy() - 15.0, 76.0, 30.0);
-        num_box(p, box_r, &txt, ui.focus == Some(edit));
+        num_box(p, ui, box_r, &txt, edit);
         ui.hot(box_r, Act::Focus(edit));
         p.text(
             "DPI",
@@ -508,7 +508,7 @@ pub(super) fn perf(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
                 .unwrap_or_else(|| "—".into())
         });
         let cbox = R::new(sw.right() + 8.0, row.cy() - 15.0, 84.0, 30.0);
-        num_box(p, cbox, &ctxt, ui.focus == Some(ce));
+        num_box(p, ui, cbox, &ctxt, ce);
         ui.hot(cbox, Act::Focus(ce));
 
         // 右侧：当前标记 / 切换与应用按钮

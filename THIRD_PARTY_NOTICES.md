@@ -1,5 +1,11 @@
 # Third-party notices
 
+## Magic Trackpad 2 Bluetooth issue #48
+
+MagicTrackpad2ForWindows, https://github.com/vitoplantamura/MagicTrackpad2ForWindows, release v2.3 at `3392291af4814efb33d0d2b8b99948eca33a77a1`: `AmtPtpHidFilter/Battery.c` and `Device.c` document Bluetooth Input report `90` and publication of a validated percentage on the physical device node using `DEVPKEY_Bluetooth_Battery` and `System.Devices.BatteryLife`. The release includes a driver with Bluetooth battery publication; the original imbushuo driver does not implement that path.
+
+X-Battery independently reads those Windows properties and uses bounded native HID ancestry to associate addressless battery nodes with their Bluetooth device. No upstream driver implementation or binaries are incorporated, installed or redistributed. Tests use synthetic device trees and property values; the reporter's hardware remains unverified.
+
 ## ROG Impact II and Barracuda X issue references
 
 - G-Helper, https://github.com/seerge/g-helper, GPL-3.0: `app/Peripherals/Mouse/Models/StrixImpactIIWireless.cs` documents `0B05:1949` / wired `1947` and 25% battery increments. Wireless-Device-Battery-Monitor, https://github.com/ferloom/Wireless-Device-Battery-Monitor, GPL-3.0-or-later: `src/drivers/asus_mouse.rs`, blob `e619d1683296a53a896779070814863aa0036f09`, corroborates these identities and step-based battery replies. Local raw energy/configuration bytes remain unchanged; display values are explicitly approximate.

@@ -1,7 +1,9 @@
-1.5.19
+1.5.20
 
-- 修复任务栏电量条刷新、重建时的偶发崩溃。
-- 修复打开系统面板时，任务栏电量条与 Argus 等第三方挂件重叠的问题。
-- 修复雷蛇 Viper V2 Pro 在设备列表中重复显示的问题。
-- 修正 Razer Mouse Dock Chroma 底座误识别；Viper Ultimate 无线电量问题仍待排查。
-- 补充 HyperX Cloud II Wireless 的 MI_03 接口及按钮型 HID 描述符支持。
+- 修复单设备详情页缺少返回首页按钮的问题，并支持 Esc 返回或关闭当前编辑与弹窗。
+- DPI 输入框增加原生闪烁光标和焦点边框，编辑时保持普通文字显示。
+- 修正 ROG STRIX IMPACT II WIRELESS 的四档电量显示。
+- 新增雷蛇 Barracuda X 指定接收器、迈从 G75 V2 2.4G 和 Magic Trackpad 2 指定接口的只读电量查询。
+- 改进 Viper Ultimate 和迈从指定接收器的电量读取重试。
+- 兼容 MagicTrackpad2ForWindows v2.3 上报的蓝牙电量；妙控板蓝牙读取需要支持电量上报的驱动。
+- 新增设备路径仍需对应反馈设备实机复测。

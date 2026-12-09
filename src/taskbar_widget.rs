@@ -2078,47 +2078,6 @@ mod tests {
         assert!(collect_taskbar_obstacles(ptr::null_mut(), own_strip, bar, tray).is_empty());
     }
 
-    // Read-only opt-in check of the production collector on the real desktop.
-    // Keep Argus taskbar monitoring enabled and open a system panel during it.
-    #[test]
-    #[ignore = "requires Argus and opening the system panel during the 30-second observation"]
-    fn live_argus_obstacle_survives_system_panel_enumeration_gaps() {
-        unsafe extern "system" fn visit(hwnd: Handle, context: isize) -> i32 {
-            unsafe { (&mut *(context as *mut Vec<Handle>)).push(hwnd); }
-            1
-        }
-        let name = crate::win32::to_wide("Shell_TrayWnd");
-        let taskbar = unsafe { crate::win32::FindWindowW(name.as_ptr(), ptr::null()) };
-        assert!(!taskbar.is_null());
-        let argus_class = crate::win32::to_wide("ArgusTaskbarMonitor");
-        let started = std::time::Instant::now();
-        let (mut stable_samples, mut missed_by_enum) = (0, 0);
-        while started.elapsed() < Duration::from_secs(30) {
-            let argus = unsafe { FindWindowExW(taskbar, ptr::null_mut(), argus_class.as_ptr(), ptr::null()) };
-            assert!(!argus.is_null(), "enable Argus taskbar monitoring first");
-            let (mut bar, mut tray, mut before, mut after) = (Rect::default(), Rect::default(), Rect::default(), Rect::default());
-            assert_ne!(unsafe { GetWindowRect(taskbar, &mut bar) }, 0);
-            assert_ne!(unsafe { GetWindowRect(find_tray_notify(taskbar), &mut tray) }, 0);
-            assert_ne!(unsafe { GetWindowRect(argus, &mut before) }, 0);
-            let mut enumerated: Vec<Handle> = Vec::new();
-            unsafe { EnumChildWindows(taskbar, visit, (&mut enumerated as *mut Vec<Handle>) as isize); }
-            let obstacles = collect_taskbar_obstacles(taskbar, ptr::null_mut(), bar, tray);
-            assert_ne!(unsafe { GetWindowRect(argus, &mut after) }, 0);
-            if before == after && unsafe { IsWindowVisible(argus) } != 0 {
-                stable_samples += 1;
-                assert!(obstacles.contains(&after), "visible Argus was omitted: {after:?}");
-                let x = place_strip(bar, tray, 131, 1.0,
-                    crate::settings::TaskbarPosition::Right, &obstacles).unwrap();
-                assert!(x + 131 <= after.left || x >= after.right);
-                if !enumerated.contains(&argus) { missed_by_enum += 1; }
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        println!("stable samples={stable_samples}; recovered enumeration gaps={missed_by_enum}");
-        assert!(stable_samples >= 10);
-        assert!(missed_by_enum > 0, "open the affected system panel during this observation");
-    }
-
     #[test]
     fn embedded_strip_keeps_surface_and_click_bounds_when_taskbar_or_popup_is_raised() {
         struct NativeWindow(Handle);

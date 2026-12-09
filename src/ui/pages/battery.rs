@@ -662,7 +662,7 @@ fn rog_battery_settings(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) 
             .or_else(|| known_state(d).map(|s| s.low_warn.to_string()))
             .unwrap_or_else(|| "—".to_string());
         let box_r = R::new(ctl.x, ctl.cy() - 15.0, 62.0, 30.0);
-        num_box(p, box_r, &txt, ui.focus == Some(edit));
+        num_box(p, ui, box_r, &txt, edit);
         ui.hot(box_r, Act::Focus(edit));
         p.text(
             "%",

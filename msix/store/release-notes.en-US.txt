@@ -1,7 +1,9 @@
-1.5.19
+1.5.20
 
-- Fix an occasional crash while refreshing or rebuilding the taskbar battery display.
-- Fix overlap with Argus and other taskbar widgets when Windows system panels are open.
-- Fix duplicate Razer Viper V2 Pro entries in the device list.
-- Stop identifying the Razer Mouse Dock Chroma as a mouse. Viper Ultimate wireless battery reading remains under investigation.
-- Add HyperX Cloud II Wireless support for MI_03 interfaces and button-based HID descriptors.
+- Restore the Home button in device details even with one device; Esc closes the current interaction or returns Home.
+- Add a native blinking caret and focus border to DPI inputs while keeping plain text during editing.
+- Correct the four-level battery display for ROG STRIX IMPACT II WIRELESS.
+- Add read-only battery queries for the exact Barracuda X receiver, MCHOSE G75 V2 2.4G and Magic Trackpad 2 management interface.
+- Improve battery query retries for Viper Ultimate and selected MCHOSE receivers.
+- Read Bluetooth battery properties published by MagicTrackpad2ForWindows v2.3; a compatible battery-reporting driver is required.
+- New device paths still need validation with the reporting users' hardware.
