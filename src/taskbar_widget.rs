@@ -577,11 +577,54 @@ impl StripInstance {
 
 pub struct TaskbarWidget {
     instances: RefCell<Vec<StripInstance>>,
+    updates: WindowUpdates,
+    // Read-only queries during a synchronous window callback use the last
+    // completed state instead of borrowing the instances being updated.
+    visible_rects: RefCell<Vec<(Handle, Rect)>>,
+    available: Cell<bool>,
     enabled: Cell<bool>,
     light: Cell<bool>,
     position: Cell<crate::settings::TaskbarPosition>,
     monitor: RefCell<crate::settings::TaskbarMonitor>,
     content: RefCell<Option<StripContent>>,
+}
+
+#[derive(Default)]
+struct WindowUpdates {
+    running: Cell<bool>,
+    pending: Cell<bool>,
+    recreate: Cell<bool>,
+}
+
+struct ReadWindowGuard<'a>(&'a Cell<bool>);
+impl<'a> ReadWindowGuard<'a> {
+    fn new(running: &'a Cell<bool>) -> Self {
+        running.set(true);
+        Self(running)
+    }
+}
+impl Drop for ReadWindowGuard<'_> {
+    fn drop(&mut self) { self.0.set(false); }
+}
+
+impl WindowUpdates {
+    fn run(&self, recreate: bool, mut update: impl FnMut(bool)) {
+        self.pending.set(true);
+        self.recreate.set(self.recreate.get() || recreate);
+        if self.running.replace(true) { return; }
+        struct Reset<'a>(&'a Cell<bool>);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) { self.0.set(false); }
+        }
+        let _reset = Reset(&self.running);
+        // Win32 can synchronously call back while creating, painting or
+        // destroying a child window. Coalesce those requests; a continuous
+        // stream must yield to the message loop and resume at the next tick.
+        for _ in 0..2 {
+            if !self.pending.replace(false) { break; }
+            update(self.recreate.replace(false));
+        }
+    }
 }
 
 fn request_hover_repaint() {
@@ -720,6 +763,9 @@ impl TaskbarWidget {
         REPAINT_REQUESTED.store(1, Ordering::Release);
         Self {
             instances: RefCell::new(Vec::new()),
+            updates: WindowUpdates::default(),
+            visible_rects: RefCell::new(Vec::new()),
+            available: Cell::new(false),
             enabled: Cell::new(false),
             light: Cell::new(false),
             position: Cell::new(crate::settings::TaskbarPosition::Right),
@@ -747,30 +793,32 @@ impl TaskbarWidget {
             }
         }
         *self.content.borrow_mut() = content;
-        if !enabled {
-            self.destroy();
-            return;
-        }
-        self.ensure_windows();
-        self.paint_and_position();
+        self.update(false);
     }
 
     pub fn tick(&self) {
-        if !self.enabled.get() {
-            self.destroy();
-            return;
-        }
-        self.ensure_windows();
-        self.paint_and_position();
+        self.update(false);
     }
 
     pub fn recreate(&self) {
-        self.destroy();
-        if self.enabled.get() {
-            REPAINT_REQUESTED.store(1, Ordering::Release);
-            self.ensure_windows();
-            self.paint_and_position();
-        }
+        self.update(true);
+    }
+
+    fn update(&self, recreate: bool) {
+        self.updates.run(recreate, |recreate| {
+            if recreate || !self.enabled.get() { self.destroy(); }
+            if self.enabled.get() {
+                self.ensure_windows();
+                self.paint_and_position();
+            }
+            let instances = self.instances.borrow();
+            let rects = instances.iter().filter_map(|inst|
+                inst.screen_rect().map(|rect| (inst.hwnd, rect))).collect();
+            let available = instances.iter().any(StripInstance::host_available);
+            drop(instances);
+            *self.visible_rects.borrow_mut() = rects;
+            self.available.set(available);
+        });
     }
 
     pub fn invalidate(&self) {
@@ -779,6 +827,13 @@ impl TaskbarWidget {
 
     /// 返回指定被点击电量条窗口的屏幕矩形；未指定句柄时回退首个可见实例。
     pub fn screen_rect_for(&self, clicked: Handle) -> Option<Rect> {
+        if self.updates.running.get() {
+            let rects = self.visible_rects.borrow();
+            return rects.iter().find(|(hwnd, _)| *hwnd == clicked)
+                .or_else(|| rects.first()).map(|(_, rect)| *rect);
+        }
+        // Protect read-side Win32 calls too: a callback may request a rebuild.
+        let _guard = ReadWindowGuard::new(&self.updates.running);
         let instances = self.instances.borrow();
         if !clicked.is_null() {
             if let Some(rect) = instances
@@ -802,6 +857,8 @@ impl TaskbarWidget {
         {
             return false;
         }
+        if self.updates.running.get() { return self.available.get(); }
+        let _guard = ReadWindowGuard::new(&self.updates.running);
         self.instances.borrow().iter().any(StripInstance::host_available)
     }
 
@@ -1797,7 +1854,8 @@ fn horizontal_taskbar_supported(bar: Rect, tray: Rect) -> bool {
 
 impl Drop for TaskbarWidget {
     fn drop(&mut self) {
-        self.destroy();
+        self.enabled.set(false);
+        self.update(false);
         NOTIFY_WINDOW.store(0, Ordering::Relaxed);
     }
 }
@@ -1805,6 +1863,75 @@ impl Drop for TaskbarWidget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synchronous_destroy_callback_defers_rebuild_and_reads_without_borrow_panics() {
+        thread_local! {
+            static WIDGET: Cell<*const TaskbarWidget> = const { Cell::new(ptr::null()) };
+            static CALLBACKS: Cell<u32> = const { Cell::new(0) };
+        }
+        unsafe extern "system" fn callback(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize {
+            if msg == WM_DESTROY {
+                WIDGET.with(|slot| {
+                    let widget = slot.get();
+                    if widget.is_null() { return; }
+                    let widget = unsafe { &*widget };
+                    CALLBACKS.with(|count| count.set(count.get() + 1));
+                    assert!(widget.screen_rect_for(hwnd).is_none());
+                    assert!(!widget.host_available());
+                    widget.recreate();
+                    widget.tick();
+                    widget.sync(false, None, false, crate::settings::TaskbarPosition::Right,
+                        &crate::settings::TaskbarMonitor::Primary);
+                });
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+        }
+        let class_name = crate::win32::to_wide("XBatteryReentrantDestroyTest");
+        let instance = unsafe { crate::win32::GetModuleHandleW(ptr::null()) };
+        let class = WndClassExW {
+            cb_size: core::mem::size_of::<WndClassExW>() as u32,
+            style: 0, wnd_proc: Some(callback), cls_extra: 0, wnd_extra: 0,
+            h_instance: instance, h_icon: ptr::null_mut(), h_cursor: ptr::null_mut(),
+            hbr_background: ptr::null_mut(), menu_name: ptr::null(),
+            class_name: class_name.as_ptr(), h_icon_sm: ptr::null_mut(),
+        };
+        assert_ne!(unsafe { RegisterClassExW(&class) }, 0);
+        let hwnd = unsafe { CreateWindowExW(0, class_name.as_ptr(), ptr::null(), WS_POPUP,
+            -32000, -32000, 1, 1, ptr::null_mut(), ptr::null_mut(), instance, ptr::null_mut()) };
+        assert!(!hwnd.is_null());
+        let widget = TaskbarWidget::new(ptr::null_mut(), 0);
+        widget.instances.borrow_mut().push(StripInstance::new(hwnd, ptr::null_mut(), false));
+        WIDGET.with(|slot| slot.set(&widget));
+        widget.tick();
+        WIDGET.with(|slot| slot.set(ptr::null()));
+        CALLBACKS.with(|count| assert_eq!(count.get(), 1));
+        assert_eq!(unsafe { IsWindow(hwnd) }, 0);
+        assert!(widget.instances.borrow().is_empty());
+        assert!(!widget.updates.running.get() && !widget.updates.pending.get()
+            && !widget.updates.recreate.get());
+    }
+
+    #[test]
+    fn reentrant_updates_are_bounded_and_recreate_survives_until_next_tick() {
+        let updates = WindowUpdates::default();
+        let mut calls = Vec::new();
+        updates.run(false, |recreate| {
+            calls.push(recreate);
+            updates.run(true, |_| panic!("must not run inside an update"));
+        });
+        assert_eq!(calls, [false, true]);
+        assert!(updates.pending.get() && updates.recreate.get());
+        updates.run(false, |recreate| calls.push(recreate));
+        assert_eq!(calls, [false, true, true]);
+        assert!(!updates.pending.get() && !updates.recreate.get() && !updates.running.get());
+        {
+            let _read = ReadWindowGuard::new(&updates.running);
+            updates.run(true, |_| panic!("must defer during read-side window calls"));
+        }
+        updates.run(false, |recreate| assert!(recreate));
+        assert!(!updates.pending.get());
+    }
 
     #[test]
     fn strip_click_uses_visibility_at_press_and_allows_immediate_reopen() {
