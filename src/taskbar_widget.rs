@@ -9,7 +9,7 @@ use core::ffi::c_void;
 mod render;
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     ptr,
     sync::{
         atomic::{AtomicU32, AtomicUsize, Ordering},
@@ -1703,19 +1703,45 @@ fn detect_win11_widgets_obstacle(
     )
 }
 
+fn direct_children_with(mut next: impl FnMut(Handle) -> Handle) -> Vec<Handle> {
+    let mut children = Vec::new();
+    let mut visited = BTreeSet::new();
+    let mut after = ptr::null_mut();
+    // Another process can reorder or destroy windows while we walk them.
+    // Bound both repeated handles and a continuously changing child list.
+    for _ in 0..256 {
+        let child = next(after);
+        if child.is_null() || !visited.insert(child as usize) { break; }
+        children.push(child);
+        after = child;
+    }
+    children
+}
+
 /// 枚举任务栏内嵌入的第三方子窗口与悬浮在任务栏带上的第三方挂件/贴图。
 fn collect_taskbar_obstacles(taskbar: Handle, self_hwnd: Handle, bar: Rect, tray: Rect) -> Vec<Rect> {
+    collect_taskbar_obstacles_with(taskbar, self_hwnd, bar, tray, |parent, child, top, context| unsafe {
+        EnumChildWindows(parent, child, context);
+        EnumWindows(top, context);
+    })
+}
+
+fn collect_taskbar_obstacles_with(taskbar: Handle, self_hwnd: Handle, bar: Rect, tray: Rect,
+    enumerate: impl FnOnce(Handle, EnumWndProc, EnumWndProc, isize)) -> Vec<Rect> {
+    if taskbar.is_null() { return Vec::new(); }
     struct Collector {
         self_hwnd: Handle,
         self_pid: u32,
         bar: Rect,
         tray: Rect,
         obstacles: Vec<Rect>,
+        visited: BTreeSet<usize>,
     }
 
     unsafe extern "system" fn enum_child_proc(hwnd: Handle, lparam: isize) -> i32 {
         let ctx = unsafe { &mut *(lparam as *mut Collector) };
-        if hwnd == ctx.self_hwnd || unsafe { IsWindowVisible(hwnd) } == 0 {
+        if !ctx.visited.insert(hwnd as usize)
+            || hwnd == ctx.self_hwnd || unsafe { IsWindowVisible(hwnd) } == 0 {
             return 1;
         }
         let mut rect = Rect::default();
@@ -1735,7 +1761,8 @@ fn collect_taskbar_obstacles(taskbar: Handle, self_hwnd: Handle, bar: Rect, tray
 
     unsafe extern "system" fn enum_top_proc(hwnd: Handle, lparam: isize) -> i32 {
         let ctx = unsafe { &mut *(lparam as *mut Collector) };
-        if hwnd == ctx.self_hwnd
+        if !ctx.visited.insert(hwnd as usize)
+            || hwnd == ctx.self_hwnd
             || unsafe { IsWindowVisible(hwnd) } == 0
             || unsafe { IsIconic(hwnd) } != 0
         {
@@ -1768,12 +1795,20 @@ fn collect_taskbar_obstacles(taskbar: Handle, self_hwnd: Handle, bar: Rect, tray
         bar,
         tray,
         obstacles: Vec::new(),
+        visited: BTreeSet::new(),
     };
     let ptr = (&mut collector as *mut Collector) as isize;
-    unsafe {
-        EnumChildWindows(taskbar, enum_child_proc, ptr);
-        EnumWindows(enum_top_proc, ptr);
+    // System panels can make EnumChildWindows omit taskbar children (#42).
+    // FindWindowExW still resolves them against the known parent. Query each
+    // live rectangle; do not reserve a cached width or special-case Argus.
+    for child in direct_children_with(|after| unsafe {
+        FindWindowExW(taskbar, after, ptr::null(), ptr::null())
+    }) {
+        if unsafe { GetParent(child) } == taskbar {
+            unsafe { enum_child_proc(child, ptr); }
+        }
     }
+    enumerate(taskbar, enum_child_proc, enum_top_proc, ptr);
     collector.obstacles
 }
 
@@ -1973,6 +2008,115 @@ mod tests {
         assert_eq!(left_avail, 1668);
         assert_eq!(left_x, 10);
         assert!(left_x + 120 <= tray.left);
+    }
+
+    #[test]
+    fn direct_child_walk_stops_when_windows_disappear_repeat_or_keep_changing() {
+        assert!(direct_children_with(|_| ptr::null_mut()).is_empty());
+        let handles = [1usize, 2, 1];
+        let mut index = 0;
+        let children = direct_children_with(|after| {
+            assert_eq!(after as usize, [0, 1, 2][index]);
+            let handle = handles[index];
+            index += 1;
+            handle as Handle
+        });
+        assert_eq!(children, [1usize as Handle, 2usize as Handle]);
+        assert_eq!(index, 3);
+        let mut calls = 0;
+        assert_eq!(direct_children_with(|_| {
+            calls += 1;
+            calls as Handle
+        }).len(), 256);
+        assert_eq!(calls, 256);
+    }
+
+    #[test]
+    fn native_widget_is_avoided_even_when_shell_enumeration_omits_it() {
+        struct Host(Handle);
+        impl Drop for Host {
+            fn drop(&mut self) { unsafe { DestroyWindow(self.0); } }
+        }
+        let instance = unsafe { crate::win32::GetModuleHandleW(ptr::null()) };
+        let visible = 0x1000_0000;
+        let create = |class: &str, parent: Handle, x, width, shown| {
+            let class = crate::win32::to_wide(class);
+            let hwnd = unsafe {
+                CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, class.as_ptr(), ptr::null(),
+                    if parent.is_null() { WS_POPUP } else { WS_CHILD }
+                        | if shown { visible } else { 0 },
+                    x, if parent.is_null() { -32000 } else { 0 }, width, 48,
+                    parent, ptr::null_mut(), instance, ptr::null_mut())
+            };
+            assert!(!hwnd.is_null());
+            hwnd
+        };
+        let host = Host(create("STATIC", ptr::null_mut(), -32000, 1000, true));
+        let widget = create("STATIC", host.0, 700, 160, true);
+        let own_strip = create("STATIC", host.0, 565, 131, true);
+        create("STATIC", host.0, 650, 40, false); // hidden widget
+        create("STATIC", host.0, 0, 1000, true); // full-width container
+        create("BUTTON", host.0, 520, 100, true); // native taskbar control
+        create("STATIC", host.0, 900, 100, true); // inside the tray
+        create("STATIC", host.0, 480, 3, true); // decoration
+        let bar = Rect::new(-32000, -32000, -31000, -31952);
+        let tray = Rect::new(-31100, -32000, -31000, -31952);
+        let omitted = || collect_taskbar_obstacles_with(host.0, own_strip, bar, tray, |_, _, _, _| {});
+        let expected = Rect::new(-31300, -32000, -31140, -31952);
+        assert_eq!(omitted(), [expected]);
+        // Both discovery paths see the widget, but it occupies one obstacle.
+        assert_eq!(collect_taskbar_obstacles(host.0, own_strip, bar, tray), [expected]);
+        let x = place_strip(bar, tray, 131, 1.0,
+            crate::settings::TaskbarPosition::Right, &omitted()).unwrap();
+        assert_eq!(x + 131 + 4, expected.left);
+        // A growing/moving widget must be measured again, not cached at its old width.
+        assert_ne!(unsafe { SetWindowPos(widget, ptr::null_mut(), 640, 0, 200, 48,
+            SWP_NOACTIVATE | SWP_NOZORDER) }, 0);
+        assert_eq!(omitted(), [Rect::new(-31360, -32000, -31160, -31952)]);
+        unsafe { ShowWindow(widget, 0); }
+        assert!(omitted().is_empty());
+        assert!(collect_taskbar_obstacles(ptr::null_mut(), own_strip, bar, tray).is_empty());
+    }
+
+    // Read-only opt-in check of the production collector on the real desktop.
+    // Keep Argus taskbar monitoring enabled and open a system panel during it.
+    #[test]
+    #[ignore = "requires Argus and opening the system panel during the 30-second observation"]
+    fn live_argus_obstacle_survives_system_panel_enumeration_gaps() {
+        unsafe extern "system" fn visit(hwnd: Handle, context: isize) -> i32 {
+            unsafe { (&mut *(context as *mut Vec<Handle>)).push(hwnd); }
+            1
+        }
+        let name = crate::win32::to_wide("Shell_TrayWnd");
+        let taskbar = unsafe { crate::win32::FindWindowW(name.as_ptr(), ptr::null()) };
+        assert!(!taskbar.is_null());
+        let argus_class = crate::win32::to_wide("ArgusTaskbarMonitor");
+        let started = std::time::Instant::now();
+        let (mut stable_samples, mut missed_by_enum) = (0, 0);
+        while started.elapsed() < Duration::from_secs(30) {
+            let argus = unsafe { FindWindowExW(taskbar, ptr::null_mut(), argus_class.as_ptr(), ptr::null()) };
+            assert!(!argus.is_null(), "enable Argus taskbar monitoring first");
+            let (mut bar, mut tray, mut before, mut after) = (Rect::default(), Rect::default(), Rect::default(), Rect::default());
+            assert_ne!(unsafe { GetWindowRect(taskbar, &mut bar) }, 0);
+            assert_ne!(unsafe { GetWindowRect(find_tray_notify(taskbar), &mut tray) }, 0);
+            assert_ne!(unsafe { GetWindowRect(argus, &mut before) }, 0);
+            let mut enumerated: Vec<Handle> = Vec::new();
+            unsafe { EnumChildWindows(taskbar, visit, (&mut enumerated as *mut Vec<Handle>) as isize); }
+            let obstacles = collect_taskbar_obstacles(taskbar, ptr::null_mut(), bar, tray);
+            assert_ne!(unsafe { GetWindowRect(argus, &mut after) }, 0);
+            if before == after && unsafe { IsWindowVisible(argus) } != 0 {
+                stable_samples += 1;
+                assert!(obstacles.contains(&after), "visible Argus was omitted: {after:?}");
+                let x = place_strip(bar, tray, 131, 1.0,
+                    crate::settings::TaskbarPosition::Right, &obstacles).unwrap();
+                assert!(x + 131 <= after.left || x >= after.right);
+                if !enumerated.contains(&argus) { missed_by_enum += 1; }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        println!("stable samples={stable_samples}; recovered enumeration gaps={missed_by_enum}");
+        assert!(stable_samples >= 10);
+        assert!(missed_by_enum > 0, "open the affected system panel during this observation");
     }
 
     #[test]
