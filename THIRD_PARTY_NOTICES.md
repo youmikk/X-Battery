@@ -1,5 +1,13 @@
 # Third-party notices
 
+## ROG Impact II and Barracuda X issue references
+
+- G-Helper, https://github.com/seerge/g-helper, GPL-3.0: `app/Peripherals/Mouse/Models/StrixImpactIIWireless.cs` documents `0B05:1949` / wired `1947` and 25% battery increments. Wireless-Device-Battery-Monitor, https://github.com/ferloom/Wireless-Device-Battery-Monitor, GPL-3.0-or-later: `src/drivers/asus_mouse.rs`, blob `e619d1683296a53a896779070814863aa0036f09`, corroborates these identities and step-based battery replies. Local raw energy/configuration bytes remain unchanged; display values are explicitly approximate.
+- Wireless-Device-Battery-Monitor at `9aee18ba1a8e4c7d50720ba4a2ddef08e10cf055`, `src/drivers/barracuda_x.rs`, documents the Macronix `1532:0552` bridge and returning to local mode after an unacknowledged remote-mode request.
+- barracuda-x-battery, https://github.com/nightdevx/barracuda-x-battery at `c9d2b2e377fd5225b0297c20de1f632fce4c8343`, MIT, `barracuda.py`, documents the bridge handshake, Airoha framing, remote acknowledgements and battery/cable GET fields. It credits mehdibouchami/razer-barracuda-x-battery for YS-Tech framing and KhromotozzDevOut/razer-barracuda-battery-tray plus leag/razer-barracuda for Macronix protocol research.
+
+These protocol facts and the published 38% response inform an independent Rust adapter restricted to the exact Macronix receiver collection. No EQ, volume, gaming, standby or firmware-setting command is imported. Tests exercise synthetic failures and the public response; hardware and audio-coexistence acceptance remain pending.
+
 ## December 9 battery issue follow-up
 
 - Wireless-Device-Battery-Monitor, https://github.com/ferloom/Wireless-Device-Battery-Monitor, GPL-3.0-or-later: `src/drivers/razer.rs` at `7d2a810802731fc4542155b592195f39eb7d48ec` documents battery mailbox retries and busy polling; `src/drivers/mchose_glw.rs` at `e59c846989314d32b8e09a71fcb04bbd7fea5adf` documents the G75 V2 offset-zero configuration read, checksum and battery field, crediting the original BatteryHub / M HUB research.

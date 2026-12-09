@@ -25,6 +25,7 @@ pub struct Snapshot {
     pub link_mode: String,
     pub report_id: u8,
     pub cache_key: Option<String>,
+    pub source_usb: Option<(u16, u16)>,
     /// 解析失败的帧（key -> 原因）。不让一帧读失败就整体失败。
     pub failed: BTreeMap<String, String>,
 }
@@ -48,6 +49,21 @@ impl Snapshot {
 
     pub fn battery(&self) -> Option<crate::device::Battery> {
         if !self.parsed_frame("12:07:00") || self.state.power > 100 { return None; }
+        // Impact II reports 0..4 battery steps, not a measured percentage.
+        if matches!(self.source_usb, Some((0x0b05, 0x1949 | 0x1947))) {
+            if self.state.power == 0 && self.state.charging == 0 { return None; }
+            use crate::device::BatteryLevel;
+            let level = match self.state.power {
+                0 => BatteryLevel::Critical, 1 => BatteryLevel::Low,
+                2 => BatteryLevel::Medium, 3 => BatteryLevel::Good,
+                4 => BatteryLevel::Full, _ => return None,
+            };
+            return Some(crate::device::Battery {
+                percent: None, estimated_percent: Some(self.state.power * 25),
+                charging: Some(self.state.charging != 0), voltage_mv: Some(self.state.voltage_mv),
+                approximate: true, level: Some(level),
+            });
+        }
         Some(crate::device::Battery {
             estimated_percent: None,
             percent: Some(self.state.power), charging: Some(self.state.charging != 0),
@@ -140,6 +156,70 @@ pub(crate) fn read_configuration_with(
 mod battery_tests {
     use super::*;
 
+    fn energy(raw: u8) -> Snapshot {
+        let mut snapshot = Snapshot::default();
+        let mut frame = vec![0; 65]; frame[..3].copy_from_slice(&[0, 0x12, 7]);
+        frame[5] = raw; frame[7] = 1;
+        snapshot.frames.insert("12:07:00".into(), frame);
+        parse_all(&mut snapshot);
+        snapshot
+    }
+
+    #[test]
+    fn impact_ii_fourth_step_is_approximate_full_and_other_devices_keep_percentages() {
+        for pid in [0x1949, 0x1947] {
+            for raw in 0..=255 {
+                let mut snapshot = energy(raw); snapshot.source_usb = Some((0x0b05, pid));
+                let battery = snapshot.battery();
+                assert_eq!(battery.is_some(), (1..=4).contains(&raw));
+                if let Some(battery) = battery {
+                    assert_eq!(battery.percent, None);
+                    assert_eq!(battery.display_percent().unwrap().label(true), format!("≈{}%", raw * 25));
+                    assert_eq!(snapshot.state.power, raw);
+                }
+            }
+        }
+        for source in [None, Some((0x1532, 0x1949)), Some((0x0b05, 0x1ace))] {
+            let mut snapshot = energy(4); snapshot.source_usb = source;
+            let battery = snapshot.battery().unwrap();
+            assert_eq!(battery.percent, Some(4)); assert!(!battery.approximate);
+        }
+        let mut snapshot = energy(4); snapshot.source_usb = Some((0x0b05, 0x1949));
+        snapshot.state.charging = 1;
+        assert_eq!(snapshot.battery().unwrap().charging, Some(true));
+        snapshot.state.power = 0;
+        assert_eq!(snapshot.battery().unwrap().display_percent().unwrap().value, 0);
+        snapshot.frames.remove("12:07:00");
+        assert!(snapshot.battery().is_none());
+    }
+
+    #[test]
+    fn impact_ii_cache_retains_raw_steps_and_old_cache_uses_current_usb_identity() {
+        let mut snapshot = energy(4);
+        snapshot.source_usb = Some((0x0b05, 0x1949));
+        snapshot.taken_unix = unix_now(); snapshot.taken = Some(Instant::now());
+        snapshot.cache_key = Some("0123456789abcdef".into()); snapshot.link_mode = "Wireless24G".into();
+        let text = snapshot.to_cache_text();
+        let restored = Snapshot::from_cache_text(&text).unwrap();
+        assert_eq!(restored.state.power, 4);
+        assert_eq!(restored.battery().unwrap().display_percent().unwrap().value, 100);
+        let old = text.lines().filter(|line| !line.starts_with("source_usb=")).collect::<Vec<_>>().join("\n");
+        let old = Snapshot::from_cache_text(&old).unwrap();
+        let link = Link { mode: "Wireless24G".into(), report_id: 0, read_only: false,
+            all_interfaces: vec![], iface: crate::hid::HidInterface {
+                path: "impact-ii".into(), vendor_id: 0x0b05, product_id: 0x1949,
+                usage_page: 0xff01, usage: 1, input_len: 65, output_len: 65, feature_len: 0,
+                product: "ROG STRIX IMPACT II WIRELESS".into(), serial: String::new() } };
+        let mut cache = SnapshotCache::new(30);
+        let loaded = cache.get_with(&link, Some("0123456789abcdef"), || Some(old),
+            || panic!("fresh matching cache"), |_| panic!("no rewrite"));
+        assert_eq!(loaded.snapshot.battery().unwrap().display_percent().unwrap().label(true), "≈100%");
+        let cached = cache.get_with(&link, Some("0123456789abcdef"), || panic!("memory hit"),
+            || panic!("memory hit"), |_| panic!("memory hit"));
+        assert_eq!(cached.snapshot.state.power, 4);
+        assert_eq!(cached.snapshot.battery().unwrap().display_percent().unwrap().value, 100);
+    }
+
     #[test]
     fn invalid_energy_frames_are_unknown_while_valid_zero_is_reported() {
         let mut snapshot = Snapshot::default();
@@ -210,9 +290,11 @@ pub struct FetchOutcome {
 }
 
 pub fn fetch_light(dev: &mut HidDevice, report_id: u8, link_mode: &str) -> FetchOutcome {
-    fetch_light_with(report_id, link_mode, |rid, cmd, sub, tail| {
+    let mut outcome = fetch_light_with(report_id, link_mode, |rid, cmd, sub, tail| {
         dev.xfer(rid, cmd, sub, tail, crate::hid::DEFAULT_TIMEOUT_MS)
-    })
+    });
+    std::sync::Arc::make_mut(&mut outcome.snapshot).source_usb = Some(dev.usb_id());
+    outcome
 }
 
 pub fn fetch_light_with<F>(
@@ -285,6 +367,7 @@ pub fn fetch(
 ) -> FetchOutcome {
     let started = Instant::now();
     let mut snap = Snapshot {
+        source_usb: Some(dev.usb_id()),
         link_mode: link_mode.to_string(),
         report_id,
         ..Default::default()
@@ -440,6 +523,9 @@ impl Snapshot {
             s.push_str(key);
             s.push('\n');
         }
+        if let Some((vendor, product)) = self.source_usb {
+            s.push_str(&format!("source_usb={vendor:04x}:{product:04x}\n"));
+        }
         for (k, v) in &self.frames {
             s.push_str("frame ");
             s.push_str(k);
@@ -481,6 +567,10 @@ impl Snapshot {
                 if v.len() == 16 && v.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                     snap.cache_key = Some(v.to_string());
                 }
+            } else if let Some(v) = line.strip_prefix("source_usb=") {
+                snap.source_usb = v.split_once(':').and_then(|(vendor, product)| {
+                    Some((u16::from_str_radix(vendor, 16).ok()?, u16::from_str_radix(product, 16).ok()?))
+                });
             } else if let Some(rest) = line.strip_prefix("frame ") {
                 let mut it = rest.splitn(2, ' ');
                 let key = it.next().unwrap_or("").to_string();
@@ -547,7 +637,12 @@ fn cached_hit(
 ) -> Option<std::sync::Arc<Snapshot>> {
     let s = slot.as_ref()?;
     if cache_matches(s, ttl, key, link) {
-        Some(std::sync::Arc::clone(s))
+        let mut snapshot = std::sync::Arc::clone(s);
+        let source = Some((link.iface.vendor_id, link.iface.product_id));
+        if snapshot.source_usb != source {
+            std::sync::Arc::make_mut(&mut snapshot).source_usb = source;
+        }
+        Some(snapshot)
     } else {
         None
     }
@@ -689,8 +784,9 @@ impl SnapshotCache {
         }
 
         // 2) 磁盘（跨进程复用，CLI 每次都重启，没有这层缓存就没意义）
-        if let Some(s) = key.and_then(|_| load()) {
+        if let Some(mut s) = key.and_then(|_| load()) {
             if cache_matches(&s, self.ttl, key, link) {
+                s.source_usb = Some((link.iface.vendor_id, link.iface.product_id));
                 let s = std::sync::Arc::new(s);
                 self.snapshot = Some(std::sync::Arc::clone(&s));
                 return FetchOutcome {
@@ -704,6 +800,7 @@ impl SnapshotCache {
         // 3) 真读设备
         let mut out = fetch();
         let snapshot = std::sync::Arc::make_mut(&mut out.snapshot);
+        snapshot.source_usb = Some((link.iface.vendor_id, link.iface.product_id));
         snapshot.cache_key = device_identity(&snapshot.identity)
             .map(|identity| cache_key(link, &identity))
             .filter(|observed| Some(observed.as_str()) == key);

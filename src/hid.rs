@@ -492,6 +492,7 @@ fn query_report_transfer(handle: Handle, event: Handle, report: &mut [u8],
 /// 一个已打开的命令通道。读写分别使用可取消的 overlapped 句柄。
 pub struct HidDevice {
     capture_path: String,
+    usb_id: (u16, u16),
     /// 写句柄，用于 WriteFile 或 HID Output Report 控制传输。
     write_handle: Handle,
     /// overlapped 读句柄
@@ -517,6 +518,8 @@ pub struct HidDevice {
 }
 
 impl HidDevice {
+    pub(crate) fn usb_id(&self) -> (u16, u16) { self.usb_id }
+
     /// 原样收发品牌协议帧；匹配必须包含设备索引、功能及事务标识。
     pub fn transact(
         &mut self,
@@ -747,6 +750,7 @@ impl HidDevice {
         }
 
         Ok(HidDevice {
+            usb_id: (iface.vendor_id, iface.product_id),
             capture_path: iface.path.clone(),
             write_handle,
             write_event,

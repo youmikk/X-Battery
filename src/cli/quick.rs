@@ -8,12 +8,13 @@ pub(super) fn render(outcome: &FetchOutcome, cache_age_sec: u64) -> String {
     let energy = snapshot.parsed_frame("12:07:00");
     let performance = snapshot.parsed_frame("12:04:00");
     let profile = snapshot.parsed_frame("12:00:00");
-    let percent = snapshot.battery().and_then(|battery| battery.percent);
+    let percent = snapshot.battery().and_then(|battery| battery.display_percent());
     let complete = energy && performance && profile && percent.is_some();
     let mut output = String::with_capacity(384);
     let _ = writeln!(output, "state={}", if complete { "ok" } else { "partial" });
     if let Some(percent) = percent {
-        let _ = writeln!(output, "level={percent}");
+        let _ = writeln!(output, "level={}", percent.value);
+        if percent.approximate { let _ = writeln!(output, "level_approximate=yes"); }
     }
     if energy {
         let _ = writeln!(output, "voltage_mv={}", state.voltage_mv);
@@ -87,6 +88,17 @@ mod tests {
             .lines()
             .map(|line| line.split_once('=').unwrap())
             .collect()
+    }
+
+    #[test]
+    fn impact_ii_quick_output_labels_the_fourth_step_without_claiming_precision() {
+        let mut outcome = outcome_with(|sub, mut frame| {
+            if sub == 7 { frame[5] = 4; } Some(frame)
+        });
+        std::sync::Arc::make_mut(&mut outcome.snapshot).source_usb = Some((0x0b05, 0x1949));
+        let output = render(&outcome, 0);
+        assert!(output.starts_with("state=ok\nlevel=100\nlevel_approximate=yes\n"));
+        assert_eq!(outcome.snapshot.state.power, 4);
     }
 
     #[test]
