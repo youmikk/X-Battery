@@ -2,6 +2,18 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
+## 1.5.21：EVO80 与试验性 Semico 键盘读取
+
+EVO80 来源为 [BatteryHub `e59c846989314d32b8e09a71fcb04bbd7fea5adf`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/blob/e59c846989314d32b8e09a71fcb04bbd7fea5adf/src/drivers/via_dongle.rs)，GPL-3.0-or-later。#44 的诊断确认 EVO80 2.4G 接口为 `36B0:3002 / MI_01 / FF60:0061 / 33/33/0`。新增路径限定完整产品名 `EVO80 2.4G` 或 `EVO80`，不放开整个 `36B0` 厂商；双向报告 ID 必须均为 0，同接口组出现多个管理集合时拒绝查询。
+
+先发带 Windows Report 0 的 `08 00 07`，最多两次，接受 `08 00 07 <1..100>` 回包；不支持时回退到 PMO `AA 10 00 00 18` 开会话、`AA 30 00 00 18` 读电量、`AA 11 00 00 18` 退出。PMO 响应必须匹配命令并在 payload byte7 返回 `55`，byte8 为电量。开会话最多重试两次，之后无论是否得到电量都发送退出；退出应答未确认时再补发一次退出且不发布电量。确认协议后仅沿用该协议，失败后清除协议提示。两种读取均不推断充电状态。
+
+Semico 来源为 [Octans `14f31a9f9bbd1cf9f6e7e41e569e6aa9142a7b65`](https://github.com/s0ng1v/Octans/blob/14f31a9f9bbd1cf9f6e7e41e569e6aa9142a7b65/engine/family_request.c)，GPL-3.0-only。#59 狼蛛 S99 与 #56 狼途 GK65 均报告 `1A2C:7FFF / FF01:0001 / 65/65/0`。仅在唯一管理集合和双向 Report 0 已验证时发送 `00 AA 55 CC 33 0E` 加零。剥离 Report 0 后检查 `AA 55 CC 33 0E`，byte5 必须为 1–100，byte6 只接受 1–3；拒绝离线、回显、短帧及非法值。保留原始读数为百分比，充电状态未知，不按共享接收器 ID 宣称具体型号。
+
+这条 Semico 路径为试验性适配：BatteryHub 明确将 `1A2C:7FFF` 列为协议尚未确认的设备，Octans 的表项和解析器并非对应 S99/GK65 的真机证明。测试只验证实现与重建回包，实际查询是否有回复、电量是否与厂商一致及是否影响按键输入均待反馈设备验证。
+
+两条路径每次读取均在通道锁内重新确认接口、产品和序列号；成功查询至少间隔 60 秒，失败退避 300 秒，按接口实例隔离并在拔出后清除。不返回缓存读数、不刷新旧电量时间；有效采样沿用 120 秒过期机制。查询与退出过程均接入匿名诊断及已有通信采集。
+
 ## 1.5.20：#48 Magic Trackpad 2 蓝牙电量
 
 固定核对 [MagicTrackpad2ForWindows v2.3 / `3392291af4814efb33d0d2b8b99948eca33a77a1`](https://github.com/vitoplantamura/MagicTrackpad2ForWindows/tree/3392291af4814efb33d0d2b8b99948eca33a77a1) 的 `AmtPtpHidFilter/Battery.c` 与 `Device.c`。该驱动在蓝牙传输上查询 Input `90`，校验百分比后向物理设备节点发布 `DEVPKEY_Bluetooth_Battery` 和 `System.Devices.BatteryLife`。原版 imbushuo 驱动未实现这条蓝牙上报路径，#49 的 USB `05AC:0265 / FF00:0014` 读取不能替代它。

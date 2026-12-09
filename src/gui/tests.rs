@@ -1913,14 +1913,16 @@ use super::store_updates::StorePreparation;
     fn batch_query_adapters_preserve_timestamps_and_expire_independently() {
         for backend in [BackendId::AulaL9, BackendId::MchoseA5, BackendId::RazerKraken,
             BackendId::MchoseG3, BackendId::MchoseReadonly,
-            BackendId::Nuphy, BackendId::Rainy75V2, BackendId::EndgameWe] {
+            BackendId::Nuphy, BackendId::Rainy75V2, BackendId::EndgameWe,
+            BackendId::Evo80, BackendId::SemicoKeyboard] {
             assert_eq!(Signal::new(60).work_interval_ms(backend.publish_interval_limit_ms()),60000);
             let now=std::time::Instant::now();let mut shared=Shared::new(Settings::default());
             let mut first=snapshot(backend,"batch-first",63);let mut second=snapshot(backend,"batch-second",80);
             for s in [&mut first,&mut second] {s.battery_at=Some(now);s.battery.as_mut().unwrap().charging=Some(true);
                 s.target.family=match backend {
                     BackendId::RazerKraken => DeviceFamily::Headset,
-                    BackendId::Nuphy | BackendId::Rainy75V2 => DeviceFamily::Keyboard,
+                    BackendId::Nuphy | BackendId::Rainy75V2 | BackendId::Evo80
+                        | BackendId::SemicoKeyboard => DeviceFamily::Keyboard,
                     _ => DeviceFamily::Mouse,
                 };}
             let present=|snapshots|crate::backends::Poll {snapshots,

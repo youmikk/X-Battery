@@ -1,9 +1,6 @@
-1.5.20
+1.5.21
 
-- Restore the Home button in device details even with one device; Esc closes the current interaction or returns Home.
-- Add a native blinking caret and focus border to DPI inputs while keeping plain text during editing.
-- Correct the four-level battery display for ROG STRIX IMPACT II WIRELESS.
-- Add read-only battery queries for the exact Barracuda X receiver, MCHOSE G75 V2 2.4G and Magic Trackpad 2 management interface.
-- Improve battery query retries for Viper Ultimate and selected MCHOSE receivers.
-- Read Bluetooth battery properties published by MagicTrackpad2ForWindows v2.3; a compatible battery-reporting driver is required.
-- New device paths still need validation with the reporting users' hardware.
+- Add battery reads for the exact EVO80 2.4 GHz receiver, with VIA queries and PMO session fallback.
+- Add experimental battery queries for the receivers reported for AULA S99 and LANGTU GK65.
+- New paths include query limits, failure backoff, receiver isolation and sample expiry.
+- Charging remains unknown for these keyboards, and battery reads still need validation with the reporting users' hardware.

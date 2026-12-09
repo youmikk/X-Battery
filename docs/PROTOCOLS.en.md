@@ -2,6 +2,18 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+## 1.5.21: EVO80 and experimental Semico keyboards
+
+EVO80 protocol facts reference [BatteryHub `e59c846989314d32b8e09a71fcb04bbd7fea5adf`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/blob/e59c846989314d32b8e09a71fcb04bbd7fea5adf/src/drivers/via_dongle.rs), GPL-3.0-or-later. Admission requires `36B0:3002 / MI_01 / FF60:0061 / 33/33/0`, product `EVO80 2.4G` or `EVO80`, a unique management collection, and sole bidirectional Report 0. Other shared-receiver products remain excluded.
+
+Try VIA `08 00 07` twice at most; replies must contain the same prefix and 1–100 percent. Fall back to PMO `AA 10/30/11 00 00 18` for session start, battery read and exit; replies must echo the command and carry `55` at payload byte7, with battery at byte8. START is retried once. EXIT is sent even after a failed START/read; an unconfirmed EXIT gets one further send and suppresses publication. Only a confirmed protocol is reused, and failure clears that hint. Charging remains unknown.
+
+Experimental Semico facts reference [Octans `14f31a9f9bbd1cf9f6e7e41e569e6aa9142a7b65`](https://github.com/s0ng1v/Octans/blob/14f31a9f9bbd1cf9f6e7e41e569e6aa9142a7b65/engine/family_request.c), GPL-3.0-only. Issues #59 (AULA S99) and #56 (LANGTU GK65) report `1A2C:7FFF / FF01:0001 / 65/65/0`. A unique collection and sole bidirectional Report 0 are required before sending padded `00 AA 55 CC 33 0E`. The stripped response must match that prefix, contain 1–100 at byte5 and 1–3 at byte6. Echoes, offline, short and invalid replies are rejected. Charging and exact keyboard model are not inferred.
+
+BatteryHub explicitly lists `1A2C:7FFF` as unconfirmed; Octans's table and parser do not establish hardware support for S99 or GK65. Synthetic protocol tests are not hardware acceptance. Correct levels, charging, sleep and vendor-software/input coexistence await device-owner testing.
+
+Reads revalidate the current interface, product and serial under the channel lock. Successful queries are at least 60 seconds apart; failures back off 300 seconds. Cache state is isolated by interface instance and cleared on unplug. No cached reading is republished; samples expire after 120 seconds. Queries and exits use the existing anonymous diagnostics and communication capture.
+
 ## 1.5.20: issue #48 Magic Trackpad 2 Bluetooth battery
 
 Pinned reference: [MagicTrackpad2ForWindows v2.3 / `3392291af4814efb33d0d2b8b99948eca33a77a1`](https://github.com/vitoplantamura/MagicTrackpad2ForWindows/tree/3392291af4814efb33d0d2b8b99948eca33a77a1), `AmtPtpHidFilter/Battery.c` and `Device.c`. The driver reads Input `90` over Bluetooth and publishes validated percentages as `DEVPKEY_Bluetooth_Battery` and `System.Devices.BatteryLife` on the physical device node. The original imbushuo driver does not implement this Bluetooth publication path; issue #49's USB `05AC:0265 / FF00:0014` reader does not replace it.

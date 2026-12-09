@@ -2,6 +2,15 @@
 
 [简体中文](COMPATIBILITY.md)
 
+## 1.5.21: EVO80, S99 and GK65
+
+| Device | Implementation | Validation |
+| --- | --- | --- |
+| EVO80 2.4 GHz | Exact EVO80 product, `36B0:3002 / MI_01 / FF60:0061 / 33/33/0`; VIA query with PMO session fallback | Protocol, boundary, cleanup and lifecycle tests; hardware acceptance pending, charging unknown |
+| Receivers reported for AULA S99 (#59) and LANGTU GK65 (#56) | `1A2C:7FFF / FF01:0001 / 65/65/0`; experimental Semico `0E` query | Whether either keyboard answers this query remains unconfirmed; model and charging are not inferred |
+
+Battery reads only, without keyboard settings writes. Other `36B0:3002` products and `1A2C:8FFF` are excluded. Failures preserve unknown status and old samples expire. Tests reconstruct protocol replies; they do not establish hardware compatibility. Compare levels with the vendor software and submit diagnostics or communication capture through My Feedback. See [protocol evidence](PROTOCOLS.en.md#1521-evo80-and-experimental-semico-keyboards).
+
 ## 1.5.18: Sony MDR Bluetooth headphones
 
 Added two MDR battery protocol generations for system-confirmed connected devices with Sony service/audio identity evidence. WH/WI/MDR headbands and neckbands query a single level; WF/LinkBuds query sides and case. The main UI level is the weaker valid ear, while side/case details remain in diagnostics. Existing device keys/preferences persist and Windows battery remains the fallback.

@@ -1,5 +1,12 @@
 # Third-party notices
 
+## EVO80 and experimental Semico keyboard protocol research
+
+- BatteryHub / Wireless-Device-Battery-Monitor, https://github.com/ferloom/Wireless-Device-Battery-Monitor, revision `e59c846989314d32b8e09a71fcb04bbd7fea5adf`, GPL-3.0-or-later: `src/drivers/via_dongle.rs` documents the `36B0:3002` VIA battery query and PMO session start/read/exit protocol. Its protocol sources credit the original C++ BatteryHub, pmohub.cn and HaloBattery.
+- Octans, https://github.com/s0ng1v/Octans, revision `14f31a9f9bbd1cf9f6e7e41e569e6aa9142a7b65`, GPL-3.0-only: `engine/prototable.h` and `engine/family_request.c` provide the experimental `1A2C:7FFF` Semico `AA 55 CC 33 0E` query and response fields.
+
+The Rust transport, admission, bounded queries, session cleanup, diagnostic integration and tests are independently implemented in `src/backends/wireless_keyboards.rs`. No brand assets are imported. Neither upstream table entries nor synthetic fixtures establish hardware acceptance for EVO80, AULA S99 or LANGTU GK65. See docs/PROTOCOLS.md for scope and uncertainties.
+
 ## Magic Trackpad 2 Bluetooth issue #48
 
 MagicTrackpad2ForWindows, https://github.com/vitoplantamura/MagicTrackpad2ForWindows, release v2.3 at `3392291af4814efb33d0d2b8b99948eca33a77a1`: `AmtPtpHidFilter/Battery.c` and `Device.c` document Bluetooth Input report `90` and publication of a validated percentage on the physical device node using `DEVPKEY_Bluetooth_Battery` and `System.Devices.BatteryLife`. The release includes a driver with Bluetooth battery publication; the original imbushuo driver does not implement that path.

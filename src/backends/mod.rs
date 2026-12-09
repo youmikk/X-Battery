@@ -12,6 +12,7 @@ pub mod mchose_readonly;
 pub mod nuphy;
 pub mod weikav_max102;
 pub mod rainy75v2;
+pub mod wireless_keyboards;
 pub mod endgame_we;
 pub mod mchose_glw;
 pub mod mchose_k99;
@@ -196,11 +197,14 @@ pub enum BackendId {
     SteelSeriesMouse,
     CorsairMouse,
     Zowie,
+    Evo80,
+    SemicoKeyboard,
 }
 
-pub const ADDITIONAL_BACKENDS: [BackendId; 90] = [
+pub const ADDITIONAL_BACKENDS: [BackendId; 92] = [
     BackendId::AppleTrackpad,
     BackendId::BarracudaX,
+    BackendId::Evo80, BackendId::SemicoKeyboard,
     BackendId::WeikavMax102,
     BackendId::AulaSc580, BackendId::Nuphy, BackendId::Rainy75V2, BackendId::EndgameWe,
     BackendId::MchoseG3, BackendId::MchoseReadonly,
@@ -311,10 +315,13 @@ impl BackendId {
             Self::SteelSeriesMouse => "SteelSeries mouse",
             Self::CorsairMouse => "Corsair Bragi mouse",
             Self::Zowie => "ZOWIE wireless mouse",
+            Self::Evo80 => "EVO80 keyboard",
+            Self::SemicoKeyboard => "Semico 2.4G keyboard",
         }
     }
 
     pub fn precedes_standard(self) -> bool {
+        if matches!(self, Self::Evo80 | Self::SemicoKeyboard) { return true; }
         if self == Self::BarracudaX { return true; }
         if self == Self::AppleTrackpad { return true; }
         if matches!(self, Self::AulaSc580 | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102) { return true; }
@@ -339,6 +346,7 @@ impl BackendId {
 
     pub fn sample_lifetime(self) -> std::time::Duration {
         std::time::Duration::from_secs(match self {
+            Self::Evo80 | Self::SemicoKeyboard => 120,
             Self::BarracudaX => 600,
             Self::AppleTrackpad => 120,
             Self::AulaSc580 | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => 120,
@@ -373,6 +381,7 @@ impl BackendId {
     /// 被动状态采样需要及时发布到界面，不能沿用主动查询的长间隔。
     pub fn publish_interval_limit_ms(self) -> Option<u64> {
         match self {
+            Self::Evo80 | Self::SemicoKeyboard => Some(60_000),
             Self::BarracudaX => Some(60_000),
             Self::AppleTrackpad => Some(60_000),
             Self::AulaSc580 | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => Some(60_000),
@@ -847,6 +856,8 @@ fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
         BackendId::SteelSeriesMouse => &steelseries_mouse::SteelSeriesMouse,
         BackendId::CorsairMouse => &corsair_mouse::CorsairMouse,
         BackendId::Zowie => &zowie::Zowie,
+        BackendId::Evo80 => &wireless_keyboards::Evo80,
+        BackendId::SemicoKeyboard => &wireless_keyboards::SemicoKeyboard,
     }
 }
 
