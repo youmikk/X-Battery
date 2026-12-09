@@ -879,3 +879,46 @@ Requires unique keyboard `0B05:1ACE / MI_02/Col02 / FF00:0001 / 64/64/0` and sib
 The keyboard request is `02 12 01`, zero-padded to64. Replies require exactly64 bytes and the matching prefix, with byte6 in0–100 and byte9 interpreted only for0/1 (not charging/charging). Other charge values stay unknown. Exact request echoes are rejected, so zero battery with an otherwise zero body does not independently establish a valid zero. Each exchange has a1200ms wait budget, with three exchanges per read. Only pairing/battery queries are sent, no mouse settings. A keyboard target replaces its own generic receiver placeholder while independent mouse readings remain.
 
 Synthetic regression covers mouse/keyboard pairing separation, lengths, wrong collections, pairing changes, multiple receivers, shared locks and placeholder replacement. Failures do not renew readings; expiry is120 seconds and publication is capped at10 seconds. Local hardware acceptance, actual descriptors, keyboard-only or mixed pairing, sleep and Armoury Crate coexistence remain unverified.
+
+## Valkyrie VK M3 lite (249A:5C2F)
+
+Source: static disassembly of the vendor driver `VK M3 Series.exe` v1.0.0.4 plus local captures from this project; no third-party implementation was ported. `config.xml` maps `VK M3 lite → M220` and `VK M3 → E023`, with 2.4 GHz at `249A:5C2F` and wired at `248A:5C2E/5D2E/5E2E`, all declared with `hid_interface="...&MI_02"`.
+
+Frame building and exchange (`0x44a240` dedicated query, `0x44a340` generic send): `memset(buf,0,0x41)` → `word[buf]=0x1000` (`[0]=0x00 [1]=0x10`) → checksum `sum([5..=31]) & 0xFF` into `[32]` → `WriteFile(33 bytes)` → poll `ReadFile(33 bytes)` every 30 ms up to 50 times, treating `[1]==0` as success. The shared layout is `00 cmd 00 01 len payload… checksum`; commands are `0x10` device info, `0x11`, `0x12`, `0x13` DPI stages, `0x14` lighting, `0x15`–`0x17`, `0x20`. The vendor start-up order is `0x10 ×2 → 0x11 → 0x12 → 0x13 → 0x14 → 0x15 → 0x16 → 0x17 → 0x20`.
+
+Captured replies (`249A:5C2F`, one mouse across a plug-in and a plug-out round, each reproduced):
+
+`00 10 00 01 0B | 4D 32 32 30 | 84 01 | 11 01 00 5B 01 | 00 ×16 | D4` (discharging)
+`00 10 00 01 0B | 4D 32 32 30 | 84 01 | 11 01 01 64 01 | 00 ×16 | DE` (charging)
+`00 10 00 01 0B | 4D 32 32 30 | 84 01 | 11 01 00 5E 01 | 00 ×16 | D7` (after unplugging)
+
+- `[4]=0x0B` is the payload length (4+2+5);
+- `[5..9]="M220"` matches the dev_id in the XML, and `[9..11]=0x0184` matches the USB bcdDevice;
+- `[13]` is the charge flag: `0x01` while plugged in, back to `0x00` immediately after unplugging. Only 0/1 are interpreted; any other value stays unknown;
+- `[14]` is the percentage: `91` discharging, `100` charging, `94` after unplugging. Going 91 → 94 within minutes is consistent with a real top-up, so the `100` while charging is a fixed charging-state reading (a cap or placeholder) rather than true remaining capacity. While `[13]=1` this implementation therefore publishes charging only and suppresses `[14]`, matching other charging-only paths such as IN9; once the flag returns to `0` the real value is published again;
+- `[15]=0x01` looks like an online flag, but it was not reproduced while disconnected, so it is not published;
+- `[32]=0xD4 / 0xDE / 0xD7` equals `sum([5..=31])`, i.e. the vendor's own checksum.
+
+Admission: `249A:5C2F / MI_02 / 0001:0000 / 33/33/0` with a single candidate per collection group. The reply must be exactly 33 bytes with command `0x10`, `[2]=0 [3]=1 [4]=0x0B`, model echo `M220`, a zeroed `[16..32]`, a valid checksum and `[14] ≤ 100`. This collection reports zero Button/Value caps and `IOCTL_HID_GET_REPORT_DESCRIPTOR` is unavailable, so identity has to rest on the model echo and checksum rather than the descriptor; this is the first read-only mouse path in this project to substitute protocol self-identification for descriptor proof.
+
+Reads: each poll sends `0x10`; the detail pass adds `0x12` (polling rate) and `0x13` (DPI stage table). Lighting (`0x14`), buttons and macros (`0x08`/`0x09`) and other session commands are not touched. Samples expire after 120 seconds, publication is capped at 10 seconds, and silence does not renew the sample time. The vendor app contends for the same interface while running, which surfaces as silence and is never shown as 0%.
+
+### Polling rate and DPI stages (read)
+
+- `0x12`: `00 12 00 00 …` → `00 12 00 01 01 <index> …`, rate `= 125 × 2^index` (`02` = 500 Hz on this device). The vendor binary carries the labels `125Hz / 250Hz / 500Hz / 1000Hz / 2000Hz / 4000Hz / 8000Hz` — seven steps, exactly `125 << index` — while `mouse_vk m3 lite.xml` declares `report_max="4"`. Hardware accepts only index 1 (250 Hz) and 2 (500 Hz): writing 0 or 3 answers `03 01` (refused), so the option list carries 250/500 only; any other index still converts for display.
+- `0x13`: `00 13 00 00 …` → `00 13 00 01 19 | 16 | 10 00 10 00 18 00 18 00 28 00 28 00 64 00 64 00 A0 00 A0 00 DC 00 DC 00 | 00 00 | 76`. `[4]=1+4×count`; `[5]=(active<<4)|count`; then `x` and `y` per stage as little-endian u16 in units of 50 DPI (`0x16→800`, `0xDC→11000`). This device reports six stages 800/1200/2000/5000/8000/11000 with stage 1 active. The vendor app shows 12000 for the last stage while the device answers 11000, so the read-back is the only trustworthy source.
+
+### Writes (`[3]=1`, `[4]=length`, payload from `[5]`)
+
+- `0x02` polling rate: `00 02 00 01 01 <index>` — one byte, applied immediately.
+- `0x03` DPI: `00 03 00 01 25 | (active<<4)|count | x_lo x_hi y_lo y_hi …` — the **whole table in one frame**. In the vendor's `0x434280` the `[4]` byte is the constant `0x25` (`1 + 4×9`, the maximum nine-stage record length), not the real payload length, and is copied verbatim. The head's high nibble is the active stage, so switching a stage is the same table with a different head: writing `… 26 …` made the read-back `[5]` become `0x26`, and `… 16 …` returned to stage 1.
+- Sending a single stage (5-byte payload) is taken literally as "the table now holds only this stage", leaving a truncated table behind; the whole table must be rewritten every time.
+- **`0x0F` is not a commit but "restore defaults"**: `00 0F 00 01 01 FF` pushes the polling rate back to the XML default of 250 Hz and the DPI table back to its defaults. Measured: writing `00 02 00 01 01 02` (500 Hz) and then `0x0F` reads back `01`; without `0x0F` it stays at `02`. In the vendor app it backs the "reset DPI / reset polling rate" dialogs, so this project never sends it.
+
+Reply status in `[2]/[3]`: `00 01` on a write means "accepted and applied"; `03 01` means **refused** (the frame still echoes the value we sent, only the status differs); `01 00` processing (resend later); `02 FF` failed (every setting command while the mouse sleeps).
+
+Measured: writing `00 02 00 01 01 02` answers `00 02 00 01 01 02` and the very next `0x12` read returns `02`; writing `00 02 00 01 01 03` or `… 00` answers `03 01` and the read never changes. The backend therefore treats "write → read-back matches" as success: `03 01` becomes "the device refused this value", `02 FF` asks for a wake, and only `01 00` or silence is retried (up to 4 times).
+
+The vendor's four profiles live in a local SQLite database (`%LOCALAPPDATA%\VK M3 lite Files\db\mouse_vk m3 lite_data.db`, tables `t_profile_data` / `t_configdata`); switching a profile there is also a block-by-block upload, with no device-side "select slot" command in evidence. This project therefore has no device slots: software presets use the built-in `DpiPresets` (up to 4, stored on the host, mapping DPI values to shortcut stages).
+
+Boundary: 2.4 GHz receiver only. Wired `248A:5C2E/5D2E/5E2E` and `E023` (non-lite VK M3) are not enabled without hardware checks; the `0x11` and `0x14`–`0x20` reply fields were used only for verification and do not reach the UI. The charge flag and the percentage are both settled by the plug-in/plug-out rounds: `[13]` follows charging 1/0, `[14]` pins at 100 while charging and returns to the real value 94 after unplugging. Because 100 is that state's placeholder, charging shows "charging" without a number, and the number returns to the real value after unplugging; `[13]` is still only interpreted as 0/1.
