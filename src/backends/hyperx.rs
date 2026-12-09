@@ -149,10 +149,12 @@ mod cloud_ii {
             || parts[3].is_empty() || path.contains('\0') { return None; }
         let fields: Vec<_> = parts[1].split('&').collect();
         let product = format!("pid_{:04x}", interface.product_id);
-        for (prefix, expected) in [("vid_", "vid_03f0"), ("pid_", product.as_str()), ("mi_", "mi_00")] {
+        for (prefix, expected) in [("vid_", "vid_03f0"), ("pid_", product.as_str())] {
             let actual: Vec<_> = fields.iter().copied().filter(|field| field.starts_with(prefix)).collect();
             if actual != [expected] { return None; }
         }
+        let mi: Vec<_> = fields.iter().copied().filter(|field| field.starts_with("mi_")).collect();
+        if !matches!(mi.as_slice(), ["mi_00"] | ["mi_03"]) { return None; }
         let collections: Vec<_> = fields.iter().filter_map(|field| field.strip_prefix("col")).collect();
         let instance = match collections.as_slice() {
             [] => parts[2],
@@ -171,7 +173,7 @@ mod cloud_ii {
 
     pub(super) fn proven(api: &HidApi, interface: &HidInterface) -> bool {
         control_group(interface).is_some() && descriptor::Descriptor::open(api, interface)
-            .is_some_and(|caps| caps.single_input_output_byte_report_ids(interface, INPUT_LENGTH, interface.output_len)
+            .is_some_and(|caps| caps.single_input_output_report_ids(interface, INPUT_LENGTH, interface.output_len)
                 == Some((REPORT_ID, REPORT_ID)))
     }
 
@@ -461,7 +463,9 @@ mod cloud_ii {
                 |candidate: &mut HidInterface| candidate.input_len = 64,
                 |candidate: &mut HidInterface| candidate.output_len = 53,
                 |candidate: &mut HidInterface| { candidate.output_len = 0; candidate.feature_len = 52; },
-                |candidate: &mut HidInterface| candidate.path = candidate.path.replace("mi_00", "mi_03"),
+                |candidate: &mut HidInterface| candidate.path = candidate.path.replace("mi_00", "mi_01"),
+                |candidate: &mut HidInterface| candidate.path = candidate.path.replace("mi_00", "mi_030"),
+                |candidate: &mut HidInterface| candidate.path = candidate.path.replace("&mi_00", ""),
                 |candidate: &mut HidInterface| candidate.path = candidate.path.replace("mi_00", "mi_00&mi_01"),
                 |candidate: &mut HidInterface| candidate.path = candidate.path.replace("pid_0696", "pid_018b"),
                 |candidate: &mut HidInterface| candidate.path = "unknown-path".into(),
@@ -471,10 +475,17 @@ mod cloud_ii {
             }
             assert!(discover_with(std::slice::from_ref(&valid), |_| false).is_empty());
             for product in [0x0696, 0x018b] {
-                let targets = discover_with(&[interface(product, "receiver", 1)], |_| true);
-                assert_eq!(targets.len(), 1);
-                assert_eq!(targets[0].family, DeviceFamily::Headset);
-                assert_eq!(targets[0].address, 0);
+                for interface in [interface(product, "receiver", 1), {
+                    let mut mi_03 = interface(product, "receiver", 3);
+                    mi_03.path = mi_03.path.replace("mi_00", "mi_03");
+                    mi_03.output_len = INPUT_LENGTH;
+                    mi_03
+                }] {
+                    let targets = discover_with(&[interface], |_| true);
+                    assert_eq!(targets.len(), 1);
+                    assert_eq!(targets[0].family, DeviceFamily::Headset);
+                    assert_eq!(targets[0].address, 0);
+                }
             }
             for product in [0x08be, 0x098d, 0x05b7, 0x0c9d, 0x1718, 0x0d93] {
                 assert!(discover_with(&[interface(product, "receiver", 1)], |_| panic!("unproven model")).is_empty());
@@ -509,6 +520,24 @@ mod cloud_ii {
                 assert_eq!(remaining.len(), 1);
                 assert_eq!(remaining[0].key, targets[1].key);
             }
+        }
+
+        #[test]
+        fn mi_03_20_byte_hardware_capture_decodes_battery_and_charging() {
+            let hw = HidInterface {
+                path: r"\\?\hid#vid_03f0&pid_0696&mi_03&col03#8&receiver&0&0002#{fixture}".into(),
+                vendor_id: 0x03f0, product_id: 0x0696, usage_page: 0xff90, usage: 0x0303,
+                input_len: 20, output_len: 20, feature_len: 0,
+                product: "HyperX Cloud II Wireless".into(), serial: "0".into(),
+            };
+            let targets = discover_with(&[hw], |_| true);
+            assert_eq!(targets.len(), 1);
+            let reading = read_with(&targets[0], |query| match query {
+                Query::Battery => reply(&[0x06, 0xff, 0xbb, 0x02, 0x00, 0x0e, 0xa2, 0x26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], query),
+                Query::Charging => reply(&[0x06, 0xff, 0xbb, 0x03, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x7f, 0, 0], query),
+            }).unwrap();
+            let b = reading.battery.unwrap();
+            assert_eq!((b.percent, b.charging, b.voltage_mv), (Some(38), Some(false), Some(3746)));
         }
     }
 }
