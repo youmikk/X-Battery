@@ -141,11 +141,11 @@
 2. **Quick view &amp; controls**: Click the taskbar battery strip or numeric tray icon to open quick view, or double-click for the main window. Left-click any device to expand its inline controls/drawer, or right-click to jump straight to Device Details.
 3. **Customize**: Rename devices, override icons, toggle taskbar visibility and set per-device low-battery thresholds in device details; adjust taskbar side (Left / Right), global low-battery threshold, full-charge alerts, theme, language (Follow system / 简体中文 / English), refresh interval and startup behavior in **Settings**.
 
-### Latest Release `v1.5.17`
+### Latest Release `v1.5.19`
 
-- Keep the tray available with an app icon or battery digits, defaulting to the app icon plus taskbar battery display. Hide the strip when no selected device is confirmed connected, while keeping Home accessible from the tray.
-- Correct the MCHOSE K99 V3 battery field and Endgame Gear WE battery interfaces, and add approximate percentages from Logitech HID++ voltage readings.
-- Add read-only battery paths for VIKA MAX102, NuPhy WH80, Kick75 IO, WOBKEY Rainy75 V2, and more MCHOSE receivers. Matching hardware feedback is still needed. See the [full changelog](../CHANGELOG.md).
+- Fix occasional taskbar display crashes and overlap with Argus and other widgets when Windows system panels are open.
+- Fix duplicate Razer Viper V2 Pro entries and exclude the Razer Mouse Dock Chroma. Viper Ultimate wireless battery reading remains under investigation.
+- Add HyperX Cloud II Wireless support for MI_03 interfaces and button-based HID descriptors. See the [full changelog](../CHANGELOG.md).
 
 <a id="requirements"></a>
 

@@ -1,7 +1,7 @@
-1.5.18
+1.5.19
 
-- Add read-only battery queries for MCHOSE AX5 2.4G (2023:F024) and AULA SC580.
-- Correct MCHOSE V9 PRO charging, full and powered-off states, with bounded retries and an alternate receiver interface.
-- Add Sony MDR Bluetooth battery queries for headsets, earbuds and cases, while retaining Windows battery fallback.
-- Fix association of some Bluetooth battery subnodes, exclude explicitly disconnected stale readings, and improve feedback diagnostics.
-- New protocol paths still require matching-device validation. Sony XM6 and other unverified variants remain subject to user feedback.
+- Fix an occasional crash while refreshing or rebuilding the taskbar battery display.
+- Fix overlap with Argus and other taskbar widgets when Windows system panels are open.
+- Fix duplicate Razer Viper V2 Pro entries in the device list.
+- Stop identifying the Razer Mouse Dock Chroma as a mouse. Viper Ultimate wireless battery reading remains under investigation.
+- Add HyperX Cloud II Wireless support for MI_03 interfaces and button-based HID descriptors.
