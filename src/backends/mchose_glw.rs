@@ -1,4 +1,4 @@
-//! Read-only MCHOSE G87 V2 GLW configuration battery query.
+//! Read-only MCHOSE G87 V2 / G75 V2 GLW configuration battery queries.
 //!
 //! The PID is shared with other keyboards, so the exact product name, vendor
 //! collection, 65-byte capacities and sole descriptor report IDs are mandatory.
@@ -12,6 +12,7 @@ use std::time::Instant;
 pub struct MchoseGlw;
 
 const PRODUCT: &str = "MCHOSE G87 V2 2.4G";
+const G75_PRODUCT: &str = "MCHOSE G75 V2 2.4G";
 const REPORT_BYTES: u16 = 65;
 const PAYLOAD_BYTES: usize = 64;
 const READ_TIMEOUT_MS: u32 = 1_000;
@@ -19,11 +20,12 @@ const READ_TIMEOUT_MS: u32 = 1_000;
 fn identity(interface: &HidInterface) -> bool {
     interface.vendor_id == 0x3837
         && interface.product_id == 0x3033
-        && interface.product == PRODUCT
+        && matches!(interface.product.as_str(), PRODUCT | G75_PRODUCT)
         && interface.usage_page == 1
         && interface.usage == 0
         && interface.input_len == REPORT_BYTES
         && interface.output_len == REPORT_BYTES
+        && (interface.product != G75_PRODUCT || interface.feature_len == 0)
 }
 
 fn input_report_id(api: &HidApi, interface: &HidInterface) -> Option<u8> {
@@ -32,7 +34,7 @@ fn input_report_id(api: &HidApi, interface: &HidInterface) -> Option<u8> {
     }
     let (input, output) = descriptor::Descriptor::open(api, interface)?
         .single_input_output_report_ids(interface, REPORT_BYTES, REPORT_BYTES)?;
-    (output == 0).then_some(input)
+    (output == 0 && (interface.product != G75_PRODUCT || input == 0)).then_some(input)
 }
 
 fn candidates<'a>(api: &HidApi, interfaces: &'a [HidInterface]) -> Vec<&'a HidInterface> {
@@ -95,6 +97,8 @@ fn response(
         || reply[1] != command
         || reply[4] != length
         || reply[5..7] != offset.to_le_bytes()
+        || usize::from(length) > PAYLOAD_BYTES - 8
+        || reply[4..8 + usize::from(length)].iter().fold(0u8, |sum, b| sum.wrapping_add(*b)) != reply[3]
     {
         return None;
     }
@@ -119,7 +123,7 @@ fn active_profile(base: &[u8]) -> Option<usize> {
 
 fn target(interface: &HidInterface) -> Target {
     let mut target = Target::new(BackendId::MchoseGlw, interface, 0);
-    target.name = PRODUCT.into();
+    target.name = interface.product.clone();
     target.family = DeviceFamily::Keyboard;
     target.verified_identity = true;
     target
@@ -130,32 +134,44 @@ fn read_with(
     mut exchange: impl FnMut(&[u8], u8, u16, u8) -> Option<Vec<u8>>,
 ) -> Result<Snapshot, String> {
     let fail = || crate::i18n::translate("设备暂未响应，请唤醒或检查连接后重试").to_string();
-    let base = exchange(
-        &request(4, 0, 56),
-        4,
-        0,
-        56,
-    )
-    .ok_or_else(fail)?;
-    let profile = active_profile(&base).ok_or_else(fail)?;
-    let offset = (profile * 64) as u16;
-    let first = exchange(
-        &request(5, offset, 56),
-        5,
-        offset,
-        56,
-    )
-    .ok_or_else(fail)?;
-    let tail = exchange(
-        &request(5, offset + 56, 8),
-        5,
-        offset + 56,
-        8,
-    )
-    .ok_or_else(fail)?;
-    let mut config = first;
-    config.extend(tail);
-    if config.len() != 64 {
+    if target.backend != BackendId::MchoseGlw || target.address != 0 || !identity(target.hid()?)
+        || target.key != self::target(target.hid()?).key {
+        return Err(fail());
+    }
+    // G75 V2 uses the single offset-zero function-config query documented by
+    // M HUB / BatteryHub, not the G87 active-profile traversal.
+    let g75 = target.hid()?.product == G75_PRODUCT;
+    let config = if g75 {
+        exchange(&request(5, 0, 56), 5, 0, 56).ok_or_else(fail)?
+    } else {
+        let base = exchange(
+            &request(4, 0, 56),
+            4,
+            0,
+            56,
+        )
+        .ok_or_else(fail)?;
+        let profile = active_profile(&base).ok_or_else(fail)?;
+        let offset = (profile * 64) as u16;
+        let first = exchange(
+            &request(5, offset, 56),
+            5,
+            offset,
+            56,
+        )
+        .ok_or_else(fail)?;
+        let tail = exchange(
+            &request(5, offset + 56, 8),
+            5,
+            offset + 56,
+            8,
+        )
+        .ok_or_else(fail)?;
+        let mut config = first;
+        config.extend(tail);
+        config
+    };
+    if config.len() != if g75 { 56 } else { 64 } {
         return Err(fail());
     }
     let raw = config[32];
@@ -280,6 +296,7 @@ mod tests {
         payload[4] = data.len() as u8;
         payload[5..7].copy_from_slice(&offset.to_le_bytes());
         payload[8..8 + data.len()].copy_from_slice(data);
+        payload[3] = payload[4..8 + data.len()].iter().fold(0u8, |sum, b| sum.wrapping_add(*b));
         let mut frame = Vec::with_capacity(if input_id == 0 { 64 } else { 65 });
         if input_id != 0 {
             frame.push(input_id);
@@ -319,6 +336,49 @@ mod tests {
             assert_eq!(packet.len(), 65);
         }
         assert!(!matches!(request(4, 0, 56)[2], 6 | 7 | 0x30 | 0x35 | 0x3a | 0x3b));
+    }
+
+    #[test]
+    fn g75_uses_one_offset_zero_read_and_checks_checksum_and_battery_bounds() {
+        let mut i = interface(); i.product = G75_PRODUCT.into();
+        let t = target(&i);
+        for raw in 0..=255u8 {
+            let mut data = [0; 56]; data[32] = raw;
+            let frame = reply(0, 5, 0, &data);
+            let mut count = 0;
+            let result = read_with(&t, |p, command, offset, length| {
+                count += 1;
+                assert_eq!(&p[..9], &[0, 0x55, 5, 0, 56, 56, 0, 0, 0]);
+                response(&frame, 0, command, offset, length)
+            });
+            assert_eq!(count, 1);
+            assert_eq!(result.is_ok(), raw & 0x7f <= 100);
+            if let Ok(snapshot) = result {
+                let battery = snapshot.battery.unwrap();
+                assert_eq!(battery.percent, Some(raw & 0x7f));
+                assert_eq!(battery.charging, Some(raw & 0x80 != 0));
+                assert!(!snapshot.dpi.writable && !snapshot.polling_rate.writable);
+            }
+            let mut corrupt = frame.clone(); corrupt[40] ^= 1;
+            assert!(response(&corrupt, 0, 5, 0, 56).is_none());
+            for length in 0..64 { assert!(response(&frame[..length], 0, 5, 0, 56).is_none()); }
+        }
+        assert!(response(&[0; 64], 0, 5, 0, 255).is_none());
+        for field in 0..5 {
+            let mut wrong = i.clone();
+            match field {
+                0 => wrong.usage_page = 0xff31,
+                1 => wrong.usage = 0x74,
+                2 => wrong.input_len = 64,
+                3 => wrong.output_len = 64,
+                _ => wrong.feature_len = 65,
+            }
+            assert!(!identity(&wrong));
+        }
+        let mut stale = t.clone(); stale.key = target(&i.with_path("second")).key;
+        assert!(read_with(&stale, |_, _, _, _| panic!("wrong instance")).is_err());
+        i.product = "MCHOSE K99 V3 2.4G".into();
+        assert!(read_with(&target(&i), |_, _, _, _| panic!("wrong model")).is_err());
     }
 
     #[test]

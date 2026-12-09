@@ -138,14 +138,14 @@ impl Config {
 trait Channel {
     fn send(&mut self, p: &[u8]) -> Result<(), String>;
     fn receive(&mut self, id: u8) -> Result<Vec<u8>, String>;
-    fn pause(&self) {}
+    fn pause(&self, _: u64) {}
     fn settle(&self) {}
 }
 struct Transport(FeatureChannel);
 impl Channel for Transport {
     fn send(&mut self, p: &[u8]) -> Result<(), String> { self.0.send(p, 150) }
     fn receive(&mut self, id: u8) -> Result<Vec<u8>, String> { self.0.receive(id, 150) }
-    fn pause(&self) { std::thread::sleep(Duration::from_millis(90)); }
+    fn pause(&self, ms: u64) { std::thread::sleep(Duration::from_millis(ms)); }
     fn settle(&self) { std::thread::sleep(Duration::from_millis(400)); }
 }
 
@@ -158,9 +158,15 @@ impl<C: Channel> Session<C> {
         let result = (|| {
             self.channel.send(&p).ok()?;
             let mut previous: Option<Vec<u8>> = None;
-            for _ in 0..20 {
+            // The measured 5253 receiver refreshes command 06 only when it is
+            // reissued (HaloBattery). Confirm two independently requested valid
+            // states; never replay the configuration write or broaden model gates.
+            let reask = command == 6 && self.interface.vendor_id == 0x5253
+                && self.interface.product_id == 0x1020;
+            for attempt in 0..if reask { 8 } else { 20 } {
                 if Instant::now() >= deadline { break; }
-                self.channel.pause();
+                if reask && attempt > 0 { self.channel.send(&p).ok()?; }
+                self.channel.pause(if reask { 120 } else { 90 });
                 if Instant::now() >= deadline { break; }
                 let data = self.channel.receive(p[0]).ok().and_then(|r| {
                     let data = payload(&r, command)?;
@@ -397,7 +403,7 @@ mod tests {
             assert!(lightweight.target.verified_identity && lightweight.battery.is_some());
             assert!(lightweight.battery_at.is_some());
             assert_eq!(lightweight.dpi, Dpi::default());
-            let expected = if wireless(&session.interface) { vec![3, 6, 3] } else { vec![6] };
+            let expected = if wireless(&session.interface) { vec![3, 6, 6, 3] } else { vec![6] };
             assert_eq!(session.channel.sent, expected);
             assert_eq!(session.channel.config_queries, 0);
             let detailed = session.snapshot_with_detail(true).unwrap();
@@ -468,7 +474,25 @@ mod tests {
         let mut s = Session { interface: i, channel: Stream { replies: [Ok(raw.clone()), Err("gap".into()),
             Ok(raw.clone()), Ok(frame(4, &[1; 11], 21)), Ok(raw), Ok(tail)].into(), sent: 0, reads: 0 } };
         assert_eq!(s.state().unwrap().battery.unwrap().percent, Some(100));
-        assert_eq!(s.channel.reads, 6); assert_eq!(s.channel.sent, 1);
+        assert_eq!(s.channel.reads, 6); assert_eq!(s.channel.sent, 6);
+    }
+
+    #[test]
+    fn receiver_status_refreshes_each_sample_and_echoes_cannot_confirm_state() {
+        struct Refresh { sent: usize, fresh: bool }
+        impl Channel for Refresh {
+            fn send(&mut self, p: &[u8]) -> Result<(), String> {
+                assert_eq!(p, request(6).unwrap()); self.sent += 1; self.fresh = true; Ok(())
+            }
+            fn receive(&mut self, _: u8) -> Result<Vec<u8>, String> {
+                if std::mem::take(&mut self.fresh) && self.sent >= 2 { Ok(hex(WIRELESS)) }
+                else { Ok(request(6).unwrap().to_vec()) }
+            }
+        }
+        let mut s = Session { interface: interface(0x5253, 0x1020, "refresh"),
+            channel: Refresh { sent: 0, fresh: false } };
+        assert_eq!(s.state().unwrap().battery.unwrap().percent, Some(100));
+        assert_eq!(s.channel.sent, 3);
     }
 
     #[test]
@@ -514,11 +538,11 @@ mod tests {
         let mut s = session(); s.channel.invalid_config = true;
         let sample = s.snapshot().unwrap(); assert_eq!(sample.battery.unwrap().percent, Some(100));
         assert!(sample.battery_at.is_some()); assert!(sample.dpi.stages.is_empty());
-        assert_eq!(s.channel.sent, [3, 6, 0x67, 3]);
+        assert_eq!(s.channel.sent, [3, 6, 6, 0x67, 3]);
         let mut s = session(); let sample = s.snapshot().unwrap();
         assert_eq!(sample.target.name, "MCHOSE L7 Pro+"); assert!(sample.target.verified_identity);
         assert_eq!(sample.dpi.stages.len(), 3); assert!(sample.dpi.stage_writable);
-        assert_eq!(s.channel.sent, [3, 6, 0x67, 3, 6, 0x67, 3]);
+        assert_eq!(s.channel.sent, [3, 6, 6, 0x67, 3, 6, 6, 0x67, 3]);
     }
 
     #[test]
@@ -526,14 +550,14 @@ mod tests {
         let mut s = session(); s.channel.status[2..4].copy_from_slice(&0x4567u16.to_le_bytes());
         let r = s.snapshot().unwrap(); assert_eq!(r.target.name, "MCHOSE Mouse");
         assert_eq!(r.battery.unwrap().percent, Some(100)); assert!(r.dpi.stages.is_empty());
-        assert_eq!(s.channel.sent, [3, 6, 3]);
+        assert_eq!(s.channel.sent, [3, 6, 6, 3]);
     }
 
     #[test]
     fn wireless_zero_placeholder_cannot_enable_settings_even_with_cached_config() {
         let (mut s, target, token) = ready(); s.channel.status[9] = 0; s.channel.sent.clear();
         let r = s.snapshot().unwrap(); assert!(r.connected && r.battery.is_none());
-        assert!(!r.dpi.stage_writable && r.dpi.stages.is_empty()); assert_eq!(s.channel.sent, [3, 6, 3]);
+        assert!(!r.dpi.stage_writable && r.dpi.stages.is_empty()); assert_eq!(s.channel.sent, [3, 6, 6, 3]);
         assert!(s.switch(&target, DpiStage { index: 2, value: 1600 }, token).is_err());
         assert!(s.channel.writes.is_empty());
     }
@@ -558,7 +582,7 @@ mod tests {
         s.channel.wrong_command = false;
         assert!(s.snapshot().unwrap().battery.is_some());
         let mut s = session(); s.channel.drop_command = Some(6);
-        assert!(s.snapshot().is_err()); assert_eq!(s.channel.sent, [3, 6]);
+        assert!(s.snapshot().is_err()); assert_eq!(s.channel.sent, [3, 6, 6, 6, 6, 6, 6, 6, 6]);
     }
 
     #[test]

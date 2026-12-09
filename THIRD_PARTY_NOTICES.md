@@ -1,5 +1,14 @@
 # Third-party notices
 
+## December 9 battery issue follow-up
+
+- Wireless-Device-Battery-Monitor, https://github.com/ferloom/Wireless-Device-Battery-Monitor, GPL-3.0-or-later: `src/drivers/razer.rs` at `7d2a810802731fc4542155b592195f39eb7d48ec` documents battery mailbox retries and busy polling; `src/drivers/mchose_glw.rs` at `e59c846989314d32b8e09a71fcb04bbd7fea5adf` documents the G75 V2 offset-zero configuration read, checksum and battery field, crediting the original BatteryHub / M HUB research.
+- OpenRazer, https://github.com/openrazer/openrazer, GPL-2.0: `driver/razermouse_driver.c` at `ea55c1b5bda0b4112fcef91dd38395675151af33` corroborates Viper Ultimate wireless battery transaction `FF`, class `07`, command `80` and the second argument battery byte.
+- HaloBattery, https://github.com/HeyOkay/HaloBattery, MIT: `providers/mchose.py` at `0a0fb7a2c324c8e8e3e044da44acb9f942bd4317` documents repeated command `06` requests and 120ms waits for the `5253:1020` receiver family.
+- mac-precision-touchpad, https://github.com/imbushuo/mac-precision-touchpad at `29d277880f167a3cead6c1fe8b4eba58bc168a05`: `src/AmtPtpDevice.Settings/MainPage.xaml.cs` and `DataObjects/Mt2BatteryStatusReport.cs` document `05AC:0265`, usage `FF00:0014`, Input report `90`, and the three-byte battery response. Only these protocol facts inform an independent Rust implementation; no upstream C# source or driver code is incorporated.
+
+The adapters preserve local descriptor admission, bounded I/O and settings-write restrictions. New fixtures are synthetic and do not establish hardware acceptance. See docs/ISSUE_REVIEW_2026-12-09.md for unresolved devices and verification limits.
+
 ## MCHOSE AX5 issue #29 protocol references
 
 Klegus/mchose-macos, https://github.com/Klegus/mchose-macos at `7fd17a6664c59053de75facee3ee2fce7d631eea`, MIT: `README.md` and `mchose_config.py` document the DriverCore.exe Ver2066 device table, `2023:F024`, interface 2, Feature0/65 transport and A1 success marker. Its hardware validation covers A5 Pro + 4K; AX5 testing is listed as pending.

@@ -132,12 +132,28 @@ impl<C: Channel> Session<C> {
     fn exchange(&mut self, p: &[u8], minimum: usize) -> Result<Vec<u8>, Failure> {
         let started = Instant::now();
         let exact_payload = battery_only_interface(&self.interface);
+        // Viper Ultimate shares its Feature mailbox with Synapse. A stale reply
+        // can replace our read; reissue only these two idempotent battery queries.
+        // Keep settings writes and other models on the existing single-send path.
+        let retry_battery = self.interface.vendor_id == 0x1532
+            && self.interface.product_id == 0x007b
+            && self.interface.feature_len == LENGTH as u16
+            && p[7] == 7 && matches!(p[8], 0x80 | 0x84);
         let result = (|| {
-            self.channel.send(p, 150).map_err(|_| Failure::NoReply)?;
-            // Poll a pending response before resending. Some receivers return the previous
-            // command or an unprocessed request while the wireless device wakes up.
-            for attempt in 0..5 {
-                self.channel.pause(if attempt == 0 { 60 } else { 40 });
+            let mut send = true;
+            let mut failure = Failure::NoReply;
+            for attempt in 0..if retry_battery { 8 } else { 5 } {
+                let Some(left) = Duration::from_millis(600).checked_sub(started.elapsed()) else {
+                    break;
+                };
+                if send {
+                    self.channel.send(p, left.as_millis().clamp(1, 150) as u32)
+                        .map_err(|_| Failure::NoReply)?;
+                }
+                send = retry_battery;
+                self.channel.pause(if attempt == 0 {
+                    if retry_battery { 15 } else { 60 }
+                } else { 40 });
                 let Some(left) = Duration::from_millis(600).checked_sub(started.elapsed()) else {
                     break;
                 };
@@ -152,11 +168,14 @@ impl<C: Channel> Session<C> {
                     Some(Reply::Data(data)) if !exact_payload || data.len() == minimum => {
                         return Ok(data);
                     }
+                    // A matching busy response is still being processed: GET only.
+                    Some(Reply::Waiting) if response[1] == 1 => send = false,
+                    Some(Reply::Rejected(4)) if retry_battery => failure = Failure::Rejected(4),
                     Some(Reply::Rejected(status)) => return Err(Failure::Rejected(status)),
                     _ => {}
                 }
             }
-            Err(Failure::NoReply)
+            Err(failure)
         })();
         trace::record(
             &self.interface,
@@ -1187,7 +1206,7 @@ mod tests {
     }
 
     #[test]
-    fn old_busy_and_echo_reports_are_polled_without_resending() {
+    fn ultimate_reissues_stale_and_echo_reports_but_only_polls_matching_busy() {
         let request = packet(0xff, 7, 0x80, 2, &[]);
         let old = reply(&packet(0xff, 7, 0x84, 2, &[]), 2, &[0, 1]);
         let channel = Stream {
@@ -1202,8 +1221,47 @@ mod tests {
         };
         let mut s = Session::new(channel, &interface("one"));
         assert_eq!(s.query(7, 0x80, 2, &[], 2), Ok(vec![0, 0]));
+        assert_eq!(s.channel.sent, vec![request.to_vec(); 3]);
+    }
+    #[test]
+    fn ultimate_retries_only_battery_reads_and_never_replays_settings_writes() {
+        struct Mailbox { sent: usize, request: Vec<u8> }
+        impl Channel for Mailbox {
+            fn send(&mut self, p: &[u8], _: u32) -> Result<(), String> {
+                self.sent += 1; self.request = p.to_vec(); Ok(())
+            }
+            fn receive(&mut self, _: u32) -> Result<Vec<u8>, String> {
+                if self.sent < 2 { Ok(self.request.clone()) }
+                else { Ok(reply(&self.request, 2, &[0, 128])) }
+            }
+        }
+        for command in [0x80, 0x84] {
+            let mut s = Session::new(Mailbox { sent: 0, request: vec![] }, &interface("retry"));
+            assert_eq!(s.exchange(&packet(0xff, 7, command, 2, &[]), 2), Ok(vec![0, 128]));
+            assert_eq!(s.channel.sent, 2);
+        }
+        for (pid, class, command) in [(0x007b, 7, 4), (0x007b, 4, 0x85), (0x0099, 7, 0x80)] {
+            let mut i = interface("single-send"); i.product_id = pid;
+            let mut s = Session::new(Mailbox { sent: 0, request: vec![] }, &i);
+            assert_eq!(s.exchange(&packet(0xff, class, command, 2, &[]), 2), Err(Failure::NoReply));
+            assert_eq!(s.channel.sent, 1);
+        }
+    }
+
+    #[test]
+    fn ultimate_rejects_corrupt_and_short_frames_and_retries_offline_with_a_bound() {
+        let request = packet(0xff, 7, 0x80, 2, &[]);
+        let mut corrupt = reply(&request, 2, &[0, 100]); corrupt[89] ^= 1;
+        for frame in [corrupt, vec![0; 90], reply(&request, 4, &[])] {
+            let mut s = Session::new(Stream { frames: vec![frame; 8].into(), sent: vec![] }, &interface("bad"));
+            assert!(s.exchange(&request, 2).is_err());
+            assert_eq!(s.channel.sent.len(), 8);
+        }
+        let mut s = Session::new(Stream { frames: vec![reply(&request, 1, &[]); 8].into(), sent: vec![] }, &interface("busy"));
+        assert!(s.exchange(&request, 2).is_err());
         assert_eq!(s.channel.sent.len(), 1);
     }
+
     #[test]
     fn charging_uses_separate_query_and_can_remain_unknown() {
         let b = packet(0xff, 7, 0x80, 2, &[]);
@@ -1227,7 +1285,7 @@ mod tests {
             &interface("one"),
         );
         assert_eq!(s.query(7, 0x80, 2, &[], 2), Err(Failure::NoReply));
-        assert_eq!(s.channel.sent.len(), 3);
+        assert_eq!(s.channel.sent.len(), 24);
         s.channel
             .frames
             .push_back(reply(&packet(0xff, 7, 0x80, 2, &[]), 2, &[0, 200]));

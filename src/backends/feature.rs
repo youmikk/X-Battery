@@ -142,6 +142,33 @@ impl FeatureChannel {
         Self::open_access(interface, usize::from(interface.output_len), GENERIC_WRITE)
     }
 
+    /// GET_REPORT(Input) is a control read, distinct from consuming the HID stream.
+    pub(super) fn open_input_control(interface: &HidInterface) -> Result<Self, String> {
+        Self::open_access(interface, usize::from(interface.input_len), 0)
+    }
+
+    pub(super) fn receive_input(&mut self, report_id: u8, timeout: u32) -> Result<Vec<u8>, String> {
+        self.receive_input_with(report_id, timeout, |channel, response, timeout| {
+            channel.transfer(winapi::shared::hidclass::IOCTL_HID_GET_INPUT_REPORT, response, timeout)
+        })
+    }
+
+    fn receive_input_with(&mut self, report_id: u8, timeout: u32,
+        transfer: impl FnOnce(&mut Self, &mut [u8], u32) -> Result<usize, String>) -> Result<Vec<u8>, String> {
+        // This path serves explicitly numbered input reports only.
+        if report_id == 0 { return Err(crate::tr!("设备通信数据格式异常").into()); }
+        let mut response = vec![0; self.length];
+        response[0] = report_id;
+        let result = transfer(self, &mut response, timeout);
+        crate::hid::capture_control_result(&self.capture_path, "get-input", &response,
+            result.as_ref().ok().copied(), false);
+        let returned = result?;
+        if returned != self.length || response[0] != report_id {
+            return Err(crate::tr!("设备通信数据格式异常").into());
+        }
+        Ok(response)
+    }
+
     pub(super) fn send_output(&mut self, packet: &[u8], timeout: u32) -> Result<(), String> {
         if packet.is_empty() || packet.len() != self.length {
             return Err(crate::tr!("设备通信数据格式异常").into());
@@ -175,6 +202,34 @@ impl Drop for FeatureChannel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbered_input_control_rejects_short_failed_and_wrong_id_results() {
+        let interface = HidInterface { path: "input-control-native-capture".into(), vendor_id: 0x05ac,
+            product_id: 0x0265, usage_page: 0xff00, usage: 0x14, input_len: 3,
+            output_len: 0, feature_len: 0, product: String::new(), serial: String::new() };
+        for (returned, id, accepted, hex) in [
+            (Some(3), 0x90, true, "900049"), (Some(0), 0x90, false, ""),
+            (Some(2), 0x90, false, "9000"), (Some(4), 0x90, false, "900049"),
+            (None, 0x90, false, ""), (Some(3), 0x91, false, "910049"),
+        ] {
+            let capture = crate::hid::capture_test_support::CaptureGuard::start(&interface);
+            let mut channel = std::mem::ManuallyDrop::new(FeatureChannel {
+                capture_path: interface.path.clone(), handle: core::ptr::null_mut(),
+                event: core::ptr::null_mut(), length: 3,
+            });
+            let result = channel.receive_input_with(0x90, 500, |_, bytes, timeout| {
+                assert_eq!(timeout, 500); assert_eq!(bytes, &[0x90, 0, 0]);
+                bytes.copy_from_slice(&[id, 0, 73]); returned.ok_or_else(|| "cancelled".into())
+            });
+            assert_eq!(result.is_ok(), accepted);
+            let records = capture.transfers();
+            assert_eq!(records.len(), 1); assert_eq!(records[0]["api"], "get-input");
+            assert_eq!(records[0]["hex"], hex);
+            assert_eq!(records[0]["success"], returned.is_some());
+            assert!(channel.receive_input_with(0, 500, |_, _, _| panic!("unnumbered")).is_err());
+        }
+    }
 
     #[test]
     fn feature_capture_records_zero_short_oversized_and_failed_native_results() {

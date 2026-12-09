@@ -1,5 +1,6 @@
 //! 品牌适配层。未知能力保留为空，不能从设备类型推断写入协议。
 pub mod logitech;
+pub mod apple_trackpad;
 pub mod logitech_headset;
 pub mod lofree;
 pub mod mchose_qhw;
@@ -103,6 +104,7 @@ use crate::{device::DeviceFamily, hid::HidInterface, win32::HidApi};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BackendId {
+    AppleTrackpad,
     Rog,
     RogKeyboard,
     Logitech,
@@ -194,7 +196,8 @@ pub enum BackendId {
     Zowie,
 }
 
-pub const ADDITIONAL_BACKENDS: [BackendId; 88] = [
+pub const ADDITIONAL_BACKENDS: [BackendId; 89] = [
+    BackendId::AppleTrackpad,
     BackendId::WeikavMax102,
     BackendId::AulaSc580, BackendId::Nuphy, BackendId::Rainy75V2, BackendId::EndgameWe,
     BackendId::MchoseG3, BackendId::MchoseReadonly,
@@ -214,6 +217,7 @@ pub const ADDITIONAL_BACKENDS: [BackendId; 88] = [
 impl BackendId {
     pub fn name(self) -> &'static str {
         match self {
+            Self::AppleTrackpad => "Apple Magic Trackpad 2",
             Self::Rog => "ROG",
             Self::RogKeyboard => "ROG OMNI keyboard",
             Self::RapooVt3Pro => "Rapoo VT3 PRO MAX",
@@ -307,6 +311,7 @@ impl BackendId {
     }
 
     pub fn precedes_standard(self) -> bool {
+        if self == Self::AppleTrackpad { return true; }
         if matches!(self, Self::AulaSc580 | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102) { return true; }
         if matches!(self, Self::MchoseG3 | Self::MchoseReadonly) { return true; }
         if matches!(self, Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver) { return true; }
@@ -329,6 +334,7 @@ impl BackendId {
 
     pub fn sample_lifetime(self) -> std::time::Duration {
         std::time::Duration::from_secs(match self {
+            Self::AppleTrackpad => 120,
             Self::AulaSc580 | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => 120,
             Self::MchoseG3 | Self::MchoseReadonly => 120,
             Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver => 120,
@@ -361,6 +367,7 @@ impl BackendId {
     /// 被动状态采样需要及时发布到界面，不能沿用主动查询的长间隔。
     pub fn publish_interval_limit_ms(self) -> Option<u64> {
         match self {
+            Self::AppleTrackpad => Some(60_000),
             Self::AulaSc580 | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => Some(60_000),
             Self::MchoseG3 | Self::MchoseReadonly => Some(60_000),
             Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver => Some(10_000),
@@ -742,6 +749,7 @@ pub fn has_configuration(backend: BackendId) -> bool {
 
 fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
     match backend {
+        BackendId::AppleTrackpad => &apple_trackpad::AppleTrackpad,
         BackendId::Rog => &rog::Rog,
         BackendId::RogKeyboard => &rog_keyboard::RogKeyboard,
         BackendId::RapooVt3Pro => &rapoo_vt3pro::RapooVt3Pro,
