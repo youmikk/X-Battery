@@ -2,6 +2,13 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+## AULA SC580SE (M057)
+
+Battery queries were verified on the `248D:5B5F` receiver and the `248D:5B5E` wired mouse. Protocol fields were checked against the official SC580SE driver, installer SHA-256 `300D07D8E2A271AE5D1798A66228F4C9D5545C5994DE788890DD343E6FCCE1F9`. [AULA driver download](https://www.aulacn.com/index/index/search.html?keyword=SC580SE)
+
+- **Battery and charging.** Send `0C 01 20 00 <sequence>` on collection `FF00:0001`, pad to 33 bytes, wait 10 ms and read the same feature report. The reply must match the sequence, `01 10 00` and model `M057`. Counting the report ID as byte 0, byte 21 is 1 when the device is online. Byte 18 gives the battery percentage. Byte 19 indicates discharging (0), charging (1) or full (2). The receiver can return a stale percentage while offline, and a charging mouse can report 100. Use byte 18 only when the mouse is online and discharging.
+- **DPI stages.** For an online mouse with sensor ID `0x25` in byte 15, listen for 33-byte input reports on collection `0001:0000` in the same interface group. Stage notifications start with `05 06 01`. Byte 4 is the one-based stage number and byte 5 encodes the DPI value. The six stages on the tested receiver reported 800, 1600, 2400, 3200, 6400 and 10000 DPI. The vendor driver uses the same decoder over USB. Wired stage changes await hardware verification.
+
 ## 1.5.21: EVO80 and experimental Semico keyboards
 
 EVO80 protocol facts reference [BatteryHub `e59c846989314d32b8e09a71fcb04bbd7fea5adf`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/blob/e59c846989314d32b8e09a71fcb04bbd7fea5adf/src/drivers/via_dongle.rs), GPL-3.0-or-later. Admission requires `36B0:3002 / MI_01 / FF60:0061 / 33/33/0`, product `EVO80 2.4G` or `EVO80`, a unique management collection, and sole bidirectional Report 0. Other shared-receiver products remain excluded.
@@ -47,7 +54,7 @@ Evidence: BatteryHub [#868](https://github.com/ferloom/Wireless-Device-Battery-M
 
 Protocol references: BatteryHub `7f78da506cb7bb12904d1a8e988191854e781ede`, `src/drivers/aula_sc580.rs`, and the original [noonomyen/aula-sc580-cli protocol document](https://github.com/noonomyen/aula-sc580-cli/blob/4820c99b38b1a1288784842b64fcd4a59f09db9d/PROTOCOL.md). The Rust adapter is independently implemented from protocol facts, without copying the original implementation.
 
-- Receiver `089D:062F`, cable `088D:062E`; only `FF02:0000 / 33/33/0` with descriptor-proven sole bidirectional unnumbered Report 0 and an unambiguous management collection. Separate from EWEADN S9's `FF01:0010 / M156`; SC580SE/EVO are excluded.
+- Receiver `089D:062F`, cable `088D:062E`; only `FF02:0000 / 33/33/0` with descriptor-proven sole bidirectional unnumbered Report 0 and an unambiguous management collection. Separate from EWEADN S9's `FF01:0010 / M156`. This M137 query is specific to the SC580. See the SC580SE section above for M057.
 - Sends only `00 30 00 01 00 ...` device-info queries. After removing the Windows zero report slot, require exactly 32 bytes, header `30 00 01 0B`, identity `M137`, online byte14 = 1, and byte31 = the wrapping sum of bytes4..30. Byte13 is 0–100%; byte12 is 0 discharging, 1 charging or 2 full. Full does not overwrite the percentage.
 - Name becomes SC580 only after identity validation. Every read rechecks the interface and descriptor; physical instances remain separate. Polling is capped at 60 seconds and samples expire after 120 seconds. Sleep, offline and invalid replies do not renew samples. No DPI, polling-rate or firmware writes.
 

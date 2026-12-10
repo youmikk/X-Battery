@@ -2,6 +2,17 @@
 
 [简体中文](COMPATIBILITY.md)
 
+## AULA SC580SE
+
+| Connection | Supported features | Validation |
+| --- | --- | --- |
+| 2.4 GHz receiver `248D:5B5F` | Battery level, charging status and DPI stage readout | Battery level and all six DPI stages verified on hardware |
+| USB wired `248D:5B5E` | Battery level, charging status and DPI stage readout | Charging verified on hardware. DPI stages await verification. |
+
+The device card shows “Charging” while the mouse charges and 100% when full. With one receiver and one cable connected, the home screen shows one card when both report the same charging or full state. Unplugging the cable leaves the wireless card. Each connection keeps its own battery history.
+
+After startup or reconnection, press the mouse’s DPI button to see the current stage and DPI in device details. The Performance tab lists the stages used during this connection with their original numbers. Bluetooth has not been tested. [Protocol details](PROTOCOLS.en.md#aula-sc580se-m057)
+
 ## 1.5.21: EVO80, S99 and GK65
 
 | Device | Implementation | Validation |
@@ -19,7 +30,7 @@ WH-1000XM5 and WF-1000XM5 have upstream hardware reports. This project's protoco
 
 ## 1.5.18: AULA SC580 and Bluetooth corrections
 
-Added read-only battery/charging queries for SC580 receiver `089D:062F` and cable `088D:062E`, restricted to `FF02:0000 / 33/33/0` and validated M137 replies. SC580SE/EVO and DPI/polling-rate writes are excluded. Tests reconstruct public protocol fields; matching-device hardware validation remains pending.
+Added read-only battery and charging queries for the SC580 receiver `089D:062F` and wired mouse `088D:062E`, restricted to `FF02:0000 / 33/33/0` and validated M137 replies. Tests use reconstructed reports. Hardware verification on the SC580 is pending. The SC580SE uses the separate M057 protocol.
 
 Bluetooth now associates addressless battery subnodes through unique containers and excludes explicitly disconnected stale values. Feedback includes anonymous diagnostic reasons. WH-1000XM6 still requires a user retest; Windows Settings displaying a battery does not prove the same property is available to this reader. See [protocol and validation limits](PROTOCOLS.en.md#1518-issues-36--37).
 

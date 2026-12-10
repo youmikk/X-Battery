@@ -174,6 +174,7 @@ fn run_with(backend: BackendId, group: &str, mailbox: &Mailbox, shared: &Arc<Mut
     mut execute: impl FnMut(&Cmd) -> CmdResult, notify: impl Fn()) {
     let mut configured = BTreeMap::<String, (Instant, u64, bool)>::new();
     let mut responding = BTreeSet::new();
+    let mut stage_input = None;
     while let Some(mut request) = mailbox.next() {
         if signal.shutdown.load(Ordering::Relaxed) { break; }
         request.targets.sort_by_key(|target| !responding.contains(&(target.channel_key(), target.address)));
@@ -185,7 +186,12 @@ fn run_with(backend: BackendId, group: &str, mailbox: &Mailbox, shared: &Arc<Mut
             if commands(backend, group, shared, mailbox, signal, &mut execute, &notify) { configured.clear(); }
             if mailbox.stopped.load(Ordering::Acquire) || signal.shutdown.load(Ordering::Relaxed) { return; }
             let generation = *lock_shared(shared).source_channel_gen.entry((backend, group.to_string())).or_default();
-            let result = read(target, false);
+            let result = if backend == BackendId::AulaSc580Se {
+                let result = crate::win32::HidApi::load().and_then(|api|
+                    crate::backends::aula_sc580se::read_with_input(&api, target, Some(&mut stage_input)));
+                if result.is_err() { stage_input = None; }
+                result
+            } else { read(target, false) };
             if result.is_ok() { sampled.push(target.clone()); }
             if result.as_ref().is_ok_and(|snapshot| lock_shared(shared).devices.values()
                 .filter_map(|device| device.basic.as_ref()).any(|stored|
@@ -220,6 +226,20 @@ fn run_with(backend: BackendId, group: &str, mailbox: &Mailbox, shared: &Arc<Mut
             state.rebuild_readings();
         }
         notify();
+        while let Some(stream) = &mut stage_input {
+            if mailbox.stopped.load(Ordering::Acquire) || signal.shutdown.load(Ordering::Relaxed) { return; }
+            if mailbox.request.lock().unwrap_or_else(|e| e.into_inner()).is_some() { break; }
+            let result = stream.poll();
+            if matches!(result, Ok(false)) { continue; }
+            let mut state = lock_shared(shared);
+            if let Some(snapshot) = state.devices.get_mut(&stream.target.key).and_then(|d| d.basic.as_mut())
+                .filter(|s| !mailbox.stopped.load(Ordering::Acquire) && s.connected && s.target.same_channel(&stream.target)) {
+                snapshot.dpi = if result.is_ok() { stream.dpi.clone() } else { Default::default() };
+                drop(state);
+                notify();
+            }
+            if result.is_err() { stage_input = None; }
+        }
         if !crate::backends::has_configuration(backend) { continue; }
         let selected = lock_shared(shared).detail_key.clone();
         live.sort_by_key(|target| !selected.as_ref().is_some_and(|key|
@@ -290,6 +310,7 @@ fn publish(shared: &Arc<Mutex<Shared>>, mailbox: &Mailbox, target: &Target,
             for device in state.devices.values_mut().filter(|device| device.basic.as_ref()
                 .is_some_and(|snapshot| snapshot.target.same_channel(target))) {
                 if let Some(snapshot) = &mut device.basic {
+                    if target.backend == BackendId::AulaSc580Se { snapshot.dpi = Default::default(); }
                     let configuration_only = snapshot.connected && device.battery_at.is_none()
                         && snapshot.battery.is_none() && now.saturating_duration_since(device.full_at) < CONFIGURATION_INTERVAL;
                     if detail || !configuration_only { snapshot.disable_writes(); }
@@ -310,6 +331,17 @@ fn publish(shared: &Arc<Mutex<Shared>>, mailbox: &Mailbox, target: &Target,
 fn discovery_key(target: &Target) -> String {
     crate::device::stable_key(&format!("discovery:{:?}:{}", target.backend,
         crate::backends::communication_group(target)))
+}
+
+pub(super) fn redundant_sc580se_keys(state: &Shared) -> Option<(String, String)> {
+    let scan = state.source_discoveries.get(&BackendId::AulaSc580Se)?;
+    let hidden = crate::backends::aula_sc580se::redundant_endpoint(&scan.targets, |target| {
+        let reading = &state.devices.get(&target.key)?.reading;
+        if reading.connected && reading.quality == crate::device::ReadingQuality::Live {
+            reading.battery.as_ref()
+        } else { None }
+    })?;
+    Some((hidden.key.clone(), discovery_key(hidden)))
 }
 
 pub(super) fn pending_target<'a>(state: &'a Shared, key: &str) -> Option<&'a Target> {
@@ -388,6 +420,64 @@ mod tests {
         });
         state.rebuild_readings();
         state
+    }
+
+    #[test]
+    fn sc580se_shows_one_charging_card_and_retires_the_unplugged_usb_path() {
+        let backend = BackendId::AulaSc580Se;
+        let endpoint = |path, pid| {
+            let mut i = target(path, 0).hid().unwrap().clone();
+            i.vendor_id = 0x248d;
+            i.product_id = pid;
+            Target::new(backend, &i, 0)
+        };
+        let rx = endpoint("receiver", 0x5b5f);
+        let usb = endpoint("cable", 0x5b5e);
+        let mut shared = state(vec![rx.clone(), usb.clone()]);
+        let publish = |s: &mut Shared, t: &Target, charging| {
+            let mut snapshot = sample(t, 88);
+            if charging {
+                let battery = snapshot.battery.as_mut().unwrap();
+                battery.percent = None;
+                battery.charging = Some(true);
+            }
+            let mut poll = s.source_discoveries[&backend].presence.clone();
+            poll.snapshots.push(snapshot);
+            merge_additional_update(s, backend, poll, Instant::now(), Publication::Battery);
+        };
+        assert_eq!(shared.readings.len(), 1);
+        publish(&mut shared, &rx, true);
+        assert_eq!(shared.readings.len(), 1); // USB is still pending.
+        publish(&mut shared, &usb, true);
+        assert_eq!(shared.readings.len(), 1);
+        assert!(shared.readings[0].is_charging());
+        assert_eq!(shared.readings[0].key, usb.key);
+        publish(&mut shared, &rx, true);
+        assert_eq!(shared.readings.len(), 1); // Late receiver publication.
+
+        let second = endpoint("another-receiver", 0x5b5f);
+        let scan = shared.source_discoveries.get_mut(&backend).unwrap();
+        scan.targets.push(second.clone());
+        scan.presence.present_channels.as_mut().unwrap().insert(second.channel_key());
+        publish(&mut shared, &second, true);
+        assert_eq!(shared.readings.len(), 3); // Ambiguous pairing: keep each endpoint.
+        let scan = shared.source_discoveries.get_mut(&backend).unwrap();
+        scan.targets.retain(|t| t.key != second.key);
+        scan.presence.present_channels.as_mut().unwrap().remove(&second.channel_key());
+        let presence = shared.source_discoveries[&backend].presence.clone();
+        merge_additional_update(&mut shared, backend, presence, Instant::now(), Publication::Presence);
+
+        publish(&mut shared, &rx, false);
+        assert_eq!(shared.readings.len(), 2); // Independent live readings.
+        let scan = shared.source_discoveries.get_mut(&backend).unwrap();
+        scan.targets.retain(|t| t.key == rx.key);
+        scan.presence.present_channels.as_mut().unwrap().remove(&usb.channel_key());
+        let presence = scan.presence.clone();
+        merge_additional_update(&mut shared, backend, presence, Instant::now(), Publication::Presence);
+        publish(&mut shared, &rx, false);
+        assert_eq!(shared.readings.len(), 1);
+        assert_eq!(shared.readings[0].percent(), Some(88));
+        assert_eq!(shared.readings[0].key, rx.key);
     }
 
     #[test]

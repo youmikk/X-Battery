@@ -134,7 +134,9 @@ fn basic_dpi(p: &mut Painter, ui: &mut Ui, basic: &crate::backends::Snapshot,
             }
             ui.hot(row, Act::None);
             p.text(
-                &crate::trf!("档位 {}", position + 1),
+                &crate::trf!("档位 {}", if basic.target.backend == crate::backends::BackendId::AulaSc580Se {
+                    usize::from(stage.index) + 1
+                } else { position + 1 }),
                 R::new(card.x + 18.0, row.y, 52.0, row.h),
                 11.5,
                 active,
@@ -258,7 +260,9 @@ fn basic_dpi(p: &mut Painter, ui: &mut Ui, basic: &crate::backends::Snapshot,
             row_y += 42.0;
         }
         p.text_wrap(
-            crate::tr!("保存在鼠标板载内存中，步进 50 DPI。点击「切换」可切换档位，修改数值后点击「确认」即可写入设备。"),
+            if basic.target.backend == crate::backends::BackendId::AulaSc580Se {
+                crate::tr!("按鼠标 DPI 键切换档位。列表显示本次连接中已读取的档位。")
+            } else { crate::tr!("保存在鼠标板载内存中，步进 50 DPI。点击「切换」可切换档位，修改数值后点击「确认」即可写入设备。") },
             R::new(card.x + 18.0, row_y + 6.0, card.w - 36.0, 32.0),
             11.5,
             t.text3,
