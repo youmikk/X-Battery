@@ -1253,7 +1253,8 @@ pub fn open_link(hid: &HidApi) -> Result<Link, String> {
         .ok_or_else(|| "没有可用的命令通道".to_string())
 }
 
-fn protocol_input(mut frame: Vec<u8>, report_id: Option<u8>, capacity: usize) -> Option<Vec<u8>> {
+/// Only unnumbered reports lose their Windows ID slot; numbered IDs stay in the frame.
+pub(crate) fn protocol_input(mut frame: Vec<u8>, report_id: Option<u8>, capacity: usize) -> Option<Vec<u8>> {
     if report_id == Some(0) {
         if frame.len() < 2 || frame.len() > capacity || frame[0] != 0 { return None; }
         frame.remove(0);

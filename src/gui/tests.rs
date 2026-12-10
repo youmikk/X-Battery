@@ -160,6 +160,72 @@ use super::actions::apply_edit;
         ]
     }
 
+    fn valkyrie_fixture() -> (Fixture, crate::backends::Snapshot) {
+        let fixture = Fixture::new();
+        let basic = crate::backends::valkyrie_m3::tests::snapshot_for_test();
+        lock_shared(&fixture.shared).publish_additional(basic.target.backend, vec![basic.clone()], 0, 1);
+        fixture.canvas.with_ui_mut(|ui| ui.selected_device = Some(basic.target.key.clone()));
+        (fixture, basic)
+    }
+
+    #[test]
+    fn valkyrie_dpi_editor_and_presets_accept_new_values_and_reject_invalid_steps() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let (fixture, basic) = valkyrie_fixture();
+        let backend = basic.target.backend;
+        let stage = basic.dpi.stages[1];
+        let context = basic.dpi.stage_context().unwrap();
+        let save = |_: &Settings| Ok(());
+        fixture.canvas.with_ui_mut(|ui| {
+            ui.begin_edit(Edit::BasicDpiX(stage.index), "1600".into());
+            ui.begin_edit(Edit::BasicDpiY(stage.index), "2500".into());
+        });
+        apply_edit(&fixture.env(&save), Edit::BasicDpiX(stage.index));
+        {
+            let mut shared = lock_shared(&fixture.shared);
+            assert!(matches!(shared.source_pending.get_mut(&backend).unwrap().pop_front(),
+                Some(Cmd::BasicDpiEdit { stage: submitted, context: submitted_context,
+                    expected_y: 1200, x: 1600, y: 2500, .. }) if submitted == stage && submitted_context == context));
+        }
+        fixture.canvas.with_ui(|ui| {
+            assert!(ui.edit_text(Edit::BasicDpiX(stage.index)).is_none());
+            assert!(ui.edit_text(Edit::BasicDpiY(stage.index)).is_none());
+        });
+
+        fixture.canvas.with_ui_mut(|ui| ui.begin_edit(Edit::BasicDpiX(stage.index), "1625".into()));
+        apply_edit(&fixture.env(&save), Edit::BasicDpiX(stage.index));
+        assert!(lock_shared(&fixture.shared).source_pending[&backend].is_empty());
+        assert_eq!(fixture.status(), crate::tr!("DPI 不在设备报告的可用范围内"));
+
+        let mut presets = crate::device::DpiPresets { enabled: true, values: vec![800, 1200], ..Default::default() };
+        assert!(presets.edit(0, 1600, &basic.dpi));
+        assert!(!presets.edit(0, 1625, &basic.dpi));
+        let mut cfg = Settings::default();
+        cfg.dpi_presets.insert(basic.target.key.clone(), presets);
+        assert!(matches!(dpi_preset_command(&cfg, &basic, 1600), Some(Cmd::BasicDpi { dpi: 1600, .. })));
+    }
+
+    #[test]
+    fn valkyrie_fixed_table_rejects_add_and_remove_but_keeps_stage_switching() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let (fixture, basic) = valkyrie_fixture();
+        let backend = basic.target.backend;
+        let stage = basic.dpi.stages[0];
+        let context = basic.dpi.stage_context().unwrap();
+        let save = |_: &Settings| Ok(());
+        assert_eq!(basic.dpi.stages.len(), 6);
+        assert!(basic.dpi.stage_editable);
+        assert_eq!(basic.dpi.max_stages, 0);
+        handle_act(Act::AddBasicDpiStage, &fixture.env(&save));
+        handle_act(Act::BasicDpiStageRemove(stage, context), &fixture.env(&save));
+        fixture.canvas.with_ui(|ui| assert_eq!(ui.new_basic_dpi_count, 0));
+        assert!(lock_shared(&fixture.shared).source_pending.get(&backend).is_none_or(|queue| queue.is_empty()));
+
+        handle_act(Act::BasicDpiStage(stage, context), &fixture.env(&save));
+        assert!(matches!(lock_shared(&fixture.shared).source_pending[&backend].front(),
+            Some(Cmd::BasicDpiStage { stage: submitted, .. }) if *submitted == stage));
+    }
+
     #[test]
     fn new_dpi_stage_keeps_input_when_queue_is_full_and_can_retry() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
@@ -1147,6 +1213,29 @@ use super::store_updates::StorePreparation;
         readings[1].key = "replacement".into();
         assert!(reordered_device_keys(&displayed, &readings, 2, 0).is_none());
         assert!(reordered_device_keys(&displayed, &[], 2, 0).is_none());
+    }
+
+    #[test]
+    fn soundcore_cached_samples_expire_and_switch_to_windows_without_duplicate_cards() {
+        use crate::backends::BatterySource;
+        let now = std::time::Instant::now();
+        let mut shared = Shared::new(Settings::default());
+        let mut sample = snapshot(BackendId::Bluetooth, "soundcore-headset", 40);
+        sample.target.battery_source = BatterySource::Soundcore;
+        sample.battery_at = Some(now);
+        sample.battery.as_mut().unwrap().approximate = true;
+        merge_additional_at(&mut shared, BackendId::Bluetooth, vec![sample.clone()].into(), now);
+        merge_additional_at(&mut shared, BackendId::Bluetooth, vec![sample.clone()].into(), now+Duration::from_secs(400));
+        assert_eq!(shared.devices["soundcore-headset"].basic_status.as_ref().unwrap().confirmed_at, None);
+        shared.expire_readings_at(now + crate::backends::soundcore::SAMPLE_LIFETIME);
+        assert_eq!(shared.devices["soundcore-headset"].reading.percent(), None);
+        sample.target.battery_source = BatterySource::Windows;
+        sample.battery_at = Some(now-Duration::from_secs(10));
+        sample.battery.as_mut().unwrap().percent = Some(45);
+        sample.battery.as_mut().unwrap().approximate = false;
+        merge_additional_at(&mut shared, BackendId::Bluetooth, vec![sample].into(), now+Duration::from_secs(700));
+        assert_eq!(shared.devices.len(), 1);
+        assert_eq!(shared.devices["soundcore-headset"].reading.percent(), Some(45));
     }
 
     #[test]

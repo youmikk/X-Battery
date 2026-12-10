@@ -1,6 +1,6 @@
 //! Battery-only Sony MDR RFCOMM sessions. Protocol evidence: docs/PROTOCOLS.md.
 //! The Bluetooth poller owns identity/presence; workers never publish devices.
-mod transport;
+use super::rfcomm::{Link, Socket};
 
 use crate::device::Battery;
 use std::{collections::HashMap, sync::{Mutex, OnceLock}, time::{Duration, Instant}};
@@ -158,11 +158,6 @@ fn parse(payload: &[u8], command: u8, kind: u8) -> Option<Reading> {
     } else { None }
 }
 
-trait Link {
-    fn send_all(&mut self, bytes: &[u8], deadline: Instant) -> bool;
-    fn receive(&mut self, deadline: Instant) -> Option<Vec<u8>>;
-}
-
 struct Session<L> { link: L, decoder: Decoder, sequence: u8, end: Instant, healthy: bool }
 impl<L: Link> Session<L> {
     fn ask(&mut self, request: &[u8], wanted: &[u8], timeout_ms: u64) -> Option<Vec<u8>> {
@@ -229,8 +224,9 @@ fn query_with(mut ask: impl FnMut(&[u8], &[u8], u64) -> Option<Vec<u8>>, newer: 
 fn read(request: &Request) -> Option<Reading> {
     let end = Instant::now() + Duration::from_secs(14);
     for &service in &request.services {
+        if !SERVICES.contains(&service) { continue; }
         let connect_deadline = end.min(Instant::now() + Duration::from_millis(2500));
-        let Some(link) = transport::Socket::connect(request.address, service, connect_deadline) else { continue; };
+        let Some(link) = Socket::connect(request.address, service, connect_deadline) else { continue; };
         let mut session = Session { link, decoder: Decoder::default(), sequence: 0,
             end: end.min(Instant::now() + Duration::from_secs(7)), healthy: true };
         if let Some(reading) = query_with(|q, want, ms| session.ask(q, want, ms), service == SERVICES[1], request.earbuds) {

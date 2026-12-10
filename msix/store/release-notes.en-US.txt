@@ -1,6 +1,8 @@
-1.5.21
+1.5.22
 
-- Add battery reads for the exact EVO80 2.4 GHz receiver, with VIA queries and PMO session fallback.
-- Add experimental battery queries for the receivers reported for AULA S99 and LANGTU GK65.
-- New paths include query limits, failure backoff, receiver isolation and sample expiry.
-- Charging remains unknown for these keyboards, and battery reads still need validation with the reporting users' hardware.
+- Added battery-only Bluetooth support for soundcore Liberty 4 NC (A3947), including approximate five-step levels and charging; hardware verification is pending.
+- Fixed connected Bluetooth headsets being filtered by inactive hands-free service nodes. Headsets without battery information retain audio controls.
+- Added read-only battery paths for specific Rapoo VT9Pro receivers, ATK A87 Pro, ROG SpeedNova and HJS S1-V2. Feedback-device verification is pending.
+- Added VK M3 lite battery, DPI and polling-rate support; fixed input validation and hid stage add/remove controls for its fixed table.
+- Added AULA SC580SE battery, charging and DPI stage readout while keeping USB and receiver devices separate.
+- Hardened report ID validation, model checks before writes, query backoff and stale measurement expiry.

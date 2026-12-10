@@ -2,7 +2,17 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
-## 未发布：蓝牙回归与精确接口适配
+## 1.5.22：Liberty 4 NC 蓝牙电量
+
+协议参考：[OpenSCQ30 `282fc22521a97f78f12f15e9a403dc27e09214c0`](https://github.com/Oppzippy/OpenSCQ30/tree/282fc22521a97f78f12f15e9a403dc27e09214c0)，`lib/src/devices/soundcore/a3947.rs`、`a3947/packets/state_update.rs` 和公共电量结构；Windows 传输与服务族参考 [BatteryHub `e429c70fbb457fae3e95b46f07aaf370cd1e4f97`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/e429c70fbb457fae3e95b46f07aaf370cd1e4f97) 的 `soundcore.rs`、`bt_link.rs`。两者为 GPL-3.0 系列，协议和生命周期使用本项目 Rust 实现；未引入上游运行时或设置写入。
+
+仅对独立确认在线、名称为 Liberty 4 NC / soundcore Liberty 4 NC / A3947 的耳机查询。优先使用该物理地址 PnP 节点的 `0CF12D31-FAC3-4553-BD80-D6832E7xxxxx` 服务，回退标准 SPP；不按同品牌放开其它型号。复用 Sony 的非阻塞 Winsock 传输、连接与读写期限，单次会话总期限 10 秒，至多两个后台 worker、16 个设备槽；成功查询间隔 300 秒，连续失败退避至 1800 秒。断开删除槽，旧 worker 不能覆盖重连后的样本。
+
+只发送状态查询 `08 EE 00 00 00 01 01 0A 00 02`。回复必须匹配 `09 FF 00 00 01 01 01`、整包小端长度及累加校验和，帧长最多 1024、收流最多 8192 字节。状态体至少 159 字节，偏移 16 的十六字符序列号必须以 `3947` 开头；其它型号、短帧及非法档位拒绝。body 0/1 为主耳和 TWS 连接，2/3 为左右电量，4/5 为左右充电。0–5 转为 0–100% 近似值，FF 为缺失；充电只接受 0/1，FF 保持未知。TWS 断开时只保留主耳，主电量取有效耳朵的较低值。
+
+OpenSCQ30 的已知完整 159 字节布局中，充电盒位于 body139；其它更长布局只读稳定前缀，不猜盒子偏移。左右耳、充电状态和盒子进入匿名反馈诊断，主卡片沿用单一设备标识。测量时间保留至 660 秒过期，不能由在线确认刷新旧样本；失效后回退 Windows 电量。测试夹具 `src/backends/soundcore/a3947-state.bin` 来自上述上游 `test_with_known_good_packet`，记录左 2/5、右 4/5、盒 2/5。本项目未取得反馈者硬件进行实测，字体与服务运行模式不在此次适配范围。
+
+## 1.5.22：蓝牙回归与精确接口适配
 
 蓝牙的 `DEVPKEY_Aep_IsConnected=false` 可能只属于未启用的 HFP 服务，不能用它否定 Classic / WinRT 已证实的整台耳机连接。聚合保留此类服务的有效电量，仅在独立确认连接且没有优先活跃来源时使用；冲突值不发布。没有电量的已连接耳机返回 `battery=None / battery_unavailable=true`，清除旧值并保留音量入口；无连接证明的缓存仍隐藏。诊断字段改为 `inactive_service_battery_nodes`，区分 `connected_without_battery`。
 
@@ -14,11 +24,13 @@
 
 #65 依据 [黑吉蛇 S1-V2 官方网页驱动](https://hjsdzhi.yjx2012.com/?productName=S1-V2)，构建 `d661af4`，脚本 `page-afe418441ed61552.js` SHA-256 `1c5e8b57409b96d3aa16100e8a22e51d42214ff98c2047a758beed0c05eba2e2`。只匹配 `A8A5:2255 / FF01:0010 / 64/64/0`，不是其他品牌的 65 字节 Report 0 协议。官方 `getBatteryInfo()` 下发 `F0 30 01 00 2E` 补零至 64 字节，`hid_write` 将首字节作为输出 Report F0。描述符必须证明唯一输入/输出报告，输出 ID 为 F0，输入 ID 从描述符获取而不猜测。官方监听去掉报告 ID 后的 byte0=30、byte7 百分比，本项目只接受 1–100 和完整长度；byte8 的 `charge_flag` 没有得到明确语义，充电保留未知。
 
+Windows 传输层仅剥离未编号报告的 Report 0 占位字节；非零输入报告 ID 保留在完整帧内。SpeedNova 和 HJS 解析器先校验该字节与描述符输入 ID 一致，再剥离并验证载荷长度；HJS 输入 ID 不要求与输出 F0 相同。回归测试使用真实传输层归一化函数，覆盖 Report 0、非零输入 ID、错误 ID 和短帧。
+
 这三条主动查询在同一通道锁内重新枚举并验证唯一管理集合、路径、产品和序列号；成功至少间隔 60 秒，失败退避 300 秒，拔出清除状态，不发布缓存值。新增协议均经过合成回包、短帧、错误命令、非法百分比、双设备及生命周期测试，仍待反馈设备验收。
 
 #60 K75 依据 [FerrisPulse `457be39fddfc0f5061bd52c46db587572b35e5e5`](https://github.com/Ferris-echo/FerrisPulse/tree/457be39fddfc0f5061bd52c46db587572b35e5e5) 的 `KzziDeviceHelper.cs`：`13 05 01 00 02`，checksum 为前 19 字节之和；严格校验 `13 05 01 00 0A 02 00 00 00 00 37 00 01` 状态指纹与 checksum。仅展示接收器型号，不确认键盘在线、不查询已知不可靠的 4A 电量、不把状态字节当百分比。#57 的匿名 XInput 诊断仅包含 API 返回码、电池类型与档位，不保存按钮、轴、包号或把 slot 关联到 HID。
 
-PR #62 额外修正：写入前同锁重新验证唯一接口与 M220 信息帧；整表回读核对 active、count 和全部 x/y。PR #68 不再通过相同充电或电量值合并无配对标识的 USB / 接收器端点。
+PR #62 额外修正：写入前同锁重新验证唯一接口与 M220 信息帧；整表回读核对 active、count 和全部 x/y。DPI 的允许值列表与后端写入范围保持一致（100～26000，步进 50），不再仅列当前各档 X 值；固定档数使用 `max_stages=0` 关闭增删入口，`stage_editable` 仍允许编辑 X/Y。超出设备实际能力的写入仍须通过设备接受及整表回读确认。PR #68 不再通过相同充电或电量值合并无配对标识的 USB / 接收器端点。
 
 ## 狼蛛 SC580SE（M057）
 

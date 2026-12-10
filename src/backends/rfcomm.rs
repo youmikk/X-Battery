@@ -1,16 +1,20 @@
 //! Nonblocking Winsock RFCOMM with explicit connect/read/write deadlines.
-use super::Link;
 use std::{sync::OnceLock, time::Instant};
 use windows::core::GUID;
 use winapi::um::winsock2::*;
 use winapi::um::ws2bth::{AF_BTH, BTHPROTO_RFCOMM, SOCKADDR_BTH};
+
+pub(super) trait Link {
+    fn send_all(&mut self, bytes: &[u8], deadline: Instant) -> bool;
+    fn receive(&mut self, deadline: Instant) -> Option<Vec<u8>>;
+}
 
 pub(super) struct Socket(SOCKET);
 impl Drop for Socket { fn drop(&mut self) { unsafe { let _ = closesocket(self.0); } } }
 
 impl Socket {
     pub fn connect(address: u64, service: u128, deadline: Instant) -> Option<Self> {
-        if Instant::now() >= deadline || address == 0 || address > 0xffff_ffff_ffff || !super::SERVICES.contains(&service) { return None; }
+        if Instant::now() >= deadline || address == 0 || address > 0xffff_ffff_ffff || service == 0 { return None; }
         static STARTED: OnceLock<bool> = OnceLock::new();
         if !*STARTED.get_or_init(|| unsafe { WSAStartup(0x0202, &mut std::mem::zeroed()) == 0 }) { return None; }
         let raw = unsafe { socket(AF_BTH as i32, SOCK_STREAM, BTHPROTO_RFCOMM as i32) };
@@ -88,6 +92,6 @@ mod tests {
         assert_eq!(socket.receive(Instant::now() + Duration::from_secs(2)).unwrap(), b"reply");
         drop(server);
         assert!(socket.receive(Instant::now() + Duration::from_secs(2)).is_none());
-        assert!(Socket::connect(0, super::super::SERVICES[0], Instant::now()).is_none());
+        assert!(Socket::connect(0, super::super::sony_mdr::SERVICES[0], Instant::now()).is_none());
     }
 }

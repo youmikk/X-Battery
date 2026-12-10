@@ -2,7 +2,17 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
-## Unreleased: Bluetooth and exact issue-device paths
+## 1.5.22: Liberty 4 NC Bluetooth battery
+
+Pinned sources: [OpenSCQ30 `282fc22521a97f78f12f15e9a403dc27e09214c0`](https://github.com/Oppzippy/OpenSCQ30/tree/282fc22521a97f78f12f15e9a403dc27e09214c0), `a3947.rs`, `a3947/packets/state_update.rs` and shared battery structures; [BatteryHub `e429c70fbb457fae3e95b46f07aaf370cd1e4f97`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/e429c70fbb457fae3e95b46f07aaf370cd1e4f97), `soundcore.rs` / `bt_link.rs`. Both are GPL-3.0 family sources. The implementation uses X-Battery's Rust lifecycle and shared nonblocking Sony Winsock transport without importing upstream runtimes or configuration writes.
+
+Only independently connected Liberty 4 NC / soundcore Liberty 4 NC / A3947 names are admitted. Physical-address PnP vendor services `0CF12D31-FAC3-4553-BD80-D6832E7xxxxx` are tried before standard SPP. Sessions have a ten-second total deadline, two workers and sixteen slots. Queries are spaced 300 seconds apart; failure backoff caps at 1800 seconds. Disconnect removes the slot and invalidates old worker results.
+
+The sole request is `08 EE 00 00 00 01 01 0A 00 02`. Inbound frames require prefix `09 FF 00 00 01 01 01`, the little-endian whole-frame length and additive checksum. Limits are 1024 bytes per frame and 8192 per stream. The state body must contain at least 159 bytes, with a sixteen-character serial at offset16 beginning `3947`. Body0/1 identifies the host bud and TWS connection; body2/3 contains left/right levels and body4/5 charging. Levels 0–5 become approximate 0–100%, FF is absent; charging accepts 0/1, with FF unknown. A disconnected TWS pair reports only the host bud. The main card uses the lower valid side.
+
+The published 159-byte layout places the case at body139; longer layouts omit the case instead of guessing offsets. Per-ear charging and case data appear in anonymous feedback diagnostics. Samples retain their measurement timestamp, expire after 660 seconds and fall back to Windows battery information. Online confirmation cannot refresh protocol samples. The fixture `src/backends/soundcore/a3947-state.bin` comes from upstream's `test_with_known_good_packet` (left2/5, right4/5, case2/5). No feedback-device hardware acceptance has been performed. Font customization and service mode remain separate requests.
+
+## 1.5.22: Bluetooth and exact issue-device paths
 
 An inactive HFP service's Windows connection flag cannot negate independently confirmed Classic / WinRT headset connection. Retain its valid level as a fallback only after device connection confirmation; active sources have priority, conflicts remain unknown, and connected headsets without a battery clear old levels while retaining audio controls.
 
@@ -14,11 +24,13 @@ Protocol sources: BatteryHub [`e429c70fbb457fae3e95b46f07aaf370cd1e4f97`](https:
 
 HJS S1-V2 uses its [official web driver](https://hjsdzhi.yjx2012.com/?productName=S1-V2), build `d661af4`, `page-afe418441ed61552.js` SHA-256 `1c5e8b57409b96d3aa16100e8a22e51d42214ff98c2047a758beed0c05eba2e2`. Exact `A8A5:2255 / FF01:0010 / 64/64/0`. Query `F0 30 01 00 2E` padded to 64 bytes: the official transport passes F0 as the output report ID. Prove unique input/output IDs with output F0, obtain input ID from the descriptor, then parse full reply payload byte0=30 and byte7=1–100. Charge flag byte8 has no verified interpretation and stays unknown. This is separate from other brands' 65-byte Report 0 protocol.
 
+The Windows transport strips only the Report 0 slot of unnumbered inputs. Numbered input IDs remain in the complete frame. SpeedNova and HJS validate that ID against the descriptor before removing it and checking the payload length; the HJS input ID need not equal output F0. Regression tests use the actual transport normalization function and cover Report 0, numbered inputs, wrong IDs and short frames.
+
 Active paths revalidate the unique collection, path, product and serial under the channel lock. Success interval is 60 seconds; failure backoff is 300 seconds; unplugging resets the cache. No cached samples are returned. Synthetic protocol and lifecycle tests do not constitute hardware verification.
 
 KZZI K75 receiver identification follows FerrisPulse [`457be39fddfc0f5061bd52c46db587572b35e5e5`](https://github.com/Ferris-echo/FerrisPulse/tree/457be39fddfc0f5061bd52c46db587572b35e5e5), `KzziDeviceHelper.cs`: query `13 05 01 00 02`, exact reply prefix `13 05 01 00 0A 02 00 00 00 00 37 00 01` and sum of the first 19 bytes. Receiver identity never establishes keyboard connection or battery, and no 4A query follows a confirmed K75 fingerprint. Anonymous XInput diagnostics include API return codes, battery type and level only, with no inputs or HID association.
 
-PR #62 additionally revalidates the unique interface and M220 before writes and verifies active index, count and every x/y afterwards. PR #68 keeps USB and receiver endpoints separate without pairing evidence.
+PR #62 additionally revalidates the unique interface and M220 before writes and verifies active index, count and every x/y afterwards. The allowed DPI list matches the backend write range (100–26000 in steps of 50), rather than only current stage X values. The fixed table reports `max_stages=0` to disable adding and removing stages while `stage_editable` still permits X/Y edits. Device acceptance and whole-table readback are still required to confirm writes. PR #68 keeps USB and receiver endpoints separate without pairing evidence.
 
 ## AULA SC580SE (M057)
 

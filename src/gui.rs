@@ -955,14 +955,15 @@ fn merge_additional_update(shared: &mut Shared, backend: crate::backends::Backen
         let mut status = previous.and_then(|device| device.basic_status.clone()).unwrap_or_default();
         if backend == crate::backends::BackendId::Bluetooth && previous.and_then(|d| d.basic.as_ref())
             .is_some_and(|old| old.target.battery_source != snapshot.target.battery_source) {
-            // Windows can carry an older measurement timestamp than MDR. Switch
-            // the whole sample so a stale MDR value cannot survive via PnP confirmation.
+            // Windows can carry an older timestamp than a protocol sample.
+            // Switch the whole sample when its source changes.
             status.clear_battery();
         }
         status.observe_sample(Some(snapshot.connected), snapshot.battery.as_ref(), snapshot.battery_at,
             now, snapshot.target.sample_lifetime());
         if backend == crate::backends::BackendId::Bluetooth && snapshot.connected
-            && snapshot.target.battery_source != crate::backends::BatterySource::SonyMdr {
+            && !matches!(snapshot.target.battery_source,
+                crate::backends::BatterySource::SonyMdr | crate::backends::BatterySource::Soundcore) {
             status.confirm_cached(now, snapshot.battery.as_ref());
         }
         if snapshot.battery_unavailable { status.clear_battery(); }

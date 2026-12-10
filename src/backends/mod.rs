@@ -70,6 +70,8 @@ pub mod rog_keyboard;
 pub mod standard;
 pub mod sony;
 pub mod sony_mdr;
+pub mod soundcore;
+mod rfcomm;
 pub mod steelseries;
 pub mod status;
 pub mod trace;
@@ -450,13 +452,16 @@ pub enum BatterySource {
     Device,
     Windows,
     SonyMdr,
+    Soundcore,
 }
 
 impl Target {
     pub fn sample_lifetime(&self) -> std::time::Duration {
-        if self.backend == BackendId::Bluetooth && self.battery_source == BatterySource::SonyMdr {
-            sony_mdr::SAMPLE_LIFETIME
-        } else { self.backend.sample_lifetime() }
+        match (self.backend, self.battery_source) {
+            (BackendId::Bluetooth, BatterySource::SonyMdr) => sony_mdr::SAMPLE_LIFETIME,
+            (BackendId::Bluetooth, BatterySource::Soundcore) => soundcore::SAMPLE_LIFETIME,
+            _ => self.backend.sample_lifetime(),
+        }
     }
 
     pub fn hid(&self) -> Result<&HidInterface, String> {

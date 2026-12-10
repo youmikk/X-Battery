@@ -74,8 +74,14 @@ fn request(backend: BackendId) -> Vec<u8> {
     packet
 }
 
-// Payloads have the descriptor-proven Windows report byte removed by transport.
-fn battery(payload: &[u8], backend: BackendId) -> Option<Battery> {
+// The transport strips only Report 0. Numbered reports retain their ID, which
+// must match the descriptor-proven input ID before interpreting the payload.
+fn battery(frame: &[u8], backend: BackendId, input_report: u8) -> Option<Battery> {
+    let payload = if input_report == 0 { frame } else {
+        let (&id, payload) = frame.split_first()?;
+        if id != input_report { return None; }
+        payload
+    };
     if payload.len() != usize::from(length(backend)) - 1 { return None; }
     let (percent, charging) = match backend {
         BackendId::AtkHfd if payload.starts_with(&[2, 0x96, 0x24])
@@ -118,13 +124,13 @@ fn cache() -> &'static Mutex<RetryCache> {
     CACHE.get_or_init(Default::default)
 }
 
-fn read_with(t: &Target, backend: BackendId,
+fn read_with(t: &Target, backend: BackendId, input_report: u8,
     mut exchange: impl FnMut(&[u8]) -> Option<Vec<u8>>) -> Result<Snapshot, String> {
     let i = t.hid()?;
     if t.backend != backend || t.address != 0 || !control(i, backend)
         || t.key != target(i, backend).key { return Err(UNAVAILABLE.into()); }
     let packet = request(backend);
-    let battery = exchange(&packet).as_deref().and_then(|r| battery(r, backend)).ok_or(UNAVAILABLE)?;
+    let battery = exchange(&packet).as_deref().and_then(|r| battery(r, backend, input_report)).ok_or(UNAVAILABLE)?;
     let mut target = target(i, backend);
     target.verified_identity = true;
     Ok(Snapshot { target, battery: Some(battery), battery_at: Some(Instant::now()),
@@ -155,10 +161,10 @@ fn read(api: &HidApi, t: &Target, backend: BackendId) -> Result<Snapshot, String
     }
     let result = (|| {
         let mut device = HidDevice::open(current)?;
-        read_with(t, backend, |packet| {
+        read_with(t, backend, input_report, |packet| {
             let started = Instant::now();
             let reply = device.transact_with_input_report(packet, input_report, 600,
-                |r| battery(r, backend).is_some());
+                |r| battery(r, backend, input_report).is_some());
             trace::record(current, backend, "query-battery", u16::from(report(backend)),
                 packet[1], packet.len(), reply.as_ref().map_or(0, Vec::len), started,
                 if reply.is_some() { trace::Outcome::Ok } else { trace::Outcome::NoReply });
@@ -219,7 +225,7 @@ mod tests {
                 |i: &mut HidInterface| i.usage_page = 1, |i: &mut HidInterface| i.input_len -= 1,
                 |i: &mut HidInterface| i.output_len -= 1, |i: &mut HidInterface| i.feature_len = 1] {
                 let mut wrong = first.clone(); change(&mut wrong);
-                assert!(read_with(&target(&wrong, backend), backend, |_| panic!("wrong interface")).is_err());
+                assert!(read_with(&target(&wrong, backend), backend, report(backend), |_| panic!("wrong interface")).is_err());
             }
         }
         for field in ["mi_02", "col03"] {
@@ -232,18 +238,41 @@ mod tests {
     fn read_only_queries_reject_echo_short_invalid_and_unpaired_reports() {
         for backend in [BackendId::AtkHfd, BackendId::RogSpeedNova, BackendId::HjsS1V2] {
             let t = target(&interface(backend, "one"), backend);
-            let mut payload = request(backend)[1..].to_vec();
-            let offset = match backend { BackendId::AtkHfd => 3, BackendId::HjsS1V2 => 7, _ => 4 };
-            assert!(battery(&payload, backend).is_none());
-            payload[offset] = 76;
-            for n in 0..payload.len() { assert!(battery(&payload[..n], backend).is_none()); }
-            let sample = read_with(&t, backend, |packet| {
-                assert_eq!(packet, request(backend)); Some(payload.clone())
+            let id = report(backend);
+            let mut frame = crate::hid::protocol_input(request(backend), Some(id), usize::from(length(backend))).unwrap();
+            let offset = match backend { BackendId::AtkHfd => 3, BackendId::HjsS1V2 => 8, _ => 5 };
+            assert!(battery(&frame, backend, id).is_none());
+            frame[offset] = 76;
+            for n in 0..frame.len() { assert!(battery(&frame[..n], backend, id).is_none()); }
+            let sample = read_with(&t, backend, id, |packet| {
+                assert_eq!(packet, request(backend)); Some(frame.clone())
             }).unwrap();
             assert_eq!(sample.battery.unwrap().percent, Some(76));
             assert!(!sample.dpi.writable && !sample.polling_rate.writable);
-            payload[offset] = 101; assert!(battery(&payload, backend).is_none());
-            payload[offset] = 76; payload[0] ^= 1; assert!(battery(&payload, backend).is_none());
+            frame[offset] = 101; assert!(battery(&frame, backend, id).is_none());
+            frame[offset] = 76; frame[0] ^= 1; assert!(battery(&frame, backend, id).is_none());
+        }
+    }
+    #[test]
+    fn hjs_accepts_descriptor_input_ids_independent_of_output_report_f0() {
+        let backend = BackendId::HjsS1V2;
+        let t = target(&interface(backend, "one"), backend);
+        for id in [0, 3, 0x30, 0xf0] {
+            let mut raw = vec![0; 64];
+            raw[0] = id; raw[1] = 0x30; raw[8] = 83;
+            let frame = crate::hid::protocol_input(raw.clone(), Some(id), 64).unwrap();
+            let sample = read_with(&t, backend, id, |packet| {
+                assert_eq!(&packet[..5], &[0xf0, 0x30, 1, 0, 0x2e]);
+                Some(frame.clone())
+            }).unwrap();
+            assert_eq!(sample.battery.unwrap().percent, Some(83));
+            if id != 0 {
+                assert!(battery(&raw[1..], backend, id).is_none());
+                raw[0] ^= 1;
+                assert!(battery(&raw, backend, id).is_none());
+            }
+            raw.push(0);
+            assert!(battery(&raw, backend, id).is_none());
         }
     }
     #[test]
@@ -252,8 +281,8 @@ mod tests {
         assert_eq!(&packet[..5], &[0xf0, 0x30, 1, 0, 0x2e]);
         assert!(packet[5..].iter().all(|byte| *byte == 0));
         for flag in [0, 1, 2, 255] {
-            let mut payload = vec![0; 63]; payload[0] = 0x30; payload[7] = 83; payload[8] = flag;
-            let b = battery(&payload, BackendId::HjsS1V2).unwrap();
+            let mut frame = vec![0; 64]; frame[0] = 0xf0; frame[1] = 0x30; frame[8] = 83; frame[9] = flag;
+            let b = battery(&frame, BackendId::HjsS1V2, 0xf0).unwrap();
             assert_eq!((b.percent, b.charging), (Some(83), None));
         }
     }

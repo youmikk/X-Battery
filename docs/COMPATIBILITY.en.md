@@ -2,7 +2,9 @@
 
 [简体中文](COMPATIBILITY.md)
 
-## Unreleased: issue and PR fixes
+## 1.5.22: issue and PR fixes
+
+Soundcore Liberty 4 NC (A3947, #63) now has a dedicated battery-only RFCOMM state query. Left/right five-step levels are approximate percentages, with per-ear charging and the known-layout case in anonymous diagnostics. Windows fallback and audio controls remain available. Upstream capture replay and lifecycle regressions pass; feedback-device hardware verification is pending. Font and service-mode requests remain unimplemented.
 
 Connected Bluetooth headsets can use a Windows battery from an inactive HFP service after independent device connection confirmation. Active sources take priority and conflicting levels remain unknown. Headsets with no battery keep their device card and audio controls (#70, #66, #63); hardware confirmation is pending.
 

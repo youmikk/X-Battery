@@ -1080,6 +1080,7 @@ fn devnode_name(set: Handle, device: &SpDevInfoData) -> Option<String> {
 #[derive(Default)]
 struct PnpGroup {
     mdr_services: BTreeSet<u128>,
+    soundcore_services: BTreeSet<u128>,
     sony_vendor: bool,
     batteries: BTreeSet<u8>,
     connected_batteries: BTreeSet<u8>,
@@ -1121,6 +1122,13 @@ impl PnpGroup {
         let services = sony_mdr::SERVICES.iter().rev().copied()
             .filter(|s| self.mdr_services.is_empty() || self.mdr_services.contains(s)).collect();
         Some(sony_mdr::Request { address: parse_address_u64(address)?, services, earbuds: sony_mdr::earbuds(name) })
+    }
+
+    fn soundcore_request(&self, address: &str, name: &str, class: u32) -> Option<soundcore::Request> {
+        let major = ((class >> 8) & 0x1f) as u8;
+        if !soundcore::matches(name) || major != 0 && major != 4 { return None; }
+        let services = self.soundcore_services.iter().copied().take(2).chain([soundcore::SPP]).collect();
+        Some(soundcore::Request { address: parse_address_u64(address)?, services })
     }
 }
 
@@ -1167,6 +1175,7 @@ fn group_pnp_nodes(nodes: Vec<PnpNode>) -> PnpScan {
         if let Some(service) = node.id.strip_prefix("BTHENUM\\{").and_then(|s| s.split_once('}')).map(|(s, _)| s)
             .filter(|s| s.len() == 36).and_then(|s| u128::from_str_radix(&s.replace('-', ""), 16).ok()) {
             if sony_mdr::SERVICES.contains(&service) { group.mdr_services.insert(service); }
+            if soundcore::vendor_service(service) { group.soundcore_services.insert(service); }
             group.sony_vendor |= node.id.contains("_VID&0002054C_");
         }
         group.nodes += 1;
@@ -1401,7 +1410,8 @@ fn render_diagnostics(
             else { "connection_unconfirmed" };
         let source = snapshots.iter().find(|s| bluetooth_address(&s.target).as_ref() == Some(address))
             .map_or("none", |s| if s.battery.is_none() { "none" }
-                else if s.target.battery_source == BatterySource::SonyMdr { "sony_mdr" } else { "windows" });
+                else if s.target.battery_source == BatterySource::SonyMdr { "sony_mdr" }
+                else if s.target.battery_source == BatterySource::Soundcore { "soundcore_a3947" } else { "windows" });
         let row = format!("device={:016x}; nodes={}; container_linked={}; ancestor_linked={}; inactive_service_battery_nodes={}; invalid_battery={}; levels={:?}; classic={}; winrt={}; pnp={}; result={}; source={}\n",
             crate::diagnostics::anonymous_id(address), group.nodes, group.inherited_nodes, group.ancestor_linked_nodes,
             group.disconnected_battery_nodes, group.invalid_battery_nodes, levels,
@@ -1415,7 +1425,7 @@ fn render_diagnostics(
 }
 
 pub fn poll() -> Result<Poll, String> {
-    poll_with_hooks(connected_devices(), scan_pnp_groups(), query_ble_live_status, sony_mdr::poll)
+    poll_with_protocols(connected_devices(), scan_pnp_groups(), query_ble_live_status, sony_mdr::poll, soundcore::poll)
 }
 
 #[cfg(test)]
@@ -1427,11 +1437,22 @@ fn poll_from_scans(
     poll_with_hooks(classic_result, pnp_result, live_status, |_| HashMap::new())
 }
 
+#[cfg(test)]
 fn poll_with_hooks(
+    classic_result: Result<Vec<Candidate>, String>,
+    pnp_result: Result<PnpScan, String>,
+    live_status: impl FnMut(&str, &PnpGroup) -> Option<bool>,
+    mdr_poll: impl FnMut(&[sony_mdr::Request]) -> HashMap<u64, sony_mdr::Outcome>,
+) -> Result<Poll, String> {
+    poll_with_protocols(classic_result, pnp_result, live_status, mdr_poll, |_| HashMap::new())
+}
+
+fn poll_with_protocols(
     classic_result: Result<Vec<Candidate>, String>,
     pnp_result: Result<PnpScan, String>,
     mut live_status: impl FnMut(&str, &PnpGroup) -> Option<bool>,
     mut mdr_poll: impl FnMut(&[sony_mdr::Request]) -> HashMap<u64, sony_mdr::Outcome>,
+    mut soundcore_poll: impl FnMut(&[soundcore::Request]) -> HashMap<u64, soundcore::Outcome>,
 ) -> Result<Poll, String> {
     let classic_ok = classic_result.is_ok();
     let (mut connected, scan) = match (classic_result, pnp_result) {
@@ -1439,6 +1460,7 @@ fn poll_with_hooks(
         (Err(_), Ok(pnp)) => (Vec::new(), pnp),
         (_, Err(error)) => {
             mdr_poll(&[]);
+            soundcore_poll(&[]);
             save_diagnostic_report(failed_scan_diagnostics(classic_ok));
             return Err(error);
         }
@@ -1481,6 +1503,9 @@ fn poll_with_hooks(
         });
     }
     connected.sort_by(|a, b| a.address.cmp(&b.address));
+    for device in &mut connected {
+        if soundcore::matches(&device.name) { device.audio_hint = true; }
+    }
 
     let batteries = unambiguous_batteries(connected.iter().filter_map(|device| {
         let group = pnp_groups.get(&device.address)?;
@@ -1490,6 +1515,9 @@ fn poll_with_hooks(
     let requests: Vec<_> = connected.iter().filter_map(|device| pnp_groups.get(&device.address)?
         .mdr_request(&device.address, &device.name, device.class_of_device)).collect();
     let mdr = mdr_poll(&requests);
+    let soundcore_requests: Vec<_> = connected.iter().filter_map(|device| pnp_groups.get(&device.address)
+        .unwrap_or(&PnpGroup::default()).soundcore_request(&device.address, &device.name, device.class_of_device)).collect();
+    let soundcore = soundcore_poll(&soundcore_requests);
 
     let now = Instant::now();
     let connected_addresses: BTreeSet<String> =
@@ -1503,7 +1531,13 @@ fn poll_with_hooks(
         let fresh_mdr = parse_address_u64(&device.address).and_then(|address| mdr.get(&address))
             .and_then(|outcome| outcome.sample.as_ref())
             .filter(|sample| now.saturating_duration_since(sample.measured_at) < sony_mdr::SAMPLE_LIFETIME);
-        let (battery, battery_at) = if let Some(sample) = fresh_mdr {
+        let fresh_soundcore = parse_address_u64(&device.address).and_then(|address| soundcore.get(&address))
+            .and_then(|outcome| outcome.sample.as_ref())
+            .filter(|sample| now.saturating_duration_since(sample.measured_at) < soundcore::SAMPLE_LIFETIME);
+        let (battery, battery_at) = if let Some(sample) = fresh_soundcore {
+            target.battery_source = BatterySource::Soundcore;
+            (Some(sample.battery()), Some(sample.measured_at))
+        } else if let Some(sample) = fresh_mdr {
             target.battery_source = BatterySource::SonyMdr;
             (Some(sample.battery()), Some(sample.measured_at))
         } else if let Some(level) = batteries.get(&device.address).copied() {
@@ -1537,6 +1571,11 @@ fn poll_with_hooks(
         if report.len() + row.len() > 4096 { break; }
         report.push_str(&row);
     }
+    for (address, outcome) in &soundcore {
+        let row = format!("soundcore_a3947 device={:016x}; {}\n", crate::diagnostics::anonymous_id(&format!("{address:012X}")), outcome.detail());
+        if report.len() + row.len() > 4096 { break; }
+        report.push_str(&row);
+    }
     save_diagnostic_report(report);
     Ok(Poll {
         snapshots,
@@ -1561,6 +1600,78 @@ mod tests {
         node.id = format!("BTHENUM\\{{956C7B26-D49A-4BA8-B03F-B17D393CB6E2}}_VID&0002054C_PID&0D58\\8&x&0&{address}_C00000000");
         node.name = Some("WH-1000XM5".into());
         node
+    }
+
+    fn soundcore_root(address: &str) -> PnpNode {
+        let mut node = root(address, "soundcore");
+        node.name = Some("soundcore liberty 4 NC".into()); node
+    }
+
+    #[test]
+    fn soundcore_admission_limits_model_and_collects_only_its_vendor_services() {
+        let address = "001234567890";
+        let mut service = soundcore_root(address);
+        service.id = format!("BTHENUM\\{{0CF12D31-FAC3-4553-BD80-D6832E70AB12}}\\{address}");
+        let scan = group_pnp_nodes(vec![soundcore_root(address), service]);
+        let group = &scan.groups[address];
+        let request = group.soundcore_request(address, "soundcore liberty 4 NC", 0x400).unwrap();
+        assert_eq!(request.services, [0x0cf12d31_fac3_4553_bd80_d6832e70ab12, soundcore::SPP]);
+        assert!(group.soundcore_request(address, "Liberty 4 Pro", 0x400).is_none());
+        assert!(group.soundcore_request(address, "Liberty 4 NC", 0x500).is_none());
+        assert!(group.soundcore_request("000000000000", "Liberty 4 NC", 0x400).is_none());
+        assert_eq!(PnpGroup::default().soundcore_request(address, "Liberty 4 NC", 0).unwrap().services, [soundcore::SPP]);
+    }
+
+    #[test]
+    fn soundcore_sample_keeps_identity_and_diagnostics_without_a_windows_battery() {
+        let address = "001234567890";
+        let scan = group_pnp_nodes(vec![soundcore_root(address)]);
+        let now = Instant::now();
+        let result = poll_with_protocols(Ok(vec![]), Ok(scan), |_, _| Some(true), |_| HashMap::new(), |requests| {
+            assert_eq!(requests.len(), 1);
+            HashMap::from([(requests[0].address, soundcore::Outcome { sample: Some(soundcore::sample_for_test(now)), status: "sample" })])
+        }).unwrap();
+        let s = &result.snapshots[0];
+        assert_eq!(s.target.family, DeviceFamily::Headset);
+        assert_eq!(s.target.battery_source, BatterySource::Soundcore);
+        assert_eq!(s.target.sample_lifetime(), soundcore::SAMPLE_LIFETIME);
+        assert_eq!(s.battery.as_ref().unwrap().percent, Some(40));
+        assert!(s.battery.as_ref().unwrap().approximate);
+        assert_eq!(s.battery_at, Some(now));
+        assert_eq!(s.target.key, target(&Candidate { address: address.into(), name: s.target.name.clone(), class_of_device: 0x400, audio_hint: true }).key);
+        let report = diagnostic_report();
+        assert!(report.contains("soundcore_a3947")); assert!(report.contains("case=Some(40)"));
+        assert!(!report.contains(address)); assert!(!report.contains("liberty")); assert!(report.len() <= 4096);
+    }
+
+    #[test]
+    fn soundcore_failure_expiry_offline_and_failed_scan_preserve_fallback_and_clear_workers() {
+        let address = "001234567890";
+        for stale in [false, true] {
+            let scan = group_pnp_nodes(vec![soundcore_root(address), service("soundcore", 80, None)]);
+            let result = poll_with_protocols(Ok(vec![]), Ok(scan), |_, _| Some(true), |_| HashMap::new(), |requests| {
+                assert_eq!(requests.len(), 1);
+                HashMap::from([(requests[0].address, soundcore::Outcome {
+                    sample: stale.then(|| soundcore::sample_for_test(Instant::now()-soundcore::SAMPLE_LIFETIME-Duration::from_secs(1))),
+                    status: "no_valid_a3947_reply_backoff" })])
+            }).unwrap();
+            assert_eq!(result.snapshots[0].target.battery_source, BatterySource::Windows);
+            assert_eq!(result.snapshots[0].battery.as_ref().unwrap().percent, Some(80));
+        }
+        for state in [Some(false), None] {
+            let result = poll_with_protocols(Ok(vec![]), Ok(group_pnp_nodes(vec![soundcore_root(address)])), |_, _| state,
+                |_| HashMap::new(), |requests| { assert!(requests.is_empty()); HashMap::new() }).unwrap();
+            assert!(result.snapshots.is_empty());
+        }
+        let mut cleared = false;
+        assert!(poll_with_protocols(Ok(vec![]), Err("scan failed".into()), |_, _| None, |_| HashMap::new(), |requests| {
+            assert!(requests.is_empty()); cleared = true; HashMap::new()
+        }).is_err());
+        assert!(cleared);
+        let result = poll_with_protocols(Ok(vec![]), Ok(group_pnp_nodes(vec![soundcore_root(address)])), |_, _| Some(true),
+            |_| HashMap::new(), |_| HashMap::new()).unwrap();
+        assert_eq!(result.snapshots[0].target.family, DeviceFamily::Headset);
+        assert!(result.snapshots[0].battery_unavailable);
     }
 
     #[test]

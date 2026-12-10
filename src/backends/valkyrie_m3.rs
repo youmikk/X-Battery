@@ -231,13 +231,14 @@ fn dpi_table(frame: &[u8]) -> Option<Table> {
 
 fn dpi_of(table: &Table) -> Dpi {
     let mut dpi = Dpi {
+        values: (DPI_MIN..=DPI_MAX).step_by(usize::from(DPI_STEP)).collect(),
         writable: true,
         write_effect: Some(DpiWriteEffect::Current),
         active_stage: Some(table.active),
         configuration_token: Some(table.token()),
         stage_writable: true,
         stage_editable: true,
-        max_stages: table.count,
+        // The table has a fixed stage count: allow value edits, not add/remove.
         ..Default::default()
     };
     for (position, (x, y)) in table.stages.iter().enumerate() {
@@ -248,11 +249,7 @@ fn dpi_of(table: &Table) -> Dpi {
             dpi.current = Some(*x);
             dpi.current_y = Some(*y);
         }
-        if !dpi.values.contains(x) {
-            dpi.values.push(*x);
-        }
     }
-    dpi.values.sort_unstable();
     dpi
 }
 
@@ -509,7 +506,7 @@ impl DeviceBackend for ValkyrieM3 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn interface(instance: &str) -> HidInterface {
@@ -550,6 +547,16 @@ mod tests {
         vec![0x00, 0x13, 0x00, 0x01, 0x19, 0x16, 0x10, 0x00, 0x10, 0x00, 0x18, 0x00,
             0x18, 0x00, 0x28, 0x00, 0x28, 0x00, 0x64, 0x00, 0x64, 0x00, 0xa0, 0x00,
             0xa0, 0x00, 0xdc, 0x00, 0xdc, 0x00, 0x00, 0x00, 0x76]
+    }
+
+    pub(crate) fn snapshot_for_test() -> Snapshot {
+        let target = discover_with(&[interface("gui-regression")]).remove(0);
+        read_with(&target, true, |packet| Some(match packet[1] {
+            INFO => info_frame(74),
+            DPI_TABLE => captured_table_frame(),
+            RATE => rate_frame(2),
+            _ => panic!("unexpected query"),
+        })).unwrap()
     }
 
     #[test]
@@ -695,11 +702,24 @@ mod tests {
         assert_eq!(dpi.stages.len(), 6);
         assert_eq!(dpi.stages[5].value, 11000);
         assert_eq!(dpi.stage_y.get(&5), Some(&11000));
-        assert_eq!(dpi.values, vec![800, 1200, 2000, 5000, 8000, 11000]);
-        assert_eq!(dpi.max_stages, 6);
+        assert_eq!(dpi.values.first(), Some(&DPI_MIN));
+        assert_eq!(dpi.values.last(), Some(&DPI_MAX));
+        assert_eq!(dpi.max_stages, 0);
         assert!(dpi.writable && dpi.stage_writable && dpi.stage_editable);
         assert_eq!(dpi.write_effect, Some(DpiWriteEffect::Current));
         assert_eq!(dpi.stage_context(), Some(StageContext::Configuration(table.token())));
+    }
+
+    #[test]
+    fn reported_dpi_values_match_the_write_range_including_independent_y_values() {
+        let mut table = dpi_table(&captured_table_frame()).unwrap();
+        table.stages[1].1 = 1250;
+        let dpi = dpi_of(&table);
+        for value in 0..=u16::MAX {
+            assert_eq!(dpi.values.contains(&value), raw(value).is_some(), "DPI {value}");
+        }
+        assert_eq!(dpi.current_y, Some(1250));
+        assert!(dpi.values.contains(&1600) && dpi.values.contains(&2500));
     }
 
     #[test]
