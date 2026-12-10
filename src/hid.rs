@@ -653,8 +653,12 @@ impl HidDevice {
 
     /// 标准 Input report 的被动读取，不向键盘或鼠标发送私有命令。
     pub fn read_report(&mut self, timeout_ms: u32) -> Option<Vec<u8>> {
-        if !self.start_read(self.in_len as usize) { return None; }
-        self.finish_read(timeout_ms)
+        self.read_report_checked(timeout_ms).ok().flatten()
+    }
+
+    pub(crate) fn read_report_checked(&mut self, timeout_ms: u32) -> Result<Option<Vec<u8>>, ()> {
+        if !self.start_read(self.in_len as usize) { return Err(()); }
+        self.finish_read_checked(timeout_ms)
     }
 
     /// 打开指定路径的命令通道。写句柄开不了时自动降级为只读（`writable=false`）。

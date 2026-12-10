@@ -531,6 +531,13 @@ pub(super) fn battery(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mu
     } else if let Some(basic) = d.basic.filter(|_| !discovering) {
         if selected.is_some_and(|reading| d.cfg.device_kind(reading) == crate::tray_prefs::TrayKind::Mouse) {
             let mut parts = Vec::new();
+            if basic.target.backend == crate::backends::BackendId::AulaSc580Se && basic.connected {
+                if let Some(stage) = basic.dpi.active_stage {
+                    parts.push(crate::trf!("档位 {}", stage + 1));
+                } else {
+                    parts.push(crate::tr!("按鼠标 DPI 键查看当前档位").into());
+                }
+            }
             if let Some(dpi) = basic.dpi.current {
                 parts.push(format!("{dpi} DPI"));
             }

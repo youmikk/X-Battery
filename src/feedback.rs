@@ -278,6 +278,7 @@ pub fn collect_probe() -> Result<String, String> {
             super::backends::BackendId::G3m => &super::backends::g3m::G3m,
             super::backends::BackendId::AjazzAk980 => &super::backends::ajazz_ak980::AjazzAk980,
             super::backends::BackendId::VeekosShine60 => &super::backends::veekos::VeekosShine60,
+            super::backends::BackendId::AulaSc580Se => &super::backends::aula_sc580se::AulaSc580Se,
             super::backends::BackendId::AulaSc580 => &super::backends::aula_sc580::AulaSc580,
             super::backends::BackendId::Aula => &super::backends::aula::Aula,
             super::backends::BackendId::AulaHfd => &super::backends::aula_hfd::AulaHfd,

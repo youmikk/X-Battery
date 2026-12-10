@@ -38,6 +38,7 @@ pub mod g3m;
 pub mod ajazz_ak980;
 pub mod aula;
 pub mod aula_sc580;
+pub mod aula_sc580se;
 pub mod aula_hfd;
 pub mod aula_hfd_mechanical;
 pub mod aula_v9pro;
@@ -199,14 +200,15 @@ pub enum BackendId {
     Zowie,
     Evo80,
     SemicoKeyboard,
+    AulaSc580Se,
 }
 
-pub const ADDITIONAL_BACKENDS: [BackendId; 92] = [
+pub const ADDITIONAL_BACKENDS: [BackendId; 93] = [
     BackendId::AppleTrackpad,
     BackendId::BarracudaX,
     BackendId::Evo80, BackendId::SemicoKeyboard,
     BackendId::WeikavMax102,
-    BackendId::AulaSc580, BackendId::Nuphy, BackendId::Rainy75V2, BackendId::EndgameWe,
+    BackendId::AulaSc580, BackendId::AulaSc580Se, BackendId::Nuphy, BackendId::Rainy75V2, BackendId::EndgameWe,
     BackendId::MchoseG3, BackendId::MchoseReadonly,
     BackendId::RogKeyboard, BackendId::RapooVt3Pro, BackendId::InphicReceiver,
     BackendId::Logitech, BackendId::LogitechHeadset, BackendId::Rapoo, BackendId::Vgn, BackendId::VgnBeiying, BackendId::VgnDragonfly3, BackendId::VgnKeyboard, BackendId::CompX, BackendId::Razer,
@@ -275,6 +277,7 @@ impl BackendId {
             Self::G3m => "HECATE G3M PRO",
             Self::AjazzAk980 => "AJAZZ AK980 PRO",
             Self::VeekosShine60 => "Veekos Shine 60",
+            Self::AulaSc580Se => "AULA SC580SE",
             Self::AulaSc580 => "AULA SC580",
             Self::Aula => "AULA SC380 PRO",
             Self::AulaHfd => "AULA HFD keyboard",
@@ -324,7 +327,7 @@ impl BackendId {
         if matches!(self, Self::Evo80 | Self::SemicoKeyboard) { return true; }
         if self == Self::BarracudaX { return true; }
         if self == Self::AppleTrackpad { return true; }
-        if matches!(self, Self::AulaSc580 | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102) { return true; }
+        if matches!(self, Self::AulaSc580 | Self::AulaSc580Se | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102) { return true; }
         if matches!(self, Self::MchoseG3 | Self::MchoseReadonly) { return true; }
         if matches!(self, Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver) { return true; }
         if matches!(self, Self::Thunderobot | Self::Akg | Self::LangtuT98 | Self::Pulsar | Self::Inphic | Self::InphicIn9 | Self::Mojhon | Self::Delux | Self::HecateWireless | Self::HecateG5m | Self::AulaG9 | Self::AulaL9 | Self::MchoseA5 | Self::RazerKraken | Self::ViaKeyboard | Self::SteelSeriesMouse | Self::CorsairMouse | Self::Zowie | Self::ReadonlyTable) { return true; }
@@ -349,7 +352,7 @@ impl BackendId {
             Self::Evo80 | Self::SemicoKeyboard => 120,
             Self::BarracudaX => 600,
             Self::AppleTrackpad => 120,
-            Self::AulaSc580 | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => 120,
+            Self::AulaSc580 | Self::AulaSc580Se | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => 120,
             Self::MchoseG3 | Self::MchoseReadonly => 120,
             Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver => 120,
             Self::Thunderobot | Self::LangtuT98 | Self::Pulsar | Self::HecateWireless | Self::HecateG5m => 120,
@@ -384,7 +387,7 @@ impl BackendId {
             Self::Evo80 | Self::SemicoKeyboard => Some(60_000),
             Self::BarracudaX => Some(60_000),
             Self::AppleTrackpad => Some(60_000),
-            Self::AulaSc580 | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => Some(60_000),
+            Self::AulaSc580 | Self::AulaSc580Se | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => Some(60_000),
             Self::MchoseG3 | Self::MchoseReadonly => Some(60_000),
             Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver => Some(10_000),
             Self::Thunderobot => Some(10_000),
@@ -684,7 +687,13 @@ pub fn poll_backend(backend: BackendId, detail: bool) -> Result<Poll, String> {
     let api = HidApi::load()?;
     let scan = discover_backend(backend)?;
     let mut poll = scan.presence;
-    poll.snapshots = read_targets(scan.targets, |target| provider(backend).read(&api, target, detail));
+    poll.snapshots = read_targets(&scan.targets, |target| provider(backend).read(&api, target, detail));
+    if backend == BackendId::AulaSc580Se {
+        if let Some(hidden) = aula_sc580se::redundant_endpoint(&scan.targets, |target|
+            poll.snapshots.iter().find(|s| s.target.same_channel(target)).and_then(|s| s.battery.as_ref())) {
+            poll.snapshots.retain(|s| !s.target.same_channel(hidden));
+        }
+    }
     Ok(poll)
 }
 
@@ -816,6 +825,7 @@ fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
         BackendId::G3m => &g3m::G3m,
         BackendId::AjazzAk980 => &ajazz_ak980::AjazzAk980,
         BackendId::VeekosShine60 => &veekos::VeekosShine60,
+        BackendId::AulaSc580Se => &aula_sc580se::AulaSc580Se,
         BackendId::AulaSc580 => &aula_sc580::AulaSc580,
         BackendId::Aula => &aula::Aula,
         BackendId::AulaHfd => &aula_hfd::AulaHfd,
@@ -890,13 +900,13 @@ fn legacy_key_migrations(targets: &[Target], skipped: &[crate::hid::Skipped])
     migrations
 }
 
-fn read_targets(targets: Vec<Target>, mut read: impl FnMut(&Target) -> Result<Snapshot, String>) -> Vec<Snapshot> {
+fn read_targets(targets: impl AsRef<[Target]>, mut read: impl FnMut(&Target) -> Result<Snapshot, String>) -> Vec<Snapshot> {
     let mut snapshots: Vec<Snapshot> = Vec::new();
-    for target in targets {
+    for target in targets.as_ref() {
         // A successful sibling has already read this device, even if its serial
         // changed the key. Failed collections never prevent trying a sibling.
-        if snapshots.iter().any(|s| s.target.same_channel(&target)) { continue; }
-        if let Ok(snapshot) = read(&target) {
+        if snapshots.iter().any(|s| s.target.same_channel(target)) { continue; }
+        if let Ok(snapshot) = read(target) {
             if !snapshots.iter().any(|s| s.target.key == snapshot.target.key) {
                 snapshots.push(snapshot);
             }

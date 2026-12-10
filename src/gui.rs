@@ -755,6 +755,18 @@ fn preserve_configuration(snapshot: &mut crate::backends::Snapshot, previous: &D
 
 fn merge_additional_update(shared: &mut Shared, backend: crate::backends::BackendId,
     mut poll: crate::backends::Poll, now: std::time::Instant, publication: Publication) {
+    // A removed SC580SE USB path is a retired transport, not another offline mouse.
+    if backend == crate::backends::BackendId::AulaSc580Se
+        && matches!(publication, Publication::Presence | Publication::Complete) {
+        if let Some(present) = &poll.present_channels {
+            shared.devices.retain(|key, device| {
+                let removed = device.basic.as_ref().is_some_and(|s| s.target.backend == backend
+                    && !present.contains(&s.target.channel_key()));
+                if removed { shared.history_tracker.interrupt(key); }
+                !removed
+            });
+        }
+    }
     let incoming: Vec<_> = poll.snapshots.iter().map(|snapshot| snapshot.target.clone()).collect();
     if backend==crate::backends::BackendId::Rapoo {
         if let Some(paths) = &poll.present_channels {
@@ -819,6 +831,9 @@ fn merge_additional_update(shared: &mut Shared, backend: crate::backends::Backen
                 && shared.source_discoveries.get(&backend).is_some_and(|scan|
                     scan.targets.iter().any(|target| target.same_channel(&basic.target))) { continue; }
             status.observe(connection, None, now, basic.target.sample_lifetime());
+            if backend == crate::backends::BackendId::AulaSc580Se && !status.connected {
+                basic.dpi = Default::default();
+            }
             if backend == crate::backends::BackendId::XInput && connection == Some(false) {
                 // A slot can be reused by a different controller after disconnection.
                 status.clear_battery();
@@ -926,7 +941,7 @@ fn merge_additional_update(shared: &mut Shared, backend: crate::backends::Backen
         let previous = shared.devices.get(&key);
         let battery_only = publication == Publication::Battery || (publication == Publication::Detail
             && !incoming.iter().any(|target| target.same_channel(&snapshot.target)));
-        if battery_only {
+        if battery_only && backend != crate::backends::BackendId::AulaSc580Se {
             if let Some(previous) = previous { preserve_configuration(&mut snapshot, previous, now); }
         }
         let full_at = if battery_only {
@@ -951,7 +966,8 @@ fn merge_additional_update(shared: &mut Shared, backend: crate::backends::Backen
             status.confirm_cached(now, snapshot.battery.as_ref());
         }
         if snapshot.battery_unavailable { status.clear_battery(); }
-        if snapshot.dpi.current.is_none() && !snapshot.dpi.writable && !(battery_only && snapshot.dpi.profile.is_some()) {
+        if backend != crate::backends::BackendId::AulaSc580Se && snapshot.dpi.current.is_none()
+            && !snapshot.dpi.writable && !(battery_only && snapshot.dpi.profile.is_some()) {
             if let Some(previous) = previous.and_then(|device| device.basic.as_ref()) {
                 snapshot.dpi = previous.dpi.clone();
                 snapshot.dpi.disable_writes();
@@ -1176,6 +1192,9 @@ impl Shared {
         self.readings = self.devices.values().map(|device| device.reading.clone()).collect();
         self.readings.extend(device_workers::pending_readings(self));
         self.readings.extend(rog_refresh::pending_readings(self));
+        if let Some((sample, pending)) = device_workers::redundant_sc580se_keys(self) {
+            self.readings.retain(|reading| reading.key != sample && reading.key != pending);
+        }
         self.sort_readings();
         self.observe_history();
     }

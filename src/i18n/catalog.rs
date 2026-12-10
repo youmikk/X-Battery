@@ -21,6 +21,8 @@ macro_rules! tr {
     ("（上次记录，等待更新）") => { $crate::i18n::translate("（上次记录，等待更新）") };
     ("（上次记录已过期）") => { $crate::i18n::translate("（上次记录已过期）") };
     ("暂未读取到 DPI 信息") => { $crate::i18n::translate("暂未读取到 DPI 信息") };
+    ("按鼠标 DPI 键查看当前档位") => { $crate::i18n::translate("按鼠标 DPI 键查看当前档位") };
+    ("按鼠标 DPI 键切换档位。列表显示本次连接中已读取的档位。") => { $crate::i18n::translate("按鼠标 DPI 键切换档位。列表显示本次连接中已读取的档位。") };
     ("设备通信数据格式异常") => { $crate::i18n::translate("设备通信数据格式异常") };
     ("暂时无法连接设备，请确认未被其他软件占用") => { $crate::i18n::translate("暂时无法连接设备，请确认未被其他软件占用") };
     ("暂时无法建立设备通信，请重试") => { $crate::i18n::translate("暂时无法建立设备通信，请重试") };
@@ -632,6 +634,8 @@ pub(super) fn lookup(language: super::Language, text: &str) -> &str {
         "设备不支持 DPI 档位编辑" => "This device does not support DPI stage editing",
         "设备不支持回报率设置" => "This device does not support polling rate settings",
         "DPI 档位" => "DPI stages",
+        "按鼠标 DPI 键查看当前档位" => "Press the mouse’s DPI button to see the current stage",
+        "按鼠标 DPI 键切换档位。列表显示本次连接中已读取的档位。" => "Press the mouse’s DPI button to switch stages. The list shows stages reported during this connection.",
         "● 当前使用" => "● Active",
         "切换" => "Use",
         "范围 100–42000 DPI，步进 50。颜色是该档位在设备上的指示灯颜色。" => "100–42000 DPI, in steps of 50. Colors match each stage's indicator LED.",
