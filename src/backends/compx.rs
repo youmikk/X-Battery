@@ -76,6 +76,53 @@ fn candidate(i: &HidInterface) -> Target {
     target
 }
 
+/// One mouse that enumerates as two USB devices: its receiver and its cable.
+struct PairedLink { vendor: u16, receiver: u16, wired: u16, id: [u8; 2] }
+
+// 仅收录实机确认过两端 CID/MID 与序列号一致的组合；接收器 PID 单独不能代表型号。
+const PAIRED_LINKS: [PairedLink; 1] =
+    [PairedLink { vendor: 0x373b, receiver: 0x11fe, wired: 0x11ed, id: [1, 12] }];
+
+fn paired_link(i: &HidInterface) -> Option<&'static PairedLink> {
+    PAIRED_LINKS.iter().find(|link| i.vendor_id == link.vendor
+        && (i.product_id == link.receiver || i.product_id == link.wired))
+}
+
+fn identity_key(i: &HidInterface, id: [u8; 2]) -> String {
+    crate::device::stable_key(&format!("{}:cidmid:{}:{}", candidate(i).key, id[0], id[1]))
+}
+
+/// The key both ends of a paired mouse share.
+fn pair_key(i: &HidInterface, id: [u8; 2]) -> Option<String> {
+    let link = paired_link(i).filter(|link| link.id == id && !i.serial.is_empty())?;
+    Some(crate::device::stable_key(&format!("compx-pair:{:04x}:{:04x}:{}:{}:{}",
+        link.vendor, link.receiver, id[0], id[1], i.serial)))
+}
+
+/// A second receiver or cable of the same kind makes the association unprovable.
+fn unambiguous(i: &HidInterface, interfaces: &[HidInterface]) -> bool {
+    paired_link(i).is_some_and(|link| [link.receiver, link.wired].into_iter().all(|pid|
+        interfaces.iter().filter(|other| control(other) && other.vendor_id == link.vendor
+            && other.product_id == pid).count() <= 1))
+}
+
+/// The per-endpoint key this reading had before pairing, for settings and history.
+pub fn unpaired_key(target: &Target) -> Option<String> {
+    if target.backend != BackendId::CompX { return None; }
+    let i = target.hid().ok()?;
+    let id = paired_link(i)?.id;
+    (pair_key(i, id).as_ref() == Some(&target.key)).then(|| identity_key(i, id))
+}
+
+/// Whether a paired card already stands for this other, not yet read, endpoint.
+pub fn covers(card: &Target, pending: &Target) -> bool {
+    if card.backend != BackendId::CompX || pending.backend != BackendId::CompX { return false; }
+    let (Ok(a), Ok(b)) = (card.hid(), pending.hid()) else { return false; };
+    let Some(link) = paired_link(a) else { return false; };
+    a.product_id != b.product_id && pair_key(a, link.id).as_ref() == Some(&card.key)
+        && pair_key(b, link.id).as_ref() == Some(&card.key)
+}
+
 // The guard spans the complete read/modify/verify operation, including diagnostic reads.
 fn channel_lock(path: &str) -> Arc<Mutex<()>> {
     super::channel::lock(path)
@@ -325,12 +372,12 @@ impl<C: Channel> Session<C> {
     fn target(&self, original: &Target) -> Target {
         let mut target = original.clone();
         if let Some(id) = self.id {
-            target.key = crate::device::stable_key(&format!("{}:cidmid:{}:{}",
-                candidate(&self.interface).key, id[0], id[1]));
+            target.key = identity_key(&self.interface, id);
             target.verified_identity = true;
             let name = match id {
                 [1, 3] => Some("ATK A9 Ultimate"),
                 [1, 8] => Some("ATK F1 Ultimate 2.0"),
+                [1, 12] => Some("ATK F1 ULTRA MAX 2.0"),
                 [1, 31 | 52] => Some("ATK A9 Mini +"),
                 // 仅识别型号名称，传感器 DPI 编码待硬件抓包确认，暂不开放 DPI 读写。
                 [1, 62] => Some("ATK F1 V3 Ultimate+"),
@@ -478,7 +525,9 @@ impl<C: Channel> Session<C> {
     }
     fn check(&mut self, target: &Target) -> Result<(), String> {
         self.identify();
-        if !target.verified_identity || self.target(&candidate(&self.interface)).key != target.key {
+        let paired = self.id.and_then(|id| pair_key(&self.interface, id));
+        if !target.verified_identity || (self.target(&candidate(&self.interface)).key != target.key
+            && paired.as_ref() != Some(&target.key)) {
             return Err("设备身份已变化，请刷新后重试".into());
         }
         if !self.write_supported() { return Err("此连接尚未确认设置写入协议".into()); }
@@ -617,7 +666,15 @@ impl DeviceBackend for CompX {
         let lock = channel_lock(&target.hid()?.path);
         let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
         let mut s = Session::open(DeviceChannel::open(target.hid()?)?, target.hid()?);
-        s.snapshot(target, detail)
+        let mut snapshot = s.snapshot(target, detail)?;
+        if let Some(key) = s.id.and_then(|id| pair_key(&s.interface, id)) {
+            if crate::hid::enumerate_all_report(api)
+                .is_ok_and(|found| unambiguous(&s.interface, &found.interfaces))
+            {
+                snapshot.target.key = key;
+            }
+        }
+        Ok(snapshot)
     }
     fn set_dpi(&self, api: &HidApi, target: &Target, dpi: u16) -> Result<(),String> {
         with_session(target, |s| {
@@ -1007,6 +1064,55 @@ mod tests {
         assert!(!c.rate.writable);assert!(!c.dpi.stage_writable);
         assert!(s.channel.writes.is_empty());
     }
+    fn link_end(pid: u16, path: &str) -> HidInterface {
+        let mut i = interface();
+        i.product_id = pid;
+        i.path = path.into();
+        i.serial = "paired-unit-serial".into();
+        i
+    }
+
+    #[test]
+    fn receiver_and_cable_of_one_confirmed_mouse_share_a_key() {
+        let receiver = link_end(0x11fe, "receiver");
+        let cable = link_end(0x11ed, "cable");
+        let key = pair_key(&receiver, [1, 12]).unwrap();
+        assert_eq!(pair_key(&cable, [1, 12]), Some(key.clone()));
+        // The receiver is shared between models, so another mouse on it stays separate.
+        assert_eq!(pair_key(&receiver, [2, 42]), None);
+        let mut other = cable.clone();
+        other.serial = "different".into();
+        assert_ne!(pair_key(&other, [1, 12]), Some(key.clone()));
+        other.serial.clear();
+        assert_eq!(pair_key(&other, [1, 12]), None);
+
+        let mut session = Session::open(Reports::new([1, 12]), &cable);
+        session.identify();
+        let mut card = session.target(&candidate(&cable));
+        assert_eq!(card.name, "ATK F1 ULTRA MAX 2.0");
+        assert_eq!(unpaired_key(&card), None);
+        let before = card.key.clone();
+        card.key = key;
+        assert_eq!(unpaired_key(&card), Some(before));
+        let pending = candidate(&receiver);
+        assert!(covers(&card, &pending));
+        assert!(!covers(&card, &candidate(&cable)));
+        assert!(!covers(&card, &candidate(&link_end(0x11d9, "unrelated"))));
+    }
+
+    #[test]
+    fn two_receivers_or_cables_of_one_kind_are_never_paired() {
+        let receiver = link_end(0x11fe, "receiver");
+        let cable = link_end(0x11ed, "cable");
+        assert!(unambiguous(&receiver, &[receiver.clone(), cable.clone()]));
+        assert!(unambiguous(&cable, std::slice::from_ref(&cable)));
+        for extra in [link_end(0x11fe, "receiver-2"), link_end(0x11ed, "cable-2")] {
+            assert!(!unambiguous(&receiver, &[receiver.clone(), cable.clone(), extra]));
+        }
+        let unrelated = link_end(0x11d9, "other");
+        assert!(!unambiguous(&unrelated, std::slice::from_ref(&unrelated)));
+    }
+
     #[test]
     fn identical_receiver_serials_do_not_merge_channels() {
         let mut a=interface();a.serial="shared-serial".into();let mut b=a.clone();b.path="another-channel".into();
