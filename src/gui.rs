@@ -1192,9 +1192,6 @@ impl Shared {
         self.readings = self.devices.values().map(|device| device.reading.clone()).collect();
         self.readings.extend(device_workers::pending_readings(self));
         self.readings.extend(rog_refresh::pending_readings(self));
-        if let Some((sample, pending)) = device_workers::redundant_sc580se_keys(self) {
-            self.readings.retain(|reading| reading.key != sample && reading.key != pending);
-        }
         self.sort_readings();
         self.observe_history();
     }

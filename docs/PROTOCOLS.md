@@ -2,6 +2,24 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
+## 未发布：蓝牙回归与精确接口适配
+
+蓝牙的 `DEVPKEY_Aep_IsConnected=false` 可能只属于未启用的 HFP 服务，不能用它否定 Classic / WinRT 已证实的整台耳机连接。聚合保留此类服务的有效电量，仅在独立确认连接且没有优先活跃来源时使用；冲突值不发布。没有电量的已连接耳机返回 `battery=None / battery_unavailable=true`，清除旧值并保留音量入口；无连接证明的缓存仍隐藏。诊断字段改为 `inactive_service_battery_nodes`，区分 `connected_without_battery`。
+
+#69 雷柏 VT9Pro 与 #67 ATK A87 Pro、#61 SpeedNova 依据 [BatteryHub `e429c70fbb457fae3e95b46f07aaf370cd1e4f97`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/e429c70fbb457fae3e95b46f07aaf370cd1e4f97) 的 `rapoo.rs`、`atkhub.rs`、`asusmouse.rs`，GPL-3.0-or-later。本项目独立实现收发与校验。
+
+- VT9Pro 限 `24AE:185A / FF00:0002 / 7/7/0`，描述符证明 Input BB；被动监听 `BB B0`，字节 5 仅 1/2，字节 6 为 0–100 电量。绝不向此接口发送命令；不扩大到 #50 的 `1205`。
+- A87 Pro 限 `373B:111F / FF60:0061 / 33/33/0`，双向唯一 Report 0。查询 `00 02 96 24` 补零，去掉 Report 0 后回包必须以 `02 96 24` 开头，byte3 为 1–100 百分比、byte4 非零为充电。其他 ATK 型号不凭厂商 ID 放开。
+- SpeedNova 限 `0B05:1AD0 / MI_02 / col03 / FF01:0001 / 64/64/0`，双向唯一 Report 3。查询 `03 12 07`，剥离 Report 3 后前缀 `12 07`、byte4 电量 0–100、byte9 充电；零电量且不充电视为无有效鼠标。普通 ROG 有线发现排除此 PID，避免 Report 0/1 及设置命令与该共享接收器冲突。
+
+#65 依据 [黑吉蛇 S1-V2 官方网页驱动](https://hjsdzhi.yjx2012.com/?productName=S1-V2)，构建 `d661af4`，脚本 `page-afe418441ed61552.js` SHA-256 `1c5e8b57409b96d3aa16100e8a22e51d42214ff98c2047a758beed0c05eba2e2`。只匹配 `A8A5:2255 / FF01:0010 / 64/64/0`，不是其他品牌的 65 字节 Report 0 协议。官方 `getBatteryInfo()` 下发 `F0 30 01 00 2E` 补零至 64 字节，`hid_write` 将首字节作为输出 Report F0。描述符必须证明唯一输入/输出报告，输出 ID 为 F0，输入 ID 从描述符获取而不猜测。官方监听去掉报告 ID 后的 byte0=30、byte7 百分比，本项目只接受 1–100 和完整长度；byte8 的 `charge_flag` 没有得到明确语义，充电保留未知。
+
+这三条主动查询在同一通道锁内重新枚举并验证唯一管理集合、路径、产品和序列号；成功至少间隔 60 秒，失败退避 300 秒，拔出清除状态，不发布缓存值。新增协议均经过合成回包、短帧、错误命令、非法百分比、双设备及生命周期测试，仍待反馈设备验收。
+
+#60 K75 依据 [FerrisPulse `457be39fddfc0f5061bd52c46db587572b35e5e5`](https://github.com/Ferris-echo/FerrisPulse/tree/457be39fddfc0f5061bd52c46db587572b35e5e5) 的 `KzziDeviceHelper.cs`：`13 05 01 00 02`，checksum 为前 19 字节之和；严格校验 `13 05 01 00 0A 02 00 00 00 00 37 00 01` 状态指纹与 checksum。仅展示接收器型号，不确认键盘在线、不查询已知不可靠的 4A 电量、不把状态字节当百分比。#57 的匿名 XInput 诊断仅包含 API 返回码、电池类型与档位，不保存按钮、轴、包号或把 slot 关联到 HID。
+
+PR #62 额外修正：写入前同锁重新验证唯一接口与 M220 信息帧；整表回读核对 active、count 和全部 x/y。PR #68 不再通过相同充电或电量值合并无配对标识的 USB / 接收器端点。
+
 ## 狼蛛 SC580SE（M057）
 
 接收器 `248D:5B5F` 与 USB 有线 `248D:5B5E` 均已实测电量查询。协议字段依据 SC580SE 官方驱动核对，安装包 SHA-256 为 `300D07D8E2A271AE5D1798A66228F4C9D5545C5994DE788890DD343E6FCCE1F9`。[狼蛛驱动下载](https://www.aulacn.com/index/index/search.html?keyword=SC580SE)

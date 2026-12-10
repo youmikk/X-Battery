@@ -32,26 +32,6 @@ fn target(i: &HidInterface) -> Target {
     t
 }
 
-/// The receiver can mirror the cable's charging report. Neither endpoint has a
-/// unit serial, so select a display source without permanently joining identities.
-pub(crate) fn redundant_endpoint<'a, 'b>(
-    targets: &'a [Target],
-    live_battery: impl Fn(&Target) -> Option<&'b Battery>,
-) -> Option<&'a Target> {
-    let [first, second] = targets else { return None };
-    let (usb, receiver) = match (first.hid().ok()?.product_id, second.hid().ok()?.product_id) {
-        (WIRED, RECEIVER) => (first, second),
-        (RECEIVER, WIRED) => (second, first),
-        _ => return None,
-    };
-    match (live_battery(usb), live_battery(receiver)) {
-        (None, Some(_)) => Some(usb),
-        (_, None) => Some(receiver),
-        (Some(a), Some(b)) if a == b && (a.charging == Some(true) || a.percent == Some(100)) => Some(receiver),
-        _ => None,
-    }
-}
-
 fn request(seq: u8) -> [u8; LENGTH as usize] {
     let mut p = [0; LENGTH as usize];
     p[..5].copy_from_slice(&[REPORT, 1, 0x20, 0, seq]);

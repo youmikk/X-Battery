@@ -333,17 +333,6 @@ fn discovery_key(target: &Target) -> String {
         crate::backends::communication_group(target)))
 }
 
-pub(super) fn redundant_sc580se_keys(state: &Shared) -> Option<(String, String)> {
-    let scan = state.source_discoveries.get(&BackendId::AulaSc580Se)?;
-    let hidden = crate::backends::aula_sc580se::redundant_endpoint(&scan.targets, |target| {
-        let reading = &state.devices.get(&target.key)?.reading;
-        if reading.connected && reading.quality == crate::device::ReadingQuality::Live {
-            reading.battery.as_ref()
-        } else { None }
-    })?;
-    Some((hidden.key.clone(), discovery_key(hidden)))
-}
-
 pub(super) fn pending_target<'a>(state: &'a Shared, key: &str) -> Option<&'a Target> {
     state.source_discoveries.values().flat_map(|scan| &scan.targets)
         .find(|target| discovery_key(target) == key)
@@ -423,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn sc580se_shows_one_charging_card_and_retires_the_unplugged_usb_path() {
+    fn sc580se_keeps_independent_charging_devices_and_retires_the_unplugged_usb_path() {
         let backend = BackendId::AulaSc580Se;
         let endpoint = |path, pid| {
             let mut i = target(path, 0).hid().unwrap().clone();
@@ -445,15 +434,15 @@ mod tests {
             poll.snapshots.push(snapshot);
             merge_additional_update(s, backend, poll, Instant::now(), Publication::Battery);
         };
-        assert_eq!(shared.readings.len(), 1);
+        assert_eq!(shared.readings.len(), 2);
         publish(&mut shared, &rx, true);
-        assert_eq!(shared.readings.len(), 1); // USB is still pending.
+        assert_eq!(shared.readings.len(), 2); // USB is still pending.
         publish(&mut shared, &usb, true);
-        assert_eq!(shared.readings.len(), 1);
-        assert!(shared.readings[0].is_charging());
-        assert_eq!(shared.readings[0].key, usb.key);
+        assert_eq!(shared.readings.len(), 2);
+        assert!(shared.readings.iter().all(|r| r.is_charging()));
+        assert!(shared.readings.iter().any(|r| r.key == usb.key));
         publish(&mut shared, &rx, true);
-        assert_eq!(shared.readings.len(), 1); // Late receiver publication.
+        assert_eq!(shared.readings.len(), 2); // Equal levels are not pairing evidence.
 
         let second = endpoint("another-receiver", 0x5b5f);
         let scan = shared.source_discoveries.get_mut(&backend).unwrap();

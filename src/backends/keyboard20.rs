@@ -126,6 +126,33 @@ fn aula_query(command: u8) -> [u8; 20] {
     frame
 }
 
+fn kzzi_query() -> [u8; 20] {
+    let mut frame = query(5);
+    frame[4] = 2;
+    frame[19] = checksum(&frame[..19]);
+    frame
+}
+
+fn kzzi_identity(frame: &[u8]) -> bool {
+    frame.len() == 20 && frame[..11] == [0x13, 5, 1, 0, 0x0a, 2, 0, 0, 0, 0, 0x37]
+        && frame[11..13] == [0, 1] && frame[19] == checksum(&frame[..19])
+}
+
+fn kzzi_receiver(target: &Target, frame: &[u8]) -> Option<Snapshot> {
+    let i = target.hid().ok()?;
+    if target.backend != BackendId::Keyboard20 || target.address != 0
+        || model(i) != Some(Model::SharedReceiver) || !kzzi_identity(frame) { return None; }
+    let mut target = target.clone();
+    target.name = format!("KZZI K75 · {}", if crate::i18n::english() { "Receiver" } else { "接收器" });
+    target.family = DeviceFamily::Unknown;
+    target.verified_identity = true;
+    // A status fingerprint proves the receiver model, not a fresh battery or
+    // the paired keyboard's presence. Do not publish a made-up percentage.
+    Some(Snapshot { target, battery: None, battery_at: None, battery_unavailable: true,
+        connected: false, dpi: Dpi::default(), polling_rate: Default::default(),
+        sensor_mode: Default::default() })
+}
+
 fn reply(frame: &[u8], command: u8, length: u8) -> bool {
     frame.len() == 20 && frame[..5] == [0x13, command, 1, 0, length]
         && frame[19] == checksum(&frame[..19])
@@ -401,6 +428,16 @@ impl DeviceBackend for Keyboard20 {
             return read_mchose(&mut device, target, selected);
         }
 
+        let packet = kzzi_query();
+        let started = Instant::now();
+        let identity = device.transact_control_output(&packet, 400, kzzi_identity);
+        trace::record(target.hid()?, BackendId::Keyboard20, "query-kzzi-identity", 0x13, 5,
+            packet.len(), identity.as_ref().map_or(0, Vec::len), started,
+            if identity.is_some() { trace::Outcome::Ok } else { trace::Outcome::NoReply });
+        if let Some(snapshot) = identity.as_deref().and_then(|frame| kzzi_receiver(target, frame)) {
+            return Ok(snapshot);
+        }
+
         let hint = wire_hint(target.hid()?);
         let mut order = [Wire::Aula, Wire::Mchose];
         if hint == Some(Wire::Mchose) {
@@ -482,6 +519,28 @@ mod tests {
         frame[..4].copy_from_slice(&[0x13, command, 1, 0]);
         frame[5..5 + payload.len()].copy_from_slice(payload);
         frame.to_vec()
+    }
+
+    #[test]
+    fn kzzi_fingerprint_identifies_only_receiver_and_never_uses_status_as_battery() {
+        assert_eq!(&kzzi_query()[..5], &[0x13, 5, 1, 0, 2]);
+        assert_eq!(kzzi_query()[19], 0x1b);
+        let t = Target::new(BackendId::Keyboard20, &interface(), 0);
+        let mut frame = [0; 20];
+        frame[..13].copy_from_slice(&[0x13, 5, 1, 0, 0x0a, 2, 0, 0, 0, 0, 0x37, 0, 1]);
+        frame[19] = checksum(&frame[..19]);
+        let s = kzzi_receiver(&t, &frame).unwrap();
+        assert!(s.target.name.starts_with("KZZI K75"));
+        assert!(s.target.verified_identity && s.battery_unavailable);
+        assert!(!s.connected && s.battery.is_none() && s.battery_at.is_none());
+        assert!(!s.dpi.writable && !s.polling_rate.writable);
+        for n in 0..20 { assert!(!kzzi_identity(&frame[..n])); }
+        for offset in [0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 19] {
+            let mut bad = frame; bad[offset] ^= 1;
+            if offset != 19 { bad[19] = checksum(&bad[..19]); }
+            assert!(!kzzi_identity(&bad));
+        }
+        assert!(!kzzi_identity(&kzzi_query()));
     }
 
     #[test]

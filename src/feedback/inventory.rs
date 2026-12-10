@@ -30,6 +30,7 @@ pub fn collect_for_devices(devices: &[super::Candidate]) -> DeviceInventory {
     let mut inventory = inventory_for_devices(collected_at, result, devices, crate::diagnostics::anonymous_id);
     inventory.report.push('\n');
     inventory.report.push_str(&crate::backends::bluetooth::diagnostic_report());
+    inventory.report.push_str(&crate::backends::xinput::diagnostic_report());
     inventory
 }
 

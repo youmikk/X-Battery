@@ -2,6 +2,16 @@
 
 [简体中文](COMPATIBILITY.md)
 
+## Unreleased: issue and PR fixes
+
+Connected Bluetooth headsets can use a Windows battery from an inactive HFP service after independent device connection confirmation. Active sources take priority and conflicting levels remain unknown. Headsets with no battery keep their device card and audio controls (#70, #66, #63); hardware confirmation is pending.
+
+Added read-only paths for Rapoo VT9Pro `24AE:185A` (#69), ATK A87 Pro `373B:111F` (#67), SpeedNova `0B05:1AD0` Report 3 (#61), and HJS S1-V2 `A8A5:2255` Report F0 (#65). HJS charging is unknown. All require feedback-device verification. Active queries are isolated per interface, spaced 60 seconds after success and 300 seconds after failure, and never return cached measurements.
+
+KZZI K75 (#60) now has an exact receiver fingerprint; it does not establish keyboard connection or a battery percentage. XInput (#57) diagnostics include API return codes, battery type and level without inputs or HID association. PR #62 revalidates M220 before writes and checks the entire DPI table afterwards. PR #68 keeps receiver and USB identities separate.
+
+#53 needs new diagnostics; #64 needs a comparison with Windows and raw reports; #58 selected a G87 reporting 54% while describing a different mouse. No reliable query was established for #50 (`24AE:1205`), #45 (`2022:2869`) or #38 (`046D:C542`). #56/#59 have experimental Semico support, and #48 has compatible-driver support; feedback-device verification remains pending. These issues are not considered resolved.
+
 ## AULA SC580SE
 
 | Connection | Supported features | Validation |
@@ -9,7 +19,7 @@
 | 2.4 GHz receiver `248D:5B5F` | Battery level, charging status and DPI stage readout | Battery level and all six DPI stages verified on hardware |
 | USB wired `248D:5B5E` | Battery level, charging status and DPI stage readout | Charging verified on hardware. DPI stages await verification. |
 
-The device card shows “Charging” while the mouse charges and 100% when full. With one receiver and one cable connected, the home screen shows one card when both report the same charging or full state. Unplugging the cable leaves the wireless card. Each connection keeps its own battery history.
+The device card shows “Charging” while the mouse charges and 100% when full. Receiver and USB endpoints have no reliable pairing identifier and retain separate cards to avoid merging different mice with equal battery levels. Unplugging the cable removes that transport and leaves the wireless card. Each connection keeps its own battery history.
 
 After startup or reconnection, press the mouse’s DPI button to see the current stage and DPI in device details. The Performance tab lists the stages used during this connection with their original numbers. Bluetooth has not been tested. [Protocol details](PROTOCOLS.en.md#aula-sc580se-m057)
 

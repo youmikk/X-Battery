@@ -2,6 +2,24 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+## Unreleased: Bluetooth and exact issue-device paths
+
+An inactive HFP service's Windows connection flag cannot negate independently confirmed Classic / WinRT headset connection. Retain its valid level as a fallback only after device connection confirmation; active sources have priority, conflicts remain unknown, and connected headsets without a battery clear old levels while retaining audio controls.
+
+Protocol sources: BatteryHub [`e429c70fbb457fae3e95b46f07aaf370cd1e4f97`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/e429c70fbb457fae3e95b46f07aaf370cd1e4f97), `rapoo.rs`, `atkhub.rs`, `asusmouse.rs` (GPL-3.0-or-later). Independently implemented transport and validation:
+
+- Rapoo VT9Pro: only `24AE:185A / FF00:0002 / 7/7/0`, descriptor-proven input BB. Passive `BB B0`, byte5=1/2 and byte6=0–100. Never sends a command; excludes `1205`.
+- ATK A87 Pro: only `373B:111F / FF60:0061 / 33/33/0`, sole bidirectional Report 0. Query `00 02 96 24`; reply payload prefix `02 96 24`, byte3=1–100, byte4 nonzero=charging.
+- SpeedNova: only `0B05:1AD0 / MI_02 / col03 / FF01:0001 / 64/64/0`, sole bidirectional Report 3. Query `03 12 07`; payload prefix `12 07`, byte4=0–100 and byte9=charging; zero without charging is unavailable. Ordinary ROG wired discovery excludes this shared receiver PID, so no Report 0/1 or settings are sent there.
+
+HJS S1-V2 uses its [official web driver](https://hjsdzhi.yjx2012.com/?productName=S1-V2), build `d661af4`, `page-afe418441ed61552.js` SHA-256 `1c5e8b57409b96d3aa16100e8a22e51d42214ff98c2047a758beed0c05eba2e2`. Exact `A8A5:2255 / FF01:0010 / 64/64/0`. Query `F0 30 01 00 2E` padded to 64 bytes: the official transport passes F0 as the output report ID. Prove unique input/output IDs with output F0, obtain input ID from the descriptor, then parse full reply payload byte0=30 and byte7=1–100. Charge flag byte8 has no verified interpretation and stays unknown. This is separate from other brands' 65-byte Report 0 protocol.
+
+Active paths revalidate the unique collection, path, product and serial under the channel lock. Success interval is 60 seconds; failure backoff is 300 seconds; unplugging resets the cache. No cached samples are returned. Synthetic protocol and lifecycle tests do not constitute hardware verification.
+
+KZZI K75 receiver identification follows FerrisPulse [`457be39fddfc0f5061bd52c46db587572b35e5e5`](https://github.com/Ferris-echo/FerrisPulse/tree/457be39fddfc0f5061bd52c46db587572b35e5e5), `KzziDeviceHelper.cs`: query `13 05 01 00 02`, exact reply prefix `13 05 01 00 0A 02 00 00 00 00 37 00 01` and sum of the first 19 bytes. Receiver identity never establishes keyboard connection or battery, and no 4A query follows a confirmed K75 fingerprint. Anonymous XInput diagnostics include API return codes, battery type and level only, with no inputs or HID association.
+
+PR #62 additionally revalidates the unique interface and M220 before writes and verifies active index, count and every x/y afterwards. PR #68 keeps USB and receiver endpoints separate without pairing evidence.
+
 ## AULA SC580SE (M057)
 
 Battery queries were verified on the `248D:5B5F` receiver and the `248D:5B5E` wired mouse. Protocol fields were checked against the official SC580SE driver, installer SHA-256 `300D07D8E2A271AE5D1798A66228F4C9D5545C5994DE788890DD343E6FCCE1F9`. [AULA driver download](https://www.aulacn.com/index/index/search.html?keyword=SC580SE)

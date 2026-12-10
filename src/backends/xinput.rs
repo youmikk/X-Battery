@@ -1,7 +1,7 @@
 //! Battery-only XInput polling; system slots are not HID identities or brands.
 use super::*;
 use crate::win32::{FreeLibrary, GetProcAddress, Handle};
-use std::{collections::BTreeSet, sync::OnceLock, time::Instant};
+use std::{collections::BTreeSet, fmt::Write, sync::{Mutex, OnceLock}, time::Instant};
 use winapi::um::xinput::{XINPUT_BATTERY_INFORMATION, XINPUT_STATE};
 
 const NOT_CONNECTED: u32 = 1167;
@@ -36,17 +36,24 @@ impl Api {
         }).as_ref().map_err(Clone::clone)
     }
 
-    fn sample(&self, slot: u8) -> Sample {
+    fn sample(&self, slot: u8, report: &mut String) -> Sample {
         let mut state: XINPUT_STATE = unsafe { core::mem::zeroed() };
         let result = unsafe { (self.state)(u32::from(slot), &mut state) };
+        let _ = write!(report, "slot={}; state_result={result}", slot + 1);
         match result {
-            NOT_CONNECTED => return Sample::Disconnected,
+            NOT_CONNECTED => { report.push('\n'); return Sample::Disconnected; }
             0 => (),
-            _ => return Sample::Failed,
+            _ => { report.push('\n'); return Sample::Failed; }
         }
         // Do not retain packet numbers, button or axis data.
         let mut battery: XINPUT_BATTERY_INFORMATION = unsafe { core::mem::zeroed() };
-        match unsafe { (self.battery)(u32::from(slot), 0, &mut battery) } {
+        let result = unsafe { (self.battery)(u32::from(slot), 0, &mut battery) };
+        let _ = write!(report, "; battery_result={result}");
+        if result == 0 {
+            let _ = write!(report, "; battery_type={}; battery_level={}", battery.BatteryType, battery.BatteryLevel);
+        }
+        report.push('\n');
+        match result {
             0 => battery_sample(battery.BatteryType, battery.BatteryLevel),
             NOT_CONNECTED => Sample::Disconnected,
             _ => Sample::Connected { battery: None, clear: false },
@@ -107,8 +114,23 @@ fn collect(mut sample: impl FnMut(u8) -> Sample, now: Instant) -> Poll {
 }
 
 pub fn poll() -> Result<Poll, String> {
-    let api = Api::load()?;
-    Ok(collect(|slot| api.sample(slot), Instant::now()))
+    let api = Api::load().inspect_err(|_| {
+        *report_cache().lock().unwrap_or_else(|p| p.into_inner()) = "XInput battery diagnostics: API unavailable\n".into();
+    })?;
+    let mut report = format!("XInput battery diagnostics\ncollected_at_unix_ms={} (UTC); slots_are_not_hid_identities=true\n",
+        crate::diagnostics::unix_millis());
+    let poll = collect(|slot| api.sample(slot, &mut report), Instant::now());
+    *report_cache().lock().unwrap_or_else(|p| p.into_inner()) = report;
+    Ok(poll)
+}
+
+fn report_cache() -> &'static Mutex<String> {
+    static REPORT: OnceLock<Mutex<String>> = OnceLock::new();
+    REPORT.get_or_init(|| Mutex::new("XInput battery diagnostics: not yet polled\n".into()))
+}
+
+pub(crate) fn diagnostic_report() -> String {
+    report_cache().lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
 #[cfg(test)]

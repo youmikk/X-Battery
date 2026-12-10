@@ -1083,6 +1083,7 @@ struct PnpGroup {
     sony_vendor: bool,
     batteries: BTreeSet<u8>,
     connected_batteries: BTreeSet<u8>,
+    inactive_service_batteries: BTreeSet<u8>,
     nodes: usize,
     inherited_nodes: usize,
     ancestor_linked_nodes: usize,
@@ -1102,6 +1103,14 @@ struct PnpGroup {
 impl PnpGroup {
     fn selected_batteries(&self) -> &BTreeSet<u8> {
         if self.connected_batteries.is_empty() { &self.batteries } else { &self.connected_batteries }
+    }
+
+    // A hands-free service can be inactive while the physical headset is still
+    // connected through A2DP. Use its Windows battery only after the device's
+    // connection has been independently confirmed, and prefer active sources.
+    fn batteries_when_connected(&self) -> &BTreeSet<u8> {
+        let selected = self.selected_batteries();
+        if selected.is_empty() { &self.inactive_service_batteries } else { selected }
     }
 
     fn mdr_request(&self, address: &str, name: &str, class: u32) -> Option<sony_mdr::Request> {
@@ -1179,12 +1188,6 @@ fn group_pnp_nodes(nodes: Vec<PnpNode>) -> PnpScan {
         }
         group.invalid_battery_nodes += usize::from(node.has_battery_property && node.battery.is_none());
         if let Some(level) = node.battery {
-            if node.connected == Some(false) {
-                group.disconnected_battery_nodes += 1;
-                continue;
-            }
-            group.batteries.insert(level);
-            if node.connected == Some(true) { group.connected_batteries.insert(level); }
             if let Some(raw) = &node.name {
                 let lower = raw.to_ascii_lowercase();
                 group.is_handsfree |= lower.contains("hands-free") || lower.contains("handsfree") || raw.contains("免提");
@@ -1192,6 +1195,13 @@ fn group_pnp_nodes(nodes: Vec<PnpNode>) -> PnpScan {
                     group.battery_name = Some(clean_device_name(raw)).filter(|name| !name.is_empty());
                 }
             }
+            if node.connected == Some(false) {
+                group.disconnected_battery_nodes += 1;
+                group.inactive_service_batteries.insert(level);
+                continue;
+            }
+            group.batteries.insert(level);
+            if node.connected == Some(true) { group.connected_batteries.insert(level); }
         }
     }
     scan
@@ -1376,18 +1386,23 @@ fn render_diagnostics(
         scan.groups.len(), scan.unresolved_battery_nodes);
     let mut groups: Vec<_> = scan.groups.iter().collect();
     groups.sort_by_key(|(address, _)| *address);
-    let reported: BTreeSet<_> = snapshots.iter().filter_map(|s| bluetooth_address(&s.target)).collect();
+    let reported: BTreeSet<_> = snapshots.iter().filter(|s| s.battery.is_some())
+        .filter_map(|s| bluetooth_address(&s.target)).collect();
+    let connected: BTreeSet<_> = snapshots.iter().filter_map(|s| bluetooth_address(&s.target)).collect();
     let state = |value: Option<bool>| match value { Some(true) => "connected", Some(false) => "disconnected", None => "unknown" };
     let mut listed = 0;
     for (address, group) in groups {
-        let levels = group.selected_batteries();
+        let levels = if connected.contains(address) { group.batteries_when_connected() }
+            else { group.selected_batteries() };
         let decision = if reported.contains(address) { "reported" }
+            else if connected.contains(address) { "connected_without_battery" }
             else if levels.is_empty() { "no_valid_battery" }
             else if levels.len() != 1 { "conflicting_battery" }
             else { "connection_unconfirmed" };
         let source = snapshots.iter().find(|s| bluetooth_address(&s.target).as_ref() == Some(address))
-            .map_or("none", |s| if s.target.battery_source == BatterySource::SonyMdr { "sony_mdr" } else { "windows" });
-        let row = format!("device={:016x}; nodes={}; container_linked={}; ancestor_linked={}; ignored_disconnected={}; invalid_battery={}; levels={:?}; classic={}; winrt={}; pnp={}; result={}; source={}\n",
+            .map_or("none", |s| if s.battery.is_none() { "none" }
+                else if s.target.battery_source == BatterySource::SonyMdr { "sony_mdr" } else { "windows" });
+        let row = format!("device={:016x}; nodes={}; container_linked={}; ancestor_linked={}; inactive_service_battery_nodes={}; invalid_battery={}; levels={:?}; classic={}; winrt={}; pnp={}; result={}; source={}\n",
             crate::diagnostics::anonymous_id(address), group.nodes, group.inherited_nodes, group.ancestor_linked_nodes,
             group.disconnected_battery_nodes, group.invalid_battery_nodes, levels,
             if classic.contains(address) { "connected" } else { "not_listed" },
@@ -1432,14 +1447,6 @@ fn poll_with_hooks(
     let classic: BTreeSet<_> = connected.iter().map(|d| d.address.clone()).collect();
     let mut live_checks = HashMap::new();
 
-    let batteries = unambiguous_batteries(
-        pnp_groups
-            .iter()
-            .filter(|(_, group)| !group.selected_batteries().is_empty())
-            .map(|(address, group)| (address.clone(), group.selected_batteries().clone()))
-            .collect(),
-    );
-
     // 补充经典蓝牙设备缺失的 CoD 与音频服务标记。
     for device in &mut connected {
         if let Some(group) = pnp_groups.get(&device.address) {
@@ -1456,9 +1463,10 @@ fn poll_with_hooks(
     let mut known: BTreeSet<String> = connected.iter().map(|d| d.address.clone()).collect();
     for (address, group) in pnp_groups {
         let name = group.root_name.clone().or_else(|| group.battery_name.clone()).unwrap_or_else(|| "Bluetooth Device".into());
-        if known.contains(address) || (!batteries.contains_key(address) && group.mdr_request(address, &name, group.class_of_device).is_none()) {
-            continue;
-        }
+        if known.contains(address) { continue; }
+        // Connection checks must not depend on already having a battery: that
+        // circular gate hid headsets and their audio controls after an HFP node
+        // became inactive. Never infer a live device from a cached level alone.
         let winrt_conn = live_status(address, group);
         live_checks.insert(address.clone(), winrt_conn);
         if !is_live_ble_connected(winrt_conn, None, group.pnp_connected) {
@@ -1473,6 +1481,11 @@ fn poll_with_hooks(
         });
     }
     connected.sort_by(|a, b| a.address.cmp(&b.address));
+
+    let batteries = unambiguous_batteries(connected.iter().filter_map(|device| {
+        let group = pnp_groups.get(&device.address)?;
+        Some((device.address.clone(), group.batteries_when_connected().clone()))
+    }).collect());
 
     let requests: Vec<_> = connected.iter().filter_map(|device| pnp_groups.get(&device.address)?
         .mdr_request(&device.address, &device.name, device.class_of_device)).collect();
@@ -1492,26 +1505,29 @@ fn poll_with_hooks(
             .filter(|sample| now.saturating_duration_since(sample.measured_at) < sony_mdr::SAMPLE_LIFETIME);
         let (battery, battery_at) = if let Some(sample) = fresh_mdr {
             target.battery_source = BatterySource::SonyMdr;
-            (sample.battery(), Some(sample.measured_at))
+            (Some(sample.battery()), Some(sample.measured_at))
         } else if let Some(level) = batteries.get(&device.address).copied() {
-            (Battery {
+            (Some(Battery {
                 percent: Some(level),
                 estimated_percent: None,
                 charging: None,
                 voltage_mv: None,
                 approximate: false,
                 level: None,
-            }, battery_times.get(&device.address).copied())
+            }), battery_times.get(&device.address).copied())
+        } else if target.family == DeviceFamily::Headset {
+            (None, None)
         } else { continue; };
+        let battery_unavailable = battery.is_none();
         snapshots.push(Snapshot {
             target,
-            battery: Some(battery),
+            battery,
             dpi: Dpi::default(),
             polling_rate: Default::default(),
             sensor_mode: Default::default(),
             connected: true,
             battery_at,
-            battery_unavailable: false,
+            battery_unavailable,
         });
     }
     let mut report = render_diagnostics(&scan, classic_ok, &classic, &live_checks, &snapshots);
@@ -1680,7 +1696,7 @@ mod tests {
         unpublished.has_battery_property = false;
         for node in [disconnected, unpublished] {
             let scan = group_pnp_nodes(vec![root(address, "one"), node]);
-            let result = poll_from_scans(Ok(vec![]), Ok(scan), |_, _| panic!("no usable battery")).unwrap();
+            let result = poll_from_scans(Ok(vec![]), Ok(scan), |_, _| Some(false)).unwrap();
             assert!(result.snapshots.is_empty());
         }
         let scan = group_pnp_nodes(vec![root(address, "one"), trackpad_battery(address, 0)]);
@@ -1800,8 +1816,10 @@ mod tests {
             service("one", 30, Some(true)), service("one", 80, Some(true))]);
         assert!(render_diagnostics(&scan, true, &BTreeSet::new(), &HashMap::new(), &[])
             .contains("result=conflicting_battery"));
-        let result = poll_from_scans(Ok(Vec::new()), Ok(scan), |_, _| panic!("conflict must not be queried")).unwrap();
-        assert!(result.snapshots.is_empty());
+        let result = poll_from_scans(Ok(Vec::new()), Ok(scan), |_, _| Some(true)).unwrap();
+        assert_eq!(result.snapshots.len(), 1);
+        assert!(result.snapshots[0].battery.is_none());
+        assert!(result.snapshots[0].battery_unavailable);
     }
 
     #[test]
@@ -1811,9 +1829,54 @@ mod tests {
             let result = poll_from_scans(Ok(Vec::new()), Ok(scan), |_, _| status).unwrap();
             assert!(result.snapshots.is_empty());
         }
-        let scan = group_pnp_nodes(vec![root("AABB12340001", "one"), service("one", 80, Some(false))]);
-        let result = poll_from_scans(Ok(Vec::new()), Ok(scan), |_, _| panic!("no usable battery")).unwrap();
-        assert!(result.snapshots.is_empty());
+        for status in [Some(false), None] {
+            let scan = group_pnp_nodes(vec![root("AABB12340001", "one"), service("one", 80, Some(false))]);
+            let result = poll_from_scans(Ok(Vec::new()), Ok(scan), |_, _| status).unwrap();
+            assert!(result.snapshots.is_empty());
+        }
+    }
+
+    #[test]
+    fn inactive_handsfree_battery_requires_independent_device_connection() {
+        let address = "AABB12340001";
+        for classic_connected in [false, true] {
+            let scan = group_pnp_nodes(vec![root(address, "one"), service("one", 76, Some(false))]);
+            assert!(scan.groups[address].selected_batteries().is_empty());
+            let classic = if classic_connected { vec![Candidate { address: address.into(),
+                name: "Headphones".into(), class_of_device: 0x400, audio_hint: true }] } else { vec![] };
+            let mut checks = 0;
+            let result = poll_from_scans(Ok(classic), Ok(scan), |actual, _| {
+                assert_eq!(actual, address); checks += 1; Some(true)
+            }).unwrap();
+            assert_eq!(checks, usize::from(!classic_connected));
+            assert_eq!(result.snapshots[0].battery.as_ref().unwrap().percent, Some(76));
+            assert!(!result.snapshots[0].battery_unavailable);
+        }
+    }
+
+    #[test]
+    fn connected_headset_without_battery_keeps_audio_identity_and_clears_old_level() {
+        let address = "AABB12340001";
+        let scan = group_pnp_nodes(vec![root(address, "one")]);
+        let result = poll_from_scans(Ok(vec![]), Ok(scan), |_, _| Some(true)).unwrap();
+        let snapshot = &result.snapshots[0];
+        assert_eq!(snapshot.target.family, DeviceFamily::Headset);
+        assert_eq!(bluetooth_address(&snapshot.target).as_deref(), Some(address));
+        assert!(snapshot.connected && snapshot.battery_unavailable);
+        assert!(snapshot.battery.is_none() && snapshot.battery_at.is_none());
+        assert!(!snapshot.dpi.writable && !snapshot.polling_rate.writable);
+        let scan = group_pnp_nodes(vec![root(address, "one")]);
+        let report = render_diagnostics(&scan, true, &BTreeSet::new(), &HashMap::new(), &result.snapshots);
+        assert!(report.contains("result=connected_without_battery; source=none"));
+    }
+
+    #[test]
+    fn inactive_service_conflict_never_fabricates_a_headset_battery() {
+        let scan = group_pnp_nodes(vec![root("AABB12340001", "one"),
+            service("one", 20, Some(false)), service("one", 80, Some(false))]);
+        let result = poll_from_scans(Ok(vec![]), Ok(scan), |_, _| Some(true)).unwrap();
+        assert_eq!(result.snapshots.len(), 1);
+        assert!(result.snapshots[0].battery.is_none());
     }
 
     #[test]

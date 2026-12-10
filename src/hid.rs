@@ -1206,7 +1206,7 @@ fn discover_links_with(
     let mut links = Vec::new();
     for interfaces in groups.values() {
         for iface in interfaces {
-            if iface.product_id == PID_DONGLE || !iface.is_command_channel()
+            if matches!(iface.product_id, PID_DONGLE | 0x1ad0) || !iface.is_command_channel()
                 || !is_command_page(iface.usage_page) { continue; }
             if let Some(report_id) = wired_report_id(iface) {
                 links.push(Link {
@@ -1285,6 +1285,16 @@ mod link_tests {
         let mut frame = vec![0x01, 0xA0, 0x00, 0x01, 0x00, 0x65, 0x1B, 0x03, 0x05];
         frame.resize(64, 0);
         frame
+    }
+
+    #[test]
+    fn speednova_never_enters_the_ordinary_wired_settings_path() {
+        let mut speednova = interface("speednova", USAGE_PAGE_MOUSE_CTRL);
+        speednova.product_id = 0x1ad0;
+        let scan = discover_links_with(report(vec![speednova]), |_| Some("receiver".into()),
+            |_| panic!("SpeedNova must not probe ordinary wired reports"),
+            |_| panic!("SpeedNova is not an OMNI pairing-table receiver")).unwrap();
+        assert!(scan.is_empty());
     }
 
     #[test]

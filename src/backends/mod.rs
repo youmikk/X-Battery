@@ -102,6 +102,7 @@ pub mod steelseries_mouse;
 pub mod corsair_mouse;
 pub mod zowie;
 pub mod valkyrie_m3;
+pub mod issue_devices;
 
 pub use crate::device::{Battery, BatteryLevel, Dpi};
 use crate::{device::DeviceFamily, hid::HidInterface, win32::HidApi};
@@ -203,9 +204,13 @@ pub enum BackendId {
     SemicoKeyboard,
     ValkyrieM3,
     AulaSc580Se,
+    AtkHfd,
+    RogSpeedNova,
+    HjsS1V2,
 }
 
-pub const ADDITIONAL_BACKENDS: [BackendId; 94] = [
+pub const ADDITIONAL_BACKENDS: [BackendId; 97] = [
+    BackendId::AtkHfd, BackendId::RogSpeedNova, BackendId::HjsS1V2,
     BackendId::AppleTrackpad,
     BackendId::BarracudaX,
     BackendId::Evo80, BackendId::SemicoKeyboard,
@@ -231,6 +236,9 @@ impl BackendId {
             Self::AppleTrackpad => "Apple Magic Trackpad 2",
             Self::BarracudaX => "Razer Barracuda X",
             Self::Rog => "ROG",
+            Self::AtkHfd => "ATK A87 Pro",
+            Self::RogSpeedNova => "ROG SpeedNova 8K",
+            Self::HjsS1V2 => "HJS S1-V2",
             Self::RogKeyboard => "ROG OMNI keyboard",
             Self::RapooVt3Pro => "Rapoo VT3 PRO MAX",
             Self::InphicReceiver => "Inphic B5 receiver",
@@ -327,7 +335,7 @@ impl BackendId {
     }
 
     pub fn precedes_standard(self) -> bool {
-        if matches!(self, Self::Evo80 | Self::SemicoKeyboard) { return true; }
+        if matches!(self, Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2) { return true; }
         if self == Self::BarracudaX { return true; }
         if self == Self::AppleTrackpad { return true; }
         if matches!(self, Self::AulaSc580 | Self::AulaSc580Se | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102) { return true; }
@@ -352,7 +360,7 @@ impl BackendId {
 
     pub fn sample_lifetime(self) -> std::time::Duration {
         std::time::Duration::from_secs(match self {
-            Self::Evo80 | Self::SemicoKeyboard => 120,
+            Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2 => 120,
             Self::BarracudaX => 600,
             Self::AppleTrackpad => 120,
             Self::AulaSc580 | Self::AulaSc580Se | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => 120,
@@ -387,7 +395,7 @@ impl BackendId {
     /// 被动状态采样需要及时发布到界面，不能沿用主动查询的长间隔。
     pub fn publish_interval_limit_ms(self) -> Option<u64> {
         match self {
-            Self::Evo80 | Self::SemicoKeyboard => Some(60_000),
+            Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2 => Some(60_000),
             Self::BarracudaX => Some(60_000),
             Self::AppleTrackpad => Some(60_000),
             Self::AulaSc580 | Self::AulaSc580Se | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => Some(60_000),
@@ -691,12 +699,6 @@ pub fn poll_backend(backend: BackendId, detail: bool) -> Result<Poll, String> {
     let scan = discover_backend(backend)?;
     let mut poll = scan.presence;
     poll.snapshots = read_targets(&scan.targets, |target| provider(backend).read(&api, target, detail));
-    if backend == BackendId::AulaSc580Se {
-        if let Some(hidden) = aula_sc580se::redundant_endpoint(&scan.targets, |target|
-            poll.snapshots.iter().find(|s| s.target.same_channel(target)).and_then(|s| s.battery.as_ref())) {
-            poll.snapshots.retain(|s| !s.target.same_channel(hidden));
-        }
-    }
     Ok(poll)
 }
 
@@ -873,6 +875,9 @@ fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
         BackendId::Evo80 => &wireless_keyboards::Evo80,
         BackendId::SemicoKeyboard => &wireless_keyboards::SemicoKeyboard,
         BackendId::ValkyrieM3 => &valkyrie_m3::ValkyrieM3,
+        BackendId::AtkHfd => &issue_devices::AtkHfd,
+        BackendId::RogSpeedNova => &issue_devices::RogSpeedNova,
+        BackendId::HjsS1V2 => &issue_devices::HjsS1V2,
     }
 }
 

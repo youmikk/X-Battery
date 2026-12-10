@@ -63,7 +63,7 @@ const REFUSED: &str = "设备拒绝了该设置值，请确认取值在设备支
 const UNCONFIRMED: &str = "设备未确认新设置，请唤醒鼠标后刷新再试";
 const STALE: &str = "设备配置已变化，请刷新后重试";
 const DPI_RANGE: &str = "该设备 DPI 需为 50 的整数倍，且在 100 到 26000 之间";
-const RATE_RANGE: &str = "该设备仅支持 125 / 250 / 500 / 1000 Hz 回报率";
+const RATE_RANGE: &str = "该设备仅支持 250 / 500 Hz 回报率";
 
 /// 校验和覆盖 `[5..=31]`，写入 `[32]`（官方 `0x44a240`/`0x44a340` 一致）。
 fn checksum(frame: &[u8]) -> u8 {
@@ -193,6 +193,7 @@ fn rate_values() -> Vec<u16> {
 }
 
 /// `0x13` 回帧：`[4]=1+4×count`，`[5]=(active<<4)|count`，随后 count 组 `x,y`（小端 u16，单位 50 DPI）。
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Table {
     active: u8,
     count: u8,
@@ -220,7 +221,7 @@ fn dpi_table(frame: &[u8]) -> Option<Table> {
         return None;
     }
     let mut stages = Vec::with_capacity(count as usize);
-    for entry in rest.chunks_exact(4) {
+    for entry in rest.as_chunks::<4>().0 {
         let x = u16::from_le_bytes([entry[0], entry[1]]).checked_mul(DPI_STEP)?;
         let y = u16::from_le_bytes([entry[2], entry[3]]).checked_mul(DPI_STEP)?;
         stages.push((x, y));
@@ -266,7 +267,7 @@ fn rate_of(hz: u16) -> PollingRate {
 }
 
 fn raw(dpi: u16) -> Option<u16> {
-    (dpi % DPI_STEP == 0 && (DPI_MIN..=DPI_MAX).contains(&dpi)).then(|| dpi / DPI_STEP)
+    (dpi.is_multiple_of(DPI_STEP) && (DPI_MIN..=DPI_MAX).contains(&dpi)).then_some(dpi / DPI_STEP)
 }
 
 /// `0x03` 写帧：**整张表**一次写入，`[5]=(当前档<<4)|档数`，随后每档 x、y 各一个 u16。
@@ -320,7 +321,9 @@ fn read_with(target: &Target, detail: bool,
     } else {
         (Dpi::default(), PollingRate::default())
     };
-    Ok(Snapshot { target: target.clone(), battery: Some(battery), battery_at: Some(Instant::now()),
+    let mut target = target.clone();
+    target.verified_identity = true;
+    Ok(Snapshot { target, battery: Some(battery), battery_at: Some(Instant::now()),
         connected: true, battery_unavailable: false, dpi, polling_rate,
         sensor_mode: Default::default() })
 }
@@ -341,11 +344,11 @@ fn talk(device: &mut HidDevice, interface: &HidInterface, packet: &[u8],
 /// 实机语义：`00 01` 是接受（回帧原样带回写入的值，并且设备状态随即改变）、
 /// `03 01` 是拒收（同为回显，但状态不走）、`02 FF` 是休眠。
 /// 因此 `03 01` 不能当成成功，休眠也不能靠重发唤醒。
-fn send(device: &mut HidDevice, interface: &HidInterface, packet: &[u8],
+fn send(exchange: &mut impl FnMut(&[u8], &'static str) -> Option<Vec<u8>>, packet: &[u8],
     operation: &'static str) -> Result<(), String> {
     let command = packet[1];
     for attempt in 0..WRITE_ATTEMPTS {
-        match talk(device, interface, packet, operation)
+        match exchange(packet, operation)
             .as_deref().and_then(|frame| status(frame, command)) {
             Some(Status::Data) => return Ok(()),
             Some(Status::Ack) => return Err(REFUSED.into()),
@@ -359,13 +362,13 @@ fn send(device: &mut HidDevice, interface: &HidInterface, packet: &[u8],
     Err(UNAVAILABLE.into())
 }
 
-fn read_table(device: &mut HidDevice, interface: &HidInterface) -> Option<Table> {
-    let frame = talk(device, interface, &read_request(DPI_TABLE), "query-dpi")?;
+fn read_table(exchange: &mut impl FnMut(&[u8], &'static str) -> Option<Vec<u8>>) -> Option<Table> {
+    let frame = exchange(&read_request(DPI_TABLE), "query-dpi")?;
     dpi_table(&frame)
 }
 
-fn read_rate(device: &mut HidDevice, interface: &HidInterface) -> Option<u16> {
-    let frame = talk(device, interface, &read_request(RATE), "query-rate")?;
+fn read_rate(exchange: &mut impl FnMut(&[u8], &'static str) -> Option<Vec<u8>>) -> Option<u16> {
+    let frame = exchange(&read_request(RATE), "query-rate")?;
     rate(&frame)
 }
 
@@ -382,16 +385,77 @@ fn confirm<T>(mut read: impl FnMut() -> Option<T>) -> Option<T> {
     None
 }
 
-fn with_device<T>(target: &Target,
+fn with_device<T>(api: &HidApi, target: &Target,
     f: impl FnOnce(&mut HidDevice, &HidInterface) -> Result<T, String>) -> Result<T, String> {
     let interface = target.hid()?;
     let lock = channel::lock(&channel::collection_group(interface));
     let _guard = lock.lock().unwrap_or_else(|poison| poison.into_inner());
-    if target.backend != BackendId::ValkyrieM3 || target.address != 0 || !control(interface) {
+    if target.backend != BackendId::ValkyrieM3 || target.address != 0 || !control(interface)
+        || target.key != Target::new(BackendId::ValkyrieM3, interface, 0).key {
         return Err(UNAVAILABLE.into());
     }
+    let scan = enumeration::scan(api)?;
+    let current = discover_with(&scan.interfaces).into_iter().find(|current|
+        current.hid().is_ok_and(|i| i.path.eq_ignore_ascii_case(&interface.path)
+            && i.serial == interface.serial)).ok_or(UNAVAILABLE)?;
+    let interface = current.hid()?;
     let mut device = HidDevice::open(interface)?;
     f(&mut device, interface)
+}
+
+enum Change {
+    Dpi(u16),
+    Stage(DpiStage, StageContext),
+    Edit(DpiStage, StageContext, u16, u16, u16),
+    Rate(u16),
+}
+
+fn apply_with(change: Change,
+    mut exchange: impl FnMut(&[u8], &'static str) -> Option<Vec<u8>>) -> Result<(), String> {
+    // A generic receiver can change its paired device between reads and writes.
+    // Recheck the model in the same locked session before any setting command.
+    let info = exchange(&read_request(INFO), "verify-identity").ok_or(UNAVAILABLE)?;
+    battery(&info).ok_or(UNAVAILABLE)?;
+    if let Change::Rate(hz) = change {
+        let index = rate_index(hz).ok_or(RATE_RANGE)?;
+        let packet = write_request(SET_RATE, 1, &[index]).ok_or(RATE_RANGE)?;
+        send(&mut exchange, &packet, "set-polling-rate")?;
+        return if confirm(|| read_rate(&mut exchange).filter(|rate| *rate == hz)).is_some() {
+            Ok(())
+        } else { Err(UNCONFIRMED.into()) };
+    }
+    let table = confirm(|| read_table(&mut exchange)).ok_or(UNAVAILABLE)?;
+    let mut expected = table.clone();
+    let operation = match change {
+        Change::Dpi(dpi) => {
+            expected.stages = with_stage(&table, table.active, dpi, dpi).ok_or(STALE)?;
+            "set-dpi"
+        }
+        Change::Stage(stage, context) => {
+            context_ok(&table, context)?;
+            if table.stages.get(stage.index as usize).map(|(x, _)| *x) != Some(stage.value) {
+                return Err(STALE.into());
+            }
+            expected.active = stage.index;
+            "set-dpi-stage"
+        }
+        Change::Edit(stage, context, expected_y, x, y) => {
+            context_ok(&table, context)?;
+            if table.stages.get(stage.index as usize) != Some(&(stage.value, expected_y)) {
+                return Err(STALE.into());
+            }
+            expected.stages = with_stage(&table, stage.index, x, y).ok_or(STALE)?;
+            "edit-dpi-stage"
+        }
+        Change::Rate(_) => unreachable!(),
+    };
+    let packet = dpi_packet(expected.active, &expected.stages).ok_or(DPI_RANGE)?;
+    send(&mut exchange, &packet, operation)?;
+    // This command replaces the whole table: verify every slot and the header.
+    if confirm(|| read_table(&mut exchange).filter(|after| after == &expected)).is_none() {
+        return Err(UNCONFIRMED.into());
+    }
+    Ok(())
 }
 
 impl DeviceBackend for ValkyrieM3 {
@@ -417,80 +481,31 @@ impl DeviceBackend for ValkyrieM3 {
         })
     }
 
-    fn set_dpi(&self, _api: &HidApi, target: &Target, dpi: u16) -> Result<(), String> {
-        if raw(dpi).is_none() {
-            return Err(DPI_RANGE.into());
-        }
-        with_device(target, |device, interface| {
-            let table = confirm(|| read_table(device, interface)).ok_or(UNAVAILABLE)?;
-            let stages = with_stage(&table, table.active, dpi, dpi).ok_or(STALE)?;
-            let packet = dpi_packet(table.active, &stages).ok_or(DPI_RANGE)?;
-            send(device, interface, &packet, "set-dpi")?;
-            let after = confirm(|| read_table(device, interface)).ok_or(UNCONFIRMED)?;
-            if after.stages.get(after.active as usize) != Some(&(dpi, dpi)) {
-                return Err(UNCONFIRMED.into());
-            }
-            Ok(())
-        })
+    fn set_dpi(&self, api: &HidApi, target: &Target, dpi: u16) -> Result<(), String> {
+        if raw(dpi).is_none() { return Err(DPI_RANGE.into()); }
+        with_device(api, target, |device, interface| apply_with(Change::Dpi(dpi),
+            |packet, operation| talk(device, interface, packet, operation)))
     }
 
-    fn set_dpi_stage(&self, _api: &HidApi, target: &Target, stage: DpiStage,
+    fn set_dpi_stage(&self, api: &HidApi, target: &Target, stage: DpiStage,
         context: StageContext) -> Result<(), String> {
-        with_device(target, |device, interface| {
-            let table = confirm(|| read_table(device, interface)).ok_or(UNAVAILABLE)?;
-            context_ok(&table, context)?;
-            let (x, y) = table.stages.get(stage.index as usize).copied().ok_or(STALE)?;
-            if stage.value != x {
-                return Err(STALE.into());
-            }
-            // 切换档位＝同一张表换表头的高半字节，档位数值不动。
-            let packet = dpi_packet(stage.index, &table.stages).ok_or(STALE)?;
-            send(device, interface, &packet, "set-dpi-stage")?;
-            let after = confirm(|| read_table(device, interface)).ok_or(UNCONFIRMED)?;
-            if after.active != stage.index
-                || after.stages.get(stage.index as usize) != Some(&(x, y)) {
-                return Err(UNCONFIRMED.into());
-            }
-            Ok(())
-        })
+        with_device(api, target, |device, interface| apply_with(Change::Stage(stage, context),
+            |packet, operation| talk(device, interface, packet, operation)))
     }
 
-    fn edit_dpi_stage(&self, _api: &HidApi, target: &Target, stage: DpiStage,
+    fn edit_dpi_stage(&self, api: &HidApi, target: &Target, stage: DpiStage,
         context: StageContext, expected_y: u16, x: u16, y: u16) -> Result<(), String> {
-        if raw(x).is_none() || raw(y).is_none() {
-            return Err(DPI_RANGE.into());
-        }
-        with_device(target, |device, interface| {
-            let table = confirm(|| read_table(device, interface)).ok_or(UNAVAILABLE)?;
-            context_ok(&table, context)?;
-            let current = table.stages.get(stage.index as usize).copied().ok_or(STALE)?;
-            if current != (stage.value, expected_y) {
-                return Err(STALE.into());
-            }
-            let stages = with_stage(&table, stage.index, x, y).ok_or(STALE)?;
-            // 整表写入，当前档跟着表头走，所以编辑别的档不会切走当前档。
-            let packet = dpi_packet(table.active, &stages).ok_or(DPI_RANGE)?;
-            send(device, interface, &packet, "edit-dpi-stage")?;
-            let after = confirm(|| read_table(device, interface)).ok_or(UNCONFIRMED)?;
-            if after.stages.get(stage.index as usize) != Some(&(x, y))
-                || after.active != table.active {
-                return Err(UNCONFIRMED.into());
-            }
-            Ok(())
-        })
+        if raw(x).is_none() || raw(y).is_none() { return Err(DPI_RANGE.into()); }
+        with_device(api, target, |device, interface| apply_with(Change::Edit(stage, context, expected_y, x, y),
+            |packet, operation| talk(device, interface, packet, operation)))
     }
 
-    fn set_polling_rate(&self, _api: &HidApi, target: &Target, hz: u16) -> Result<(), String> {
-        let index = rate_index(hz).ok_or(RATE_RANGE)?;
-        with_device(target, |device, interface| {
-            let packet = write_request(SET_RATE, 1, &[index]).ok_or(RATE_RANGE)?;
-            send(device, interface, &packet, "set-polling-rate")?;
-            if confirm(|| read_rate(device, interface)) != Some(hz) {
-                return Err(UNCONFIRMED.into());
-            }
-            Ok(())
-        })
+    fn set_polling_rate(&self, api: &HidApi, target: &Target, hz: u16) -> Result<(), String> {
+        rate_index(hz).ok_or(RATE_RANGE)?;
+        with_device(api, target, |device, interface| apply_with(Change::Rate(hz),
+            |packet, operation| talk(device, interface, packet, operation)))
     }
+
 }
 
 #[cfg(test)]
@@ -797,5 +812,64 @@ mod tests {
         }).unwrap();
         assert!(asleep.dpi.stages.is_empty() && !asleep.dpi.writable);
         assert!(!asleep.polling_rate.writable && asleep.polling_rate.current.is_none());
+    }
+
+    #[test]
+    fn every_write_rechecks_model_and_sends_no_set_on_identity_failure() {
+        for bad in [None, Some(vec![0; LENGTH]), Some({
+            let mut frame = info_frame(80);
+            frame[5..9].copy_from_slice(b"E023");
+            frame[LENGTH - 1] = checksum(&frame);
+            frame
+        })] {
+            for change in [Change::Dpi(1600), Change::Rate(500),
+                Change::Stage(DpiStage { index: 1, value: 1200 }, StageContext::Configuration(0)),
+                Change::Edit(DpiStage { index: 1, value: 1200 }, StageContext::Configuration(0), 1200, 1600, 1600)] {
+                let mut calls = 0;
+                assert!(apply_with(change, |packet, _| {
+                    calls += 1;
+                    assert_eq!(packet, read_request(INFO));
+                    bad.clone()
+                }).is_err());
+                assert_eq!(calls, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn whole_table_readback_rejects_lost_slots_other_slot_changes_and_wrong_active() {
+        let original = dpi_table(&captured_table_frame()).unwrap();
+        for defect in 0..4 {
+            let mut expected = original.clone();
+            expected.stages[1] = (1600, 1600);
+            let mut actual = expected.clone();
+            match defect {
+                0 => { actual.stages.pop(); actual.count -= 1; }
+                1 => actual.stages[0].1 = 850,
+                2 => actual.active = 2,
+                _ => {}
+            }
+            let mut reads = 0;
+            let mut writes = 0;
+            let result = apply_with(Change::Dpi(1600), |packet, _| match packet[1] {
+                INFO => Some(info_frame(80)),
+                DPI_TABLE => {
+                    reads += 1;
+                    if reads == 1 { return Some(captured_table_frame()); }
+                    let mut frame = dpi_packet(actual.active, &actual.stages).unwrap().to_vec();
+                    frame[1] = DPI_TABLE;
+                    frame[4] = (1 + actual.stages.len() * 4) as u8;
+                    Some(frame)
+                }
+                SET_DPI => {
+                    writes += 1;
+                    assert_eq!(packet, dpi_packet(expected.active, &expected.stages).unwrap());
+                    Some(packet.to_vec())
+                }
+                _ => panic!("unexpected command"),
+            });
+            assert_eq!(writes, 1);
+            assert_eq!(result.is_ok(), defect == 3);
+        }
     }
 }
