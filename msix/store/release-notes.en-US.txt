@@ -1,6 +1,5 @@
-1.5.23
+1.5.24
 
-- Added approximate battery and charging display for Apple AirPods and Beats Bluetooth headsets.
-- Merged ATK F1 ULTRA MAX 2.0 wired and receiver connections into a single device card with unified history and settings.
-- Added read-only battery display for supported Rapoo VT9 Pro 4K receivers.
-- Added read-only DPI stages, active DPI stage and polling rate display for HJS S1-V2.
+- Added main interface scaling options from 90% to 150% with immediate preview.
+- Added taskbar hide guidance and an auto-hide option for devices without battery readings.
+- Included summaries of all detected devices and recent protocol queries in feedback reports automatically.
