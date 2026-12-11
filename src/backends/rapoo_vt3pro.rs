@@ -1,4 +1,4 @@
-//! VT3 PRO MAX / VT9Pro：仅监听 FF00:0002 的 BB 状态，不发送命令。
+//! VT3 PRO MAX / VT9Pro / VT9 Pro 4K：仅监听 FF00:0002 的 BB 状态，不发送命令。
 use super::*;
 use crate::hid::HidDevice;
 use std::time::{Duration, Instant};
@@ -9,7 +9,7 @@ const LENGTH: u16 = 7;
 const UNAVAILABLE: &str = "设备暂未响应，请唤醒或检查连接后重试";
 
 fn control(i: &HidInterface) -> bool {
-    i.vendor_id == 0x24ae && matches!(i.product_id, 0x1244 | 0x185a) && i.usage_page == 0xff00
+    i.vendor_id == 0x24ae && matches!(i.product_id, 0x1244 | 0x185a | 0x1205) && i.usage_page == 0xff00
         && i.usage == 2 && i.input_len == LENGTH && i.output_len == LENGTH && i.feature_len == 0
 }
 
@@ -23,7 +23,11 @@ fn discover_with(interfaces: &[HidInterface], proof: impl Fn(&HidInterface) -> b
         control(other) && channel::collection_group(i) == channel::collection_group(other)).count() == 1)
         .filter(|i| proof(i)).map(|i| {
             let mut target = Target::new(BackendId::RapooVt3Pro, i, 0);
-            target.name = if i.product_id == 0x185a { "Rapoo VT9Pro" } else { "Rapoo VT3 PRO MAX" }.into();
+            target.name = match i.product_id {
+                0x185a => "Rapoo VT9Pro",
+                0x1205 => "Rapoo VT9 Pro 4K",
+                _ => "Rapoo VT3 PRO MAX",
+            }.into();
             target.family = DeviceFamily::Mouse;
             target
         }).collect()
@@ -122,13 +126,21 @@ mod tests {
     fn vt9pro_uses_only_its_proven_passive_status_collection() {
         let mut vt9 = interface("vt9pro");
         vt9.product_id = 0x185a;
-        let mut unsupported = vt9.clone(); unsupported.product_id = 0x1205;
-        let targets = discover_with(&[vt9.clone(), unsupported], |_| true);
-        assert_eq!(targets.len(), 1);
+        let mut vt9_4k = interface("vt9pro-4k");
+        vt9_4k.product_id = 0x1205;
+        let mut vt9_4k_other = vt9_4k.clone();
+        vt9_4k_other.input_len = 10;
+        vt9_4k_other.output_len = 10;
+        let mut unsupported = vt9.clone(); unsupported.product_id = 0x1206;
+        let targets = discover_with(&[vt9.clone(), vt9_4k.clone(), vt9_4k_other, unsupported], |_| true);
+        assert_eq!(targets.len(), 2);
         assert_eq!(targets[0].name, "Rapoo VT9Pro");
-        assert!(discover_with(&[vt9], |_| false).is_empty());
-        let snapshot = read_with(&targets[0], |_| Some(vec![0xbb, 0xb0, 0, 0, 0, 1, 76])).unwrap();
-        assert_eq!(snapshot.battery.unwrap().percent, Some(76));
-        assert!(!snapshot.dpi.writable && !snapshot.polling_rate.writable);
+        assert_eq!(targets[1].name, "Rapoo VT9 Pro 4K");
+        assert!(discover_with(&[vt9, vt9_4k], |_| false).is_empty());
+        for target in &targets {
+            let snapshot = read_with(target, |_| Some(vec![0xbb, 0xb0, 0, 0, 0, 1, 76])).unwrap();
+            assert_eq!(snapshot.battery.unwrap().percent, Some(76));
+            assert!(!snapshot.dpi.writable && !snapshot.polling_rate.writable);
+        }
     }
 }

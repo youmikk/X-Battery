@@ -1082,6 +1082,9 @@ struct PnpGroup {
     mdr_services: BTreeSet<u128>,
     soundcore_services: BTreeSet<u128>,
     sony_vendor: bool,
+    apple_vendor: bool,
+    apple_pid: Option<u16>,
+    aap_service: bool,
     batteries: BTreeSet<u8>,
     connected_batteries: BTreeSet<u8>,
     inactive_service_batteries: BTreeSet<u8>,
@@ -1130,6 +1133,35 @@ impl PnpGroup {
         let services = self.soundcore_services.iter().copied().take(2).chain([soundcore::SPP]).collect();
         Some(soundcore::Request { address: parse_address_u64(address)?, services })
     }
+
+    fn airpods_request(&self, address: &str, name: &str, class: u32) -> Option<airpods::Request> {
+        let major = ((class >> 8) & 0x1f) as u8;
+        if major != 0 && major != 4 { return None; }
+        let apple_audio_pid = self.apple_vendor
+            .then_some(self.apple_pid)
+            .flatten()
+            .filter(|pid| pid & 0xff00 == 0x2000);
+        // 有明确非 0x20xx 的 Apple PID（如妙控板 0265）且无 AAP 服务时绝不进入 AirPods 路径。
+        if self.apple_vendor && self.apple_pid.is_some() && apple_audio_pid.is_none() && !self.aap_service {
+            return None;
+        }
+        if apple_audio_pid.is_none() && !self.aap_service && !airpods::matches_name(name) {
+            return None;
+        }
+        Some(airpods::Request {
+            address: parse_address_u64(address)?,
+            pid: apple_audio_pid,
+        })
+    }
+}
+
+fn parse_apple_pid(instance_id: &str) -> Option<u16> {
+    let upper = instance_id.to_ascii_uppercase();
+    let v = upper.find("_VID&0001004C")?;
+    let rest = &upper[v..];
+    let p = rest.find("_PID&")?;
+    let hex: String = rest[p + 5..].chars().take_while(char::is_ascii_hexdigit).collect();
+    u16::from_str_radix(&hex, 16).ok()
 }
 
 struct PnpNode {
@@ -1176,7 +1208,16 @@ fn group_pnp_nodes(nodes: Vec<PnpNode>) -> PnpScan {
             .filter(|s| s.len() == 36).and_then(|s| u128::from_str_radix(&s.replace('-', ""), 16).ok()) {
             if sony_mdr::SERVICES.contains(&service) { group.mdr_services.insert(service); }
             if soundcore::vendor_service(service) { group.soundcore_services.insert(service); }
+            if service == airpods::AAP_SERVICE { group.aap_service = true; group.has_audio_service = true; }
             group.sony_vendor |= node.id.contains("_VID&0002054C_");
+        }
+        if node.id.to_ascii_uppercase().contains("_VID&0001004C") {
+            group.apple_vendor = true;
+            if let Some(pid) = parse_apple_pid(&node.id) {
+                if pid & 0xff00 == 0x2000 || group.apple_pid.is_none() {
+                    group.apple_pid = Some(pid);
+                }
+            }
         }
         group.nodes += 1;
         group.inherited_nodes += usize::from(node.address.is_none() && node.ancestor_address.is_none());
@@ -1411,7 +1452,8 @@ fn render_diagnostics(
         let source = snapshots.iter().find(|s| bluetooth_address(&s.target).as_ref() == Some(address))
             .map_or("none", |s| if s.battery.is_none() { "none" }
                 else if s.target.battery_source == BatterySource::SonyMdr { "sony_mdr" }
-                else if s.target.battery_source == BatterySource::Soundcore { "soundcore_a3947" } else { "windows" });
+                else if s.target.battery_source == BatterySource::Soundcore { "soundcore_a3947" }
+                else if s.target.battery_source == BatterySource::AirPods { "airpods_ble" } else { "windows" });
         let row = format!("device={:016x}; nodes={}; container_linked={}; ancestor_linked={}; inactive_service_battery_nodes={}; invalid_battery={}; levels={:?}; classic={}; winrt={}; pnp={}; result={}; source={}\n",
             crate::diagnostics::anonymous_id(address), group.nodes, group.inherited_nodes, group.ancestor_linked_nodes,
             group.disconnected_battery_nodes, group.invalid_battery_nodes, levels,
@@ -1425,7 +1467,8 @@ fn render_diagnostics(
 }
 
 pub fn poll() -> Result<Poll, String> {
-    poll_with_protocols(connected_devices(), scan_pnp_groups(), query_ble_live_status, sony_mdr::poll, soundcore::poll)
+    poll_with_all_protocols(connected_devices(), scan_pnp_groups(), query_ble_live_status,
+        sony_mdr::poll, soundcore::poll, airpods::poll)
 }
 
 #[cfg(test)]
@@ -1447,12 +1490,24 @@ fn poll_with_hooks(
     poll_with_protocols(classic_result, pnp_result, live_status, mdr_poll, |_| HashMap::new())
 }
 
+#[cfg(test)]
 fn poll_with_protocols(
+    classic_result: Result<Vec<Candidate>, String>,
+    pnp_result: Result<PnpScan, String>,
+    live_status: impl FnMut(&str, &PnpGroup) -> Option<bool>,
+    mdr_poll: impl FnMut(&[sony_mdr::Request]) -> HashMap<u64, sony_mdr::Outcome>,
+    soundcore_poll: impl FnMut(&[soundcore::Request]) -> HashMap<u64, soundcore::Outcome>,
+) -> Result<Poll, String> {
+    poll_with_all_protocols(classic_result, pnp_result, live_status, mdr_poll, soundcore_poll, |_| HashMap::new())
+}
+
+fn poll_with_all_protocols(
     classic_result: Result<Vec<Candidate>, String>,
     pnp_result: Result<PnpScan, String>,
     mut live_status: impl FnMut(&str, &PnpGroup) -> Option<bool>,
     mut mdr_poll: impl FnMut(&[sony_mdr::Request]) -> HashMap<u64, sony_mdr::Outcome>,
     mut soundcore_poll: impl FnMut(&[soundcore::Request]) -> HashMap<u64, soundcore::Outcome>,
+    mut airpods_poll: impl FnMut(&[airpods::Request]) -> HashMap<u64, airpods::Outcome>,
 ) -> Result<Poll, String> {
     let classic_ok = classic_result.is_ok();
     let (mut connected, scan) = match (classic_result, pnp_result) {
@@ -1461,6 +1516,7 @@ fn poll_with_protocols(
         (_, Err(error)) => {
             mdr_poll(&[]);
             soundcore_poll(&[]);
+            airpods_poll(&[]);
             save_diagnostic_report(failed_scan_diagnostics(classic_ok));
             return Err(error);
         }
@@ -1504,7 +1560,7 @@ fn poll_with_protocols(
     }
     connected.sort_by(|a, b| a.address.cmp(&b.address));
     for device in &mut connected {
-        if soundcore::matches(&device.name) { device.audio_hint = true; }
+        if soundcore::matches(&device.name) || airpods::matches_name(&device.name) { device.audio_hint = true; }
     }
 
     let batteries = unambiguous_batteries(connected.iter().filter_map(|device| {
@@ -1518,6 +1574,9 @@ fn poll_with_protocols(
     let soundcore_requests: Vec<_> = connected.iter().filter_map(|device| pnp_groups.get(&device.address)
         .unwrap_or(&PnpGroup::default()).soundcore_request(&device.address, &device.name, device.class_of_device)).collect();
     let soundcore = soundcore_poll(&soundcore_requests);
+    let airpods_requests: Vec<_> = connected.iter().filter_map(|device| pnp_groups.get(&device.address)
+        .unwrap_or(&PnpGroup::default()).airpods_request(&device.address, &device.name, device.class_of_device)).collect();
+    let airpods = airpods_poll(&airpods_requests);
 
     let now = Instant::now();
     let connected_addresses: BTreeSet<String> =
@@ -1534,12 +1593,19 @@ fn poll_with_protocols(
         let fresh_soundcore = parse_address_u64(&device.address).and_then(|address| soundcore.get(&address))
             .and_then(|outcome| outcome.sample.as_ref())
             .filter(|sample| now.saturating_duration_since(sample.measured_at) < soundcore::SAMPLE_LIFETIME);
+        let fresh_airpods = parse_address_u64(&device.address).and_then(|address| airpods.get(&address))
+            .and_then(|outcome| outcome.sample.as_ref())
+            .filter(|sample| now.saturating_duration_since(sample.measured_at) < airpods::SAMPLE_LIFETIME)
+            .and_then(|sample| sample.battery().map(|battery| (battery, sample.measured_at)));
         let (battery, battery_at) = if let Some(sample) = fresh_soundcore {
             target.battery_source = BatterySource::Soundcore;
             (Some(sample.battery()), Some(sample.measured_at))
         } else if let Some(sample) = fresh_mdr {
             target.battery_source = BatterySource::SonyMdr;
             (Some(sample.battery()), Some(sample.measured_at))
+        } else if let Some((battery, measured_at)) = fresh_airpods {
+            target.battery_source = BatterySource::AirPods;
+            (Some(battery), Some(measured_at))
         } else if let Some(level) = batteries.get(&device.address).copied() {
             (Some(Battery {
                 percent: Some(level),
@@ -1576,6 +1642,11 @@ fn poll_with_protocols(
         if report.len() + row.len() > 4096 { break; }
         report.push_str(&row);
     }
+    for (address, outcome) in &airpods {
+        let row = format!("airpods_ble device={:016x}; {}\n", crate::diagnostics::anonymous_id(&format!("{address:012X}")), outcome.detail());
+        if report.len() + row.len() > 4096 { break; }
+        report.push_str(&row);
+    }
     save_diagnostic_report(report);
     Ok(Poll {
         snapshots,
@@ -1605,6 +1676,68 @@ mod tests {
     fn soundcore_root(address: &str) -> PnpNode {
         let mut node = root(address, "soundcore");
         node.name = Some("soundcore liberty 4 NC".into()); node
+    }
+
+    #[test]
+    fn airpods_admission_and_ble_sample_keep_identity_fallback_and_diagnostics() {
+        let address = "AABB55667788";
+        let make_nodes = || {
+            let mut root_node = root(address, "airpods");
+            root_node.name = Some("lls的AirPods Pro".into());
+            let mut aap_node = root(address, "airpods");
+            aap_node.id = format!("BTHENUM\\{{74EC2172-0BAD-4D01-8F77-997B2BE0722A}}_VID&0001004C_PID&2014\\7&1&0&{address}_C00000000");
+            (root_node, aap_node)
+        };
+        let (root_node, aap_node) = make_nodes();
+        let scan = group_pnp_nodes(vec![root_node, aap_node]);
+        let group = &scan.groups[address];
+        let req = group.airpods_request(address, "lls的AirPods Pro", 0x400).unwrap();
+        assert_eq!(req.pid, Some(0x2014));
+        // 非音频 CoD 或非 0x20xx Apple 外设（如妙控板 0265）不进入 AirPods 路径。
+        assert!(group.airpods_request(address, "lls的AirPods Pro", 0x500).is_none());
+        let mut trackpad = root("CCDD11223344", "tp");
+        trackpad.id = "BTHENUM\\{00001124-0000-1000-8000-00805F9B34FB}_VID&0001004C_PID&0265\\7&x&0&CCDD11223344_C00000000".into();
+        let tp_scan = group_pnp_nodes(vec![trackpad]);
+        assert!(tp_scan.groups["CCDD11223344"].airpods_request("CCDD11223344", "Magic Trackpad", 0).is_none());
+
+        let now = Instant::now();
+        let result = poll_with_all_protocols(Ok(vec![]), Ok(scan), |_, _| Some(true),
+            |_| HashMap::new(), |_| HashMap::new(), |requests| {
+                assert_eq!(requests.len(), 1);
+                assert_eq!(requests[0].pid, Some(0x2014));
+                HashMap::from([(requests[0].address, airpods::Outcome {
+                    sample: Some(airpods::sample_for_test(now)), status: "sample" })])
+            }).unwrap();
+        let s = &result.snapshots[0];
+        assert_eq!(s.target.family, DeviceFamily::Headset);
+        assert_eq!(s.target.battery_source, BatterySource::AirPods);
+        assert_eq!(s.target.sample_lifetime(), airpods::SAMPLE_LIFETIME);
+        assert_eq!(s.battery.as_ref().unwrap().percent, Some(70));
+        assert_eq!(s.battery.as_ref().unwrap().charging, Some(true));
+        assert!(s.battery.as_ref().unwrap().approximate);
+        let report = diagnostic_report();
+        assert!(report.contains("airpods_ble"));
+        assert!(report.contains("case=90;charging=false"));
+        assert!(!report.contains(address));
+
+        // 过期或无广播时回退 Windows 电量，并在扫描失败时清空监听。
+        let (root_node, aap_node) = make_nodes();
+        let scan_win = group_pnp_nodes(vec![root_node, aap_node, service("airpods", 65, None)]);
+        let fallback = poll_with_all_protocols(Ok(vec![]), Ok(scan_win), |_, _| Some(true),
+            |_| HashMap::new(), |_| HashMap::new(), |requests| {
+                HashMap::from([(requests[0].address, airpods::Outcome {
+                    sample: Some(airpods::sample_for_test(now - airpods::SAMPLE_LIFETIME - Duration::from_secs(1))),
+                    status: "sample" })])
+            }).unwrap();
+        assert_eq!(fallback.snapshots[0].target.battery_source, BatterySource::Windows);
+        assert_eq!(fallback.snapshots[0].battery.as_ref().unwrap().percent, Some(65));
+
+        let mut cleared = false;
+        assert!(poll_with_all_protocols(Ok(vec![]), Err("scan failed".into()), |_, _| None,
+            |_| HashMap::new(), |_| HashMap::new(), |requests| {
+                assert!(requests.is_empty()); cleared = true; HashMap::new()
+            }).is_err());
+        assert!(cleared);
     }
 
     #[test]

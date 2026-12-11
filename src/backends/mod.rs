@@ -1,5 +1,6 @@
 //! 品牌适配层。未知能力保留为空，不能从设备类型推断写入协议。
 pub mod logitech;
+pub mod airpods;
 pub mod apple_trackpad;
 pub mod barracuda_x;
 pub mod logitech_headset;
@@ -453,6 +454,7 @@ pub enum BatterySource {
     Windows,
     SonyMdr,
     Soundcore,
+    AirPods,
 }
 
 impl Target {
@@ -460,6 +462,7 @@ impl Target {
         match (self.backend, self.battery_source) {
             (BackendId::Bluetooth, BatterySource::SonyMdr) => sony_mdr::SAMPLE_LIFETIME,
             (BackendId::Bluetooth, BatterySource::Soundcore) => soundcore::SAMPLE_LIFETIME,
+            (BackendId::Bluetooth, BatterySource::AirPods) => airpods::SAMPLE_LIFETIME,
             _ => self.backend.sample_lifetime(),
         }
     }

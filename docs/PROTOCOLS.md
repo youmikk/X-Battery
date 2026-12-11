@@ -2,6 +2,14 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
+## 未发布：AirPods BLE 电量、雷柏 `24AE:1205` 与黑吉蛇 S1-V2 配置读取
+
+- **AirPods / Beats 被动 BLE 电量（#72）**：协议事实依据 [BatteryHub `28657dda1e152dc5f9390a00f3b9c127ed9c604c`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/28657dda1e152dc5f9390a00f3b9c127ed9c604c) 的 `src/drivers/airpods.rs`、`src/ble.rs`（GPL-3.0-or-later）与 AirPodsDesktop `AppleCP.h`（MIT），按本项目生命周期独立实现。仅在系统已独立确认存在在线 Apple 音频设备（`VID&0001004C` 且 `PID 0x20xx`、存在 Apple AAP 服务 `74EC2172-0BAD-4D01-8F77-997B2BE0722A` 或名称为 AirPods/Beats，且排除非音频 CoD 与非 `0x20xx` Apple 外设）时启动 Windows WinRT 被动 `BluetoothLEAdvertisementWatcher`；无在线设备或扫描失败时立即停止并清空缓存。不发包、不安装内核驱动。
+  - 仅解析 Apple 厂商数据 `0x004C` 中的 Continuity TLV `0x07`（长度 `0x19`、头 `07 19 01`、小端型号 `0x20xx`）；单电池型号（AirPods Max 及 Beats 头戴/颈挂）读主电量，双耳型号按 `byte5 bit5` 区分广播侧，合并 60 秒窗口内、RSSI ≥ -90 dBm 且距最强信号 15 dBm 以内的左耳/右耳/充电盒读数；缓存限 64 个地址、10 分钟过期。
+  - 十档电量标为近似百分比（`≈`），主卡片取较弱有效侧并保留其真实观测时间，300 秒后过期且不因在线确认续期，过期或无广播时回退 Windows 电量或保留音量入口；左右耳与充电盒详情进入匿名蓝牙诊断 `airpods_ble`。同机同时连接两台同 PID（或含未知 PID）Apple 音频设备时拒绝猜测归属（`ambiguous_pair`）。
+- **雷柏 VT9 Pro 4K（#50）**：依据 BatteryHub 同一固定提交 `28657dda1e152dc5f9390a00f3b9c127ed9c604c` 的 `src/drivers/rapoo.rs` 与 #50 实机 HID 清单，接入 `24AE:1205 / FF00:0002 / 7/7/0` 被动 Input `BB`（`BB B0`）监听，零写入；同设备 `10/10/0` 等其余集合不接触。
+- **黑吉蛇 S1-V2 只读 DPI 与回报率（#78）**：依据官方网页驱动 [hjsdzhi.yjx2012.com](https://hjsdzhi.yjx2012.com/?productName=S1-V2) 脚本 `page-26c13b99c2ecfe8e.js` 的 `getMouseConfigInfo()`，在同一次 60 秒限频读取内且电量读取成功后发送 `F0 0E 01 00 2E`（补零至 64 字节）。按描述符校验输入报告 ID 后，载荷需以 `0E` 开头、byte10 档数 1–6、byte11 当前档 1–档数、byte12 起每两字节小端无符号 DPI（50–30000）；byte9 仅将 1/2/3/4 解释为 125/250/500/1000 Hz。仅只读展示，不开放配置写入；配置查询无回复时保留有效电量。
+
 ## 1.5.22：Liberty 4 NC 蓝牙电量
 
 协议参考：[OpenSCQ30 `282fc22521a97f78f12f15e9a403dc27e09214c0`](https://github.com/Oppzippy/OpenSCQ30/tree/282fc22521a97f78f12f15e9a403dc27e09214c0)，`lib/src/devices/soundcore/a3947.rs`、`a3947/packets/state_update.rs` 和公共电量结构；Windows 传输与服务族参考 [BatteryHub `e429c70fbb457fae3e95b46f07aaf370cd1e4f97`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/e429c70fbb457fae3e95b46f07aaf370cd1e4f97) 的 `soundcore.rs`、`bt_link.rs`。两者为 GPL-3.0 系列，协议和生命周期使用本项目 Rust 实现；未引入上游运行时或设置写入。

@@ -74,15 +74,25 @@ fn request(backend: BackendId) -> Vec<u8> {
     packet
 }
 
+fn hjs_config_request() -> Vec<u8> {
+    let mut packet = vec![0; usize::from(length(BackendId::HjsS1V2))];
+    packet[..5].copy_from_slice(&[0xf0, 0x0e, 1, 0, 0x2e]);
+    packet
+}
+
+fn payload(frame: &[u8], backend: BackendId, input_report: u8) -> Option<&[u8]> {
+    let body = if input_report == 0 { frame } else {
+        let (&id, body) = frame.split_first()?;
+        if id != input_report { return None; }
+        body
+    };
+    (body.len() == usize::from(length(backend)) - 1).then_some(body)
+}
+
 // The transport strips only Report 0. Numbered reports retain their ID, which
 // must match the descriptor-proven input ID before interpreting the payload.
 fn battery(frame: &[u8], backend: BackendId, input_report: u8) -> Option<Battery> {
-    let payload = if input_report == 0 { frame } else {
-        let (&id, payload) = frame.split_first()?;
-        if id != input_report { return None; }
-        payload
-    };
-    if payload.len() != usize::from(length(backend)) - 1 { return None; }
+    let payload = payload(frame, backend, input_report)?;
     let (percent, charging) = match backend {
         BackendId::AtkHfd if payload.starts_with(&[2, 0x96, 0x24])
             && (1..=100).contains(&payload[3]) => (payload[3], Some(payload[4] != 0)),
@@ -96,6 +106,42 @@ fn battery(frame: &[u8], backend: BackendId, input_report: u8) -> Option<Battery
     };
     Some(Battery { percent: Some(percent), charging, estimated_percent: None,
         voltage_mv: None, approximate: false, level: None })
+}
+
+// 依据黑吉蛇官方网页驱动 getMouseConfigInfo (0xF0 0x0E 0x01 0x00 0x2E) 的只读配置回包。
+fn hjs_config(frame: &[u8], input_report: u8) -> Option<(Dpi, crate::device::PollingRate)> {
+    let payload = payload(frame, BackendId::HjsS1V2, input_report)?;
+    if payload[0] != 0x0e { return None; }
+    let count = payload[10];
+    let active_one_based = payload[11];
+    if !(1..=6).contains(&count) || !(1..=count).contains(&active_one_based) { return None; }
+    let mut stages = Vec::with_capacity(usize::from(count));
+    for index in 0..count {
+        let base = 12 + usize::from(index) * 2;
+        let value = u16::from_le_bytes([payload[base], payload[base + 1]]);
+        if !(50..=30_000).contains(&value) { return None; }
+        stages.push(crate::device::DpiStage { index, value });
+    }
+    let active = active_one_based - 1;
+    let current = stages.get(usize::from(active)).map(|stage| stage.value);
+    let dpi = Dpi {
+        current,
+        stages,
+        active_stage: Some(active),
+        ..Dpi::default()
+    };
+    let rate_hz = match payload[9] {
+        1 => Some(125),
+        2 => Some(250),
+        3 => Some(500),
+        4 => Some(1000),
+        _ => None,
+    };
+    let polling_rate = crate::device::PollingRate {
+        current: rate_hz,
+        ..Default::default()
+    };
+    Some((dpi, polling_rate))
 }
 
 type CacheKey = (BackendId, String, String);
@@ -161,7 +207,7 @@ fn read(api: &HidApi, t: &Target, backend: BackendId) -> Result<Snapshot, String
     }
     let result = (|| {
         let mut device = HidDevice::open(current)?;
-        read_with(t, backend, input_report, |packet| {
+        let mut snapshot = read_with(t, backend, input_report, |packet| {
             let started = Instant::now();
             let reply = device.transact_with_input_report(packet, input_report, 600,
                 |r| battery(r, backend, input_report).is_some());
@@ -169,7 +215,21 @@ fn read(api: &HidApi, t: &Target, backend: BackendId) -> Result<Snapshot, String
                 packet[1], packet.len(), reply.as_ref().map_or(0, Vec::len), started,
                 if reply.is_some() { trace::Outcome::Ok } else { trace::Outcome::NoReply });
             reply
-        })
+        })?;
+        if backend == BackendId::HjsS1V2 {
+            let packet = hjs_config_request();
+            let started = Instant::now();
+            let reply = device.transact_with_input_report(&packet, input_report, 600,
+                |r| hjs_config(r, input_report).is_some());
+            trace::record(current, backend, "query-config", u16::from(report(backend)),
+                packet[1], packet.len(), reply.as_ref().map_or(0, Vec::len), started,
+                if reply.is_some() { trace::Outcome::Ok } else { trace::Outcome::NoReply });
+            if let Some((dpi, polling_rate)) = reply.as_deref().and_then(|r| hjs_config(r, input_report)) {
+                snapshot.dpi = dpi;
+                snapshot.polling_rate = polling_rate;
+            }
+        }
+        Ok(snapshot)
     })();
     cache().lock().unwrap_or_else(|p| p.into_inner()).finish(key, result.is_ok(), Instant::now());
     result
@@ -285,6 +345,52 @@ mod tests {
             let b = battery(&frame, BackendId::HjsS1V2, 0xf0).unwrap();
             assert_eq!((b.percent, b.charging), (Some(83), None));
         }
+    }
+    #[test]
+    fn hjs_config_reads_dpi_stages_and_polling_rate_read_only() {
+        let req = hjs_config_request();
+        assert_eq!(req.len(), 64);
+        assert_eq!(&req[..5], &[0xf0, 0x0e, 1, 0, 0x2e]);
+        assert!(req[5..].iter().all(|b| *b == 0));
+
+        let mut frame = vec![0; 64];
+        frame[0] = 0xf0;
+        frame[1] = 0x0e;
+        frame[10] = 4; // report_rate = 1000 Hz (4 -> index 3)
+        frame[11] = 4; // dpi_count = 4
+        frame[12] = 2; // active stage 2 (0-based index 1)
+        for (idx, dpi) in [800u16, 1600, 3200, 6400].into_iter().enumerate() {
+            let [lo, hi] = dpi.to_le_bytes();
+            frame[13 + idx * 2] = lo;
+            frame[14 + idx * 2] = hi;
+        }
+        let (dpi, rate) = hjs_config(&frame, 0xf0).unwrap();
+        assert_eq!(dpi.current, Some(1600));
+        assert_eq!(dpi.active_stage, Some(1));
+        assert_eq!(dpi.stages.len(), 4);
+        assert_eq!(dpi.stages[0], crate::device::DpiStage { index: 0, value: 800 });
+        assert_eq!(dpi.stages[3], crate::device::DpiStage { index: 3, value: 6400 });
+        assert!(!dpi.writable && !dpi.stage_writable && !dpi.stage_editable);
+        assert_eq!(rate.current, Some(1000));
+        assert!(!rate.writable);
+
+        // 未知回报率值仍保留有效 DPI，不伪造回报率。
+        let mut unknown_rate = frame.clone();
+        unknown_rate[10] = 9;
+        let (dpi2, rate2) = hjs_config(&unknown_rate, 0xf0).unwrap();
+        assert_eq!(dpi2.current, Some(1600));
+        assert_eq!(rate2.current, None);
+
+        // 拒绝错误报告 ID、请求回显、非法档数、越界当前档和非法 DPI。
+        let mut bad_id = frame.clone(); bad_id[0] = 0xf1;
+        assert!(hjs_config(&bad_id, 0xf0).is_none());
+        assert!(hjs_config(&req, 0xf0).is_none());
+        let mut bad_count = frame.clone(); bad_count[11] = 7;
+        assert!(hjs_config(&bad_count, 0xf0).is_none());
+        let mut bad_active = frame.clone(); bad_active[12] = 5;
+        assert!(hjs_config(&bad_active, 0xf0).is_none());
+        let mut bad_dpi = frame.clone(); bad_dpi[13] = 0; bad_dpi[14] = 0;
+        assert!(hjs_config(&bad_dpi, 0xf0).is_none());
     }
     #[test]
     fn query_backoff_does_not_refresh_cached_levels_and_unplug_resets_it() {

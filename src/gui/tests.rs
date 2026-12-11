@@ -1216,6 +1216,29 @@ use super::store_updates::StorePreparation;
     }
 
     #[test]
+    fn airpods_cached_samples_expire_and_switch_to_windows_without_duplicate_cards() {
+        use crate::backends::BatterySource;
+        let now = std::time::Instant::now();
+        let mut shared = Shared::new(Settings::default());
+        let mut sample = snapshot(BackendId::Bluetooth, "airpods-headset", 70);
+        sample.target.battery_source = BatterySource::AirPods;
+        sample.battery_at = Some(now);
+        sample.battery.as_mut().unwrap().approximate = true;
+        merge_additional_at(&mut shared, BackendId::Bluetooth, vec![sample.clone()].into(), now);
+        merge_additional_at(&mut shared, BackendId::Bluetooth, vec![sample.clone()].into(), now + Duration::from_secs(200));
+        assert_eq!(shared.devices["airpods-headset"].basic_status.as_ref().unwrap().confirmed_at, None);
+        shared.expire_readings_at(now + crate::backends::airpods::SAMPLE_LIFETIME);
+        assert_eq!(shared.devices["airpods-headset"].reading.percent(), None);
+        sample.target.battery_source = BatterySource::Windows;
+        sample.battery_at = Some(now - Duration::from_secs(10));
+        sample.battery.as_mut().unwrap().percent = Some(65);
+        sample.battery.as_mut().unwrap().approximate = false;
+        merge_additional_at(&mut shared, BackendId::Bluetooth, vec![sample].into(), now + Duration::from_secs(320));
+        assert_eq!(shared.devices.len(), 1);
+        assert_eq!(shared.devices["airpods-headset"].reading.percent(), Some(65));
+    }
+
+    #[test]
     fn soundcore_cached_samples_expire_and_switch_to_windows_without_duplicate_cards() {
         use crate::backends::BatterySource;
         let now = std::time::Instant::now();

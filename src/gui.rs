@@ -970,7 +970,9 @@ fn merge_additional_update(shared: &mut Shared, backend: crate::backends::Backen
             now, snapshot.target.sample_lifetime());
         if backend == crate::backends::BackendId::Bluetooth && snapshot.connected
             && !matches!(snapshot.target.battery_source,
-                crate::backends::BatterySource::SonyMdr | crate::backends::BatterySource::Soundcore) {
+                crate::backends::BatterySource::SonyMdr
+                    | crate::backends::BatterySource::Soundcore
+                    | crate::backends::BatterySource::AirPods) {
             status.confirm_cached(now, snapshot.battery.as_ref());
         }
         if snapshot.battery_unavailable { status.clear_battery(); }

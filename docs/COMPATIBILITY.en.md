@@ -2,6 +2,13 @@
 
 [简体中文](COMPATIBILITY.md)
 
+## Unreleased: issue and PR updates
+
+- **PR #73 (ATK F1 ULTRA MAX 2.0):** Adds CID/MID `1/12` name and merges wired (`373B:11ED`) and 8K Nano receiver (`373B:11FE`) endpoints into one card with history migration when unambiguous and serials match. Verified on hardware by the contributor.
+- **#72 (Apple AirPods / Beats):** Adds passive BLE proximity-pairing battery readout (approximate 10% steps and charging, with side/case details in anonymous diagnostics). Runs only while an Apple audio device is confirmed connected; zero transmissions and no kernel driver. Hardware verification pending.
+- **#50 (Rapoo VT9 Pro 4K / HSDM `24AE:1205`):** Adds passive read-only `FF00:0002 / 7/7/0` Input `BB` battery listening. Hardware confirmation pending.
+- **#78 (HJS S1-V2 `A8A5:2255`):** Adds read-only `F0 0E` DPI stage, active stage and polling-rate readout based on the official web driver. Writes remain disabled and charging stays unknown. Hardware confirmation pending.
+
 ## 1.5.22: issue and PR fixes
 
 Soundcore Liberty 4 NC (A3947, #63) now has a dedicated battery-only RFCOMM state query. Left/right five-step levels are approximate percentages, with per-ear charging and the known-layout case in anonymous diagnostics. Windows fallback and audio controls remain available. Upstream capture replay and lifecycle regressions pass; feedback-device hardware verification is pending. Font and service-mode requests remain unimplemented.
