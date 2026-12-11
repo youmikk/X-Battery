@@ -375,6 +375,87 @@ use super::actions::apply_edit;
     }
 
     #[test]
+    fn no_battery_taskbar_prompt_and_global_hide_filter_dash_devices_only() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let with_battery = crate::device::DeviceReading {
+            key: "0123456789abcdef".into(),
+            name: "Wireless Mouse".into(),
+            family: crate::device::DeviceFamily::Mouse,
+            battery: Some(crate::device::Battery {
+                percent: Some(80),
+                estimated_percent: None,
+                charging: Some(false),
+                voltage_mv: None,
+                approximate: false,
+                level: None,
+            }),
+            connected: true,
+            quality: crate::device::ReadingQuality::Live,
+        };
+        let wired_gamepad = crate::device::DeviceReading {
+            key: "fedcba9876543210".into(),
+            name: "Wired Gamepad".into(),
+            family: crate::device::DeviceFamily::Gamepad,
+            battery: None,
+            connected: true,
+            quality: crate::device::ReadingQuality::Unknown,
+        };
+        let discovering = crate::device::DeviceReading {
+            key: "aaaaaaaaaaaaaaaa".into(),
+            name: "Probing Keyboard".into(),
+            family: crate::device::DeviceFamily::Keyboard,
+            battery: None,
+            connected: true,
+            quality: crate::device::ReadingQuality::Discovering,
+        };
+
+        let mut cfg = Settings::default();
+        assert!(!taskbar_shows_dash(&with_battery, &cfg));
+        assert!(taskbar_shows_dash(&wired_gamepad, &cfg));
+        assert!(!taskbar_shows_dash(&discovering, &cfg));
+
+        let readings = vec![with_battery.clone(), wired_gamepad.clone(), discovering.clone()];
+        let strip_default = taskbar_strip_content(&readings, &cfg).unwrap();
+        assert_eq!(strip_default.items.len(), 2);
+
+        // 开启全局隐藏无电量设备后，任务栏只保留有电量设备，引导条件自动消失。
+        cfg.taskbar_hide_no_battery = true;
+        assert!(!taskbar_shows_dash(&wired_gamepad, &cfg));
+        let strip_filtered = taskbar_strip_content(&readings, &cfg).unwrap();
+        assert_eq!(strip_filtered.items.len(), 1);
+        assert_eq!(strip_filtered.items[0].level.map(|p| p.value), Some(80));
+
+        // 首页一键隐藏动作只关闭无电量设备的任务栏显示，不影响有电量设备。
+        let fixture = Fixture::new();
+        {
+            let mut s = lock_shared(&fixture.shared);
+            s.readings = readings.clone();
+            s.cfg.taskbar_widget_enabled = true;
+            s.cfg.taskbar_hide_no_battery = false;
+        }
+        let saved = std::cell::RefCell::new(Vec::<Settings>::new());
+        let save = |c: &Settings| {
+            saved.borrow_mut().push(c.clone());
+            Ok(())
+        };
+        handle_act(Act::HideNoBatteryFromTaskbar, &fixture.env(&save));
+        {
+            let s = lock_shared(&fixture.shared);
+            assert!(s.cfg.device_in_taskbar(&with_battery.key));
+            assert!(!s.cfg.device_in_taskbar(&wired_gamepad.key));
+            assert!(s.cfg.device_in_taskbar(&discovering.key));
+            assert!(!taskbar_shows_dash(&wired_gamepad, &s.cfg));
+        }
+        assert!(fixture.status().starts_with('✔'));
+
+        handle_act(Act::DismissNoBatteryTaskbarPrompt, &fixture.env(&save));
+        assert!(lock_shared(&fixture.shared).cfg.no_battery_taskbar_prompt_dismissed);
+
+        handle_act(Act::Toggle(Pref::TaskbarHideNoBattery), &fixture.env(&save));
+        assert!(lock_shared(&fixture.shared).cfg.taskbar_hide_no_battery);
+    }
+
+    #[test]
     fn remembering_close_mode_must_save_before_hiding_or_quitting() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         use crate::ui::widget::CloseChoice;

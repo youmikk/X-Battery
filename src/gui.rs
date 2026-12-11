@@ -501,7 +501,7 @@ fn record_reading_diagnostic(surface: crate::diagnostics::readings::Surface,
     crate::diagnostics::readings::observe(surface, reading, matching.and_then(|record| record.battery_at),
         interface.map(|interface| interface.path.as_str()), lifetime,
         enabled && if surface == crate::diagnostics::readings::Surface::Taskbar {
-            cfg.device_in_taskbar(&reading.key) && reading.connected && !reading.is_discovering()
+            device_shown_in_taskbar_strip(reading, cfg)
         } else { reading.display_percent().is_some() || reading.coarse_level().is_some() }, now);
 }
 
@@ -1485,16 +1485,35 @@ fn popup_estimates(shared: &Shared) -> BTreeMap<String, crate::history::Estimate
         .collect()
 }
 
+/// 该设备当前是否实际渲染在任务栏电量条中。
+pub(crate) fn device_shown_in_taskbar_strip(
+    reading: &crate::device::DeviceReading,
+    cfg: &Settings,
+) -> bool {
+    cfg.device_in_taskbar(&reading.key)
+        && reading.connected
+        && !reading.is_discovering()
+        && (!cfg.taskbar_hide_no_battery || reading.display_percent().is_some() || reading.is_charging())
+}
+
+/// 该设备当前是否正以无电量占位符「—」显示在任务栏中（用于引导用户隐藏无电池/读不到电量的设备）。
+pub(crate) fn taskbar_shows_dash(
+    reading: &crate::device::DeviceReading,
+    cfg: &Settings,
+) -> bool {
+    cfg.taskbar_widget_enabled
+        && device_shown_in_taskbar_strip(reading, cfg)
+        && reading.display_percent().is_none()
+        && !reading.is_charging()
+}
+
 fn taskbar_strip_content(
     readings: &[crate::device::DeviceReading],
     cfg: &Settings,
 ) -> Option<crate::taskbar_widget::StripContent> {
     let items = readings
         .iter()
-        .filter(|reading| {
-            cfg.device_in_taskbar(&reading.key)
-                && reading.connected && !reading.is_discovering()
-        })
+        .filter(|reading| device_shown_in_taskbar_strip(reading, cfg))
         .map(|reading| crate::taskbar_widget::StripItem {
             level: reading.display_percent(),
             charging: reading.is_charging(),

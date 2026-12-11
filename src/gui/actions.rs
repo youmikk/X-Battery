@@ -621,6 +621,40 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
             let _ = env.set_cfg(|c| c.autostart_prompt_dismissed = true);
             env.canvas.repaint_now();
         }
+        Act::HideNoBatteryFromTaskbar => {
+            let keys: Vec<String> = {
+                let s = lock_shared(env.shared);
+                s.readings
+                    .iter()
+                    .filter(|r| crate::gui::taskbar_shows_dash(r, &s.cfg))
+                    .map(|r| r.key.clone())
+                    .collect()
+            };
+            if keys.is_empty() {
+                env.canvas.repaint_now();
+                return;
+            }
+            if env
+                .set_cfg(|c| {
+                    for key in &keys {
+                        c.set_device_in_taskbar(key, false);
+                    }
+                })
+                .is_err()
+            {
+                return;
+            }
+            env.say(crate::ui::feedback::text(
+                "✔ 已关闭无电量设备的任务栏显示，随时可在设备详情恢复",
+                "✔ Hidden no-battery devices from the taskbar; re-enable anytime in device details",
+            ));
+        }
+        Act::DismissNoBatteryTaskbarPrompt => {
+            if env.set_cfg(|c| c.no_battery_taskbar_prompt_dismissed = true).is_err() {
+                return;
+            }
+            env.canvas.repaint_now();
+        }
         Act::ToggleOnboardingAutoStart => {
             env.canvas.with_ui_mut(|u| u.onboarding.autostart = !u.onboarding.autostart);
             env.canvas.repaint_now();
@@ -1270,6 +1304,21 @@ pub(super) fn toggle_pref(env: &UiEnv, p: Pref) {
                     crate::tr!("关闭")
                 }
             ));
+        }
+        Pref::TaskbarHideNoBattery => {
+            let on = !env.cfg().taskbar_hide_no_battery;
+            if env.set_cfg(|c| c.taskbar_hide_no_battery = on).is_err() { return; }
+            env.say(if on {
+                crate::ui::feedback::text(
+                    "✔ 任务栏已开启自动隐藏无电量设备",
+                    "✔ Taskbar now hides devices without battery readings",
+                )
+            } else {
+                crate::ui::feedback::text(
+                    "✔ 任务栏已关闭自动隐藏无电量设备",
+                    "✔ Taskbar now shows devices without battery readings",
+                )
+            });
         }
         Pref::LowBatteryNotify => {
             if !(env.notifications_supported)() {

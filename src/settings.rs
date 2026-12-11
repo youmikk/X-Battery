@@ -126,6 +126,10 @@ pub struct Settings {
     pub taskbar_widget_position: TaskbarPosition,
     /// 任务栏电量条显示的显示器目标：默认主显示器，可选指定副显示器或全部显示器。
     pub taskbar_widget_monitor: TaskbarMonitor,
+    /// 任务栏电量条是否自动隐藏没有电池或暂未读到电量的设备（不再显示「—」）。
+    pub taskbar_hide_no_battery: bool,
+    /// 是否已关闭首页「任务栏中存在无电量设备」引导提示。
+    pub no_battery_taskbar_prompt_dismissed: bool,
     /// MSIX 版是否启用 Windows 低电量通知。绿色版不显示也不调用。
     pub notify_low_battery: bool,
     /// 低电量提醒与任务栏标红阈值（%），默认 20，范围 5–50。
@@ -174,6 +178,8 @@ impl Default for Settings {
             taskbar_widget_enabled: true,
             taskbar_widget_position: TaskbarPosition::Right,
             taskbar_widget_monitor: TaskbarMonitor::Primary,
+            taskbar_hide_no_battery: false,
+            no_battery_taskbar_prompt_dismissed: false,
             notify_low_battery: true,
             low_battery_threshold: DEFAULT_LOW_BATTERY_THRESHOLD,
             notify_full_battery: false,
@@ -286,6 +292,18 @@ impl Settings {
                     Some(monitor) => s.taskbar_widget_monitor = monitor,
                     None => warnings.push(format!(
                         "taskbar_widget_monitor={v} 不是有效显示器目标，已忽略"
+                    )),
+                },
+                "taskbar_hide_no_battery" => match parse_bool(v) {
+                    Some(b) => s.taskbar_hide_no_battery = b,
+                    None => warnings.push(format!(
+                        "taskbar_hide_no_battery={v} 不是布尔值（true/false），已忽略"
+                    )),
+                },
+                "no_battery_taskbar_prompt_dismissed" => match parse_bool(v) {
+                    Some(b) => s.no_battery_taskbar_prompt_dismissed = b,
+                    None => warnings.push(format!(
+                        "no_battery_taskbar_prompt_dismissed={v} 不是布尔值（true/false），已忽略"
                     )),
                 },
                 "notify_low_battery" => match parse_bool(v) {
@@ -463,8 +481,18 @@ impl Settings {
         ));
         s.push_str("# 任务栏电量条显示的显示器（primary=仅主屏，all=全部显示器，或 \\\\.\\DISPLAY2 等指定设备名）。\n");
         s.push_str(&format!(
-            "taskbar_widget_monitor={}\n\n",
+            "taskbar_widget_monitor={}\n",
             self.taskbar_widget_monitor.as_str()
+        ));
+        s.push_str("# 任务栏电量条是否自动隐藏无电量或暂未读到电量的设备（true/false，默认 false）。\n");
+        s.push_str(&format!(
+            "taskbar_hide_no_battery={}\n",
+            self.taskbar_hide_no_battery
+        ));
+        s.push_str("# 是否已关闭首页无电量设备任务栏隐藏引导提示（true/false）。\n");
+        s.push_str(&format!(
+            "no_battery_taskbar_prompt_dismissed={}\n\n",
+            self.no_battery_taskbar_prompt_dismissed
         ));
         s.push_str("# Microsoft Store 版本是否启用 Windows 低电量通知（true/false）。\n");
         s.push_str(&format!(
@@ -1039,5 +1067,25 @@ mod preset_tests {
         let (fallback, warnings) = Settings::parse_collect("ui_scale=175\n");
         assert_eq!(fallback.ui_scale, DEFAULT_UI_SCALE);
         assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn taskbar_hide_no_battery_and_prompt_dismissed_roundtrip() {
+        let cfg = Settings {
+            taskbar_hide_no_battery: true,
+            no_battery_taskbar_prompt_dismissed: true,
+            ..Default::default()
+        };
+        let (loaded, warnings) = Settings::parse_collect(&cfg.to_text());
+        assert!(warnings.is_empty());
+        assert!(loaded.taskbar_hide_no_battery);
+        assert!(loaded.no_battery_taskbar_prompt_dismissed);
+
+        let (bad, warnings) = Settings::parse_collect(
+            "taskbar_hide_no_battery=maybe\nno_battery_taskbar_prompt_dismissed=2\n",
+        );
+        assert!(!bad.taskbar_hide_no_battery);
+        assert!(!bad.no_battery_taskbar_prompt_dismissed);
+        assert_eq!(warnings.len(), 2);
     }
 }

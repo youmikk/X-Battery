@@ -166,6 +166,7 @@ fn hover_same(a: Option<Act>, b: Option<Act>) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pref {
     TaskbarWidget,
+    TaskbarHideNoBattery,
     LowBatteryNotify,
     FullBatteryNotify,
     AutoCheckUpdates,
@@ -254,6 +255,10 @@ pub enum Act {
     EnableAutoStartPrompt,
     /// 首页引导条：暂不开启（以后不再提示）。
     DismissAutoStartPrompt,
+    /// 首页引导条：一键将当前无电量/读不到电量的设备从任务栏隐藏。
+    HideNoBatteryFromTaskbar,
+    /// 首页引导条：不再提示隐藏无电量设备。
+    DismissNoBatteryTaskbarPrompt,
     /// 首次安装快速上手弹窗交互。
     ToggleOnboardingAutoStart,
     ToggleOnboardingMinimize,
@@ -1363,7 +1368,7 @@ mod drag_tests {
     #[test]
     fn update_and_review_actions_work_without_a_device() {
         for action in [Act::CheckUpdate, Act::UpdateNow, Act::RestartUpdatedApp,
-            Act::CloseUpdateDialog, Act::CancelUpdate, Act::DismissUpdate, Act::EnableAutoStartPrompt, Act::DismissAutoStartPrompt, Act::ToggleOnboardingAutoStart, Act::ToggleOnboardingMinimize, Act::ToggleOnboardingTaskbar, Act::SelectOnboardingTaskbarPos(crate::settings::TaskbarPosition::Right), Act::SelectOnboardingTrayStyle(crate::settings::TrayIconStyle::AppIcon), Act::SetTrayIconStyle(crate::settings::TrayIconStyle::AppIcon), Act::ApplyOnboarding, Act::SkipOnboarding, Act::ExitToStoreUpdate, Act::ReviewStore] {
+            Act::CloseUpdateDialog, Act::CancelUpdate, Act::DismissUpdate, Act::EnableAutoStartPrompt, Act::DismissAutoStartPrompt, Act::HideNoBatteryFromTaskbar, Act::DismissNoBatteryTaskbarPrompt, Act::ToggleOnboardingAutoStart, Act::ToggleOnboardingMinimize, Act::ToggleOnboardingTaskbar, Act::SelectOnboardingTaskbarPos(crate::settings::TaskbarPosition::Right), Act::SelectOnboardingTrayStyle(crate::settings::TrayIconStyle::AppIcon), Act::SetTrayIconStyle(crate::settings::TrayIconStyle::AppIcon), Act::ApplyOnboarding, Act::SkipOnboarding, Act::ExitToStoreUpdate, Act::ReviewStore] {
             assert!(!action.needs_device());
         }
     }

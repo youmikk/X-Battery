@@ -289,6 +289,133 @@ fn autostart_prompt_card(p: &mut Painter, ui: &mut Ui, area: R) -> f32 {
     card_h
 }
 
+/// 首页引导条：检测到已连接但无电量（任务栏显示为「—」）的设备时，引导用户一键关闭任务栏显示。
+fn no_battery_taskbar_prompt_card(
+    p: &mut Painter,
+    ui: &mut Ui,
+    d: &Data,
+    dash_devices: &[&crate::device::DeviceReading],
+    area: R,
+) -> f32 {
+    let t = p.t;
+    let title = crate::ui::feedback::text(
+        "任务栏中存在无电量设备（显示为「—」）",
+        "Devices without battery show \"—\" on the taskbar",
+    );
+    let first_name = dash_devices
+        .first()
+        .map(|dev| d.cfg.device_name(dev))
+        .unwrap_or("");
+    let desc = if dash_devices.len() == 1 {
+        if crate::i18n::english() {
+            format!("\"{first_name}\" has no battery reading (battery-less or unsupported). Hide it from the taskbar, or restore anytime in device details.")
+        } else {
+            format!("「{first_name}」未读到电量（可能无电池或暂不支持），可关闭其任务栏显示，随时在设备详情恢复。")
+        }
+    } else if crate::i18n::english() {
+        format!("\"{first_name}\" and {} other devices have no battery reading. Hide them from the taskbar, or restore anytime in device details.", dash_devices.len() - 1)
+    } else {
+        format!("「{first_name}」等 {} 台设备未读到电量，可一键关闭它们的任务栏显示，随时在设备详情恢复。", dash_devices.len())
+    };
+    let hide_label = crate::ui::feedback::text("关闭任务栏显示", "Hide from taskbar");
+    let dismiss_label = crate::ui::feedback::text("不再提示", "Keep showing");
+
+    let hide_w = (p.measure(hide_label, 12.5, true).0 + 28.0).max(108.0);
+    let dismiss_w = (p.measure(dismiss_label, 12.5, false).0 + 24.0).max(76.0);
+    let btns_w = hide_w + dismiss_w + 10.0;
+    let inline = area.w - 36.0 - btns_w >= 260.0;
+
+    let card_h = if inline { 68.0 } else { 114.0 };
+    let card = R::new(area.x, area.y, area.w, card_h);
+    p.card(card, 12.0, t.card, t.border);
+
+    if inline {
+        let text_w = (card.w - 36.0 - btns_w - 16.0).max(120.0);
+        p.text(
+            title,
+            R::new(card.x + 18.0, card.y + 13.0, text_w, 22.0),
+            13.5,
+            true,
+            t.text,
+            Align::Left,
+        );
+        p.text(
+            &desc,
+            R::new(card.x + 18.0, card.y + 37.0, text_w, 18.0),
+            12.0,
+            false,
+            t.text2,
+            Align::Left,
+        );
+        let btn_y = card.y + (card_h - 32.0) * 0.5;
+        let hide_r = R::new(card.right() - 18.0 - hide_w, btn_y, hide_w, 32.0);
+        let dismiss_r = R::new(hide_r.x - 10.0 - dismiss_w, btn_y, dismiss_w, 32.0);
+        button(p, ui, dismiss_r, dismiss_label, false, Act::DismissNoBatteryTaskbarPrompt);
+        button(p, ui, hide_r, hide_label, true, Act::HideNoBatteryFromTaskbar);
+    } else {
+        let text_w = (card.w - 36.0).max(120.0);
+        p.text(
+            title,
+            R::new(card.x + 18.0, card.y + 13.0, text_w, 22.0),
+            13.5,
+            true,
+            t.text,
+            Align::Left,
+        );
+        p.text_wrap(
+            &desc,
+            R::new(card.x + 18.0, card.y + 37.0, text_w, 34.0),
+            12.0,
+            t.text2,
+        );
+        let btn_y = card.bottom() - 42.0;
+        let hide_r = R::new(card.x + 18.0, btn_y, hide_w, 30.0);
+        let dismiss_r = R::new(hide_r.right() + 10.0, btn_y, dismiss_w, 30.0);
+        button(p, ui, hide_r, hide_label, true, Act::HideNoBatteryFromTaskbar);
+        button(p, ui, dismiss_r, dismiss_label, false, Act::DismissNoBatteryTaskbarPrompt);
+    }
+    card_h
+}
+
+/// 设备详情页快捷引导：当前设备未读到电量且仍在任务栏显示为「—」时，提供一键隐藏按钮。
+fn detail_no_battery_taskbar_hint(p: &mut Painter, ui: &mut Ui, c: &mut Cursor) {
+    let t = p.t;
+    c.y += 14.0;
+    let btn_label = crate::ui::feedback::text("关闭任务栏显示", "Hide from taskbar");
+    let btn_w = (p.measure(btn_label, 12.5, true).0 + 26.0).max(116.0);
+    let inline = c.w - 36.0 - btn_w >= 220.0;
+    let card_h = if inline { 54.0 } else { 94.0 };
+    let card = c.card(p, card_h);
+    let msg = crate::ui::feedback::text(
+        "此设备未读到电量（可能无内置电池或暂不支持），任务栏正显示为「—」。",
+        "No battery reading for this device (battery-less or unsupported); it currently shows \"—\" on the taskbar.",
+    );
+    if inline {
+        let text_w = (card.w - 36.0 - btn_w - 14.0).max(120.0);
+        p.text(
+            msg,
+            R::new(card.x + 18.0, card.y, text_w, card.h),
+            12.0,
+            false,
+            t.text2,
+            Align::Left,
+        );
+        let btn_r = R::new(card.right() - 18.0 - btn_w, card.cy() - 15.0, btn_w, 30.0);
+        button(p, ui, btn_r, btn_label, true, Act::ToggleDeviceTaskbar);
+    } else {
+        let text_w = (card.w - 36.0).max(120.0);
+        p.text_wrap(
+            msg,
+            R::new(card.x + 18.0, card.y + 12.0, text_w, 36.0),
+            12.0,
+            t.text2,
+        );
+        let btn_r = R::new(card.x + 18.0, card.bottom() - 40.0, btn_w, 28.0);
+        button(p, ui, btn_r, btn_label, true, Act::ToggleDeviceTaskbar);
+    }
+    c.y = card.bottom();
+}
+
 /// 首页仅展示设备读数，点击进入该设备的详情。
 pub(super) fn home(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mut Cursor) {
     let t = p.t;
@@ -311,6 +438,15 @@ pub(super) fn home(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mut C
         showing_update,
     ) {
         c.y += autostart_prompt_card(p, ui, R::new(c.x, c.y, c.w, 0.0)) + 16.0;
+    } else if !d.cfg.no_battery_taskbar_prompt_dismissed {
+        let dash_devices: Vec<_> = d
+            .readings
+            .iter()
+            .filter(|dev| crate::gui::taskbar_shows_dash(dev, d.cfg))
+            .collect();
+        if !dash_devices.is_empty() {
+            c.y += no_battery_taskbar_prompt_card(p, ui, d, &dash_devices, R::new(c.x, c.y, c.w, 0.0)) + 16.0;
+        }
     }
     if d.readings.is_empty() {
         p.text(
@@ -557,6 +693,9 @@ pub(super) fn battery(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mu
         }
     }
     c.y = hero.bottom();
+    if selected.is_some_and(|r| crate::gui::taskbar_shows_dash(r, d.cfg)) {
+        detail_no_battery_taskbar_hint(p, ui, c);
+    }
     if selected.is_some_and(|r| d.cfg.device_kind(r) == crate::tray_prefs::TrayKind::Headset) {
         headset_audio(p, ui, d, c);
     }

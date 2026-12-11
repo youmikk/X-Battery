@@ -228,7 +228,7 @@ fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     c.h2(p, crate::tr!("托盘与任务栏"), true);
     let show_tray_device = d.cfg.shows_tray_battery_device();
     let rows = 2
-        + 2 * usize::from(d.cfg.taskbar_widget_enabled)
+        + 3 * usize::from(d.cfg.taskbar_widget_enabled)
         + usize::from(show_tray_device);
     let card = c.card(p, layout::ROW_H * rows as f32);
     let mut y = card.y;
@@ -297,6 +297,22 @@ fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
             Drop::TaskbarMonitor,
             d,
         );
+        row_rule(p, card, area);
+        y += layout::ROW_H;
+        let area = row_area(card, y);
+        let ctl = row_label(
+            p,
+            area,
+            crate::ui::feedback::text("自动隐藏无电量设备", "Hide devices without battery"),
+            Some(crate::ui::feedback::text(
+                "任务栏电量条不显示无电池或暂未读到电量的设备（不再显示「—」）",
+                "Skip devices with no battery or unavailable reading on the taskbar",
+            )),
+            40.0,
+        );
+        let sw = R::new(ctl.x + 4.0, ctl.cy() - 10.0, 40.0, 20.0);
+        p.switch(sw, d.cfg.taskbar_hide_no_battery, true);
+        ui.hot(sw, Act::Toggle(Pref::TaskbarHideNoBattery));
         row_rule(p, card, area);
         y += layout::ROW_H;
     }
