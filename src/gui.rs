@@ -815,6 +815,13 @@ fn merge_additional_update(shared: &mut Shared, backend: crate::backends::Backen
         }
         coalesce_rapoo_paired_poll(shared, &mut poll);
     }
+    // A paired CompX mouse moves both endpoints onto one key; carry the per-endpoint data over once.
+    for snapshot in &poll.snapshots {
+        let Some(old) = crate::backends::compx::unpaired_key(&snapshot.target) else { continue; };
+        if shared.key_aliases.contains_key(&old) { continue; }
+        if shared.promote_device_key(&old, &snapshot.target.key) { shared.device_keys_dirty = true; }
+        shared.devices.remove(&old);
+    }
     for device in shared.devices.values_mut() {
         if matches!(publication, Publication::Battery | Publication::Detail) { continue; }
         if let Some(basic) = &mut device.basic {

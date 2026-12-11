@@ -344,6 +344,8 @@ pub(super) fn pending_readings(state: &Shared) -> Vec<crate::device::DeviceReadi
         for (_, targets) in groups(&scan.targets) {
             if targets.iter().any(|target| state.rapoo_devices.card_key(target)
                 .is_some_and(|key| state.devices.contains_key(key))) { continue; }
+            if targets.iter().any(|target| state.devices.values().any(|device| device.basic.as_ref()
+                .is_some_and(|snapshot| crate::backends::compx::covers(&snapshot.target, target)))) { continue; }
             if state.devices.values().any(|device| device.basic.as_ref().is_some_and(|snapshot|
                 targets.iter().any(|target| snapshot.target.same_channel(target)
                     || (target.backend == BackendId::ReadonlyTable && snapshot.target.backend.precedes_readonly_table()
@@ -409,6 +411,55 @@ mod tests {
         });
         state.rebuild_readings();
         state
+    }
+
+    #[test]
+    fn paired_compx_mouse_keeps_one_card_across_cable_and_receiver() {
+        let backend = BackendId::CompX;
+        let endpoint = |path: &str, pid| {
+            let mut i = target(path, 0).hid().unwrap().clone();
+            i.vendor_id = 0x373b;
+            i.product_id = pid;
+            i.serial = "paired-unit-serial".into();
+            Target::new(backend, &i, 0)
+        };
+        let rx = endpoint("receiver", 0x11fe);
+        let usb = endpoint("cable", 0x11ed);
+        let key = crate::device::stable_key("compx-pair:373b:11fe:1:12:paired-unit-serial");
+        let publish = |s: &mut Shared, t: &Target, percent| {
+            let mut snapshot = sample(t, percent);
+            snapshot.target.key = key.clone();
+            snapshot.target.verified_identity = true;
+            let mut poll = s.source_discoveries[&backend].presence.clone();
+            poll.snapshots.push(snapshot);
+            merge_additional_update(s, backend, poll, Instant::now(), Publication::Battery);
+            s.rebuild_readings();
+        };
+        let presence = |s: &mut Shared, targets: Vec<Target>| {
+            let scan = s.source_discoveries.get_mut(&backend).unwrap();
+            scan.presence.present_channels = Some(targets.iter().map(Target::channel_key).collect());
+            scan.targets = targets;
+            let poll = scan.presence.clone();
+            merge_additional_update(s, backend, poll, Instant::now(), Publication::Presence);
+            s.rebuild_readings();
+        };
+        let mut shared = state(vec![rx.clone()]);
+        publish(&mut shared, &rx, 100);
+        assert_eq!(shared.readings.len(), 1);
+
+        // Plugging the cable adds a second USB device while the receiver stays enumerated.
+        presence(&mut shared, vec![rx.clone(), usb.clone()]);
+        publish(&mut shared, &usb, 95);
+        assert_eq!(shared.readings.len(), 1);
+        assert_eq!(shared.readings[0].key, key);
+        assert_eq!(shared.readings[0].percent(), Some(95));
+
+        presence(&mut shared, vec![rx.clone()]);
+        assert!(!shared.readings.iter().find(|r| r.key == key).unwrap().connected);
+        publish(&mut shared, &rx, 94);
+        assert_eq!(shared.readings.len(), 1);
+        assert!(shared.readings[0].connected);
+        assert_eq!(shared.readings[0].percent(), Some(94));
     }
 
     #[test]
