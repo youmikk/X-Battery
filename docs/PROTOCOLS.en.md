@@ -2,7 +2,7 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
-## Unreleased: AirPods BLE battery, Rapoo `24AE:1205` and HJS S1-V2 config read
+## 1.5.23: AirPods BLE battery, Rapoo `24AE:1205` and HJS S1-V2 config read
 
 - **AirPods / Beats passive BLE battery (#72):** Protocol facts follow [BatteryHub `28657dda1e152dc5f9390a00f3b9c127ed9c604c`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/28657dda1e152dc5f9390a00f3b9c127ed9c604c) (`src/drivers/airpods.rs`, `src/ble.rs`, GPL-3.0-or-later) and AirPodsDesktop `AppleCP.h` (MIT), independently implemented in X-Battery's lifecycle. A passive WinRT `BluetoothLEAdvertisementWatcher` starts only when an independently connected Apple audio device is present (`VID&0001004C` with `PID 0x20xx`, Apple AAP service `74EC2172-0BAD-4D01-8F77-997B2BE0722A`, or AirPods/Beats name; non-audio CoD and non-`0x20xx` Apple peripherals are excluded) and stops immediately when none remain or scan fails. Nothing is transmitted and no kernel driver is installed.
   - Parses Continuity TLV `0x07` (`07 19 01`, little-endian `0x20xx` model) inside Apple manufacturer data `0x004C`. Single-battery models (AirPods Max, Beats headphones) report a single level; dual-bud models use `byte5 bit5` for the broadcasting side and merge left/right/case within 60 s, RSSI ≥ -90 dBm and within 15 dBm of the strongest recent broadcast, bounded to 64 addresses / 10 min.

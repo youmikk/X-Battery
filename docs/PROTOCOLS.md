@@ -2,7 +2,7 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
-## 未发布：AirPods BLE 电量、雷柏 `24AE:1205` 与黑吉蛇 S1-V2 配置读取
+## 1.5.23：AirPods BLE 电量、雷柏 `24AE:1205` 与黑吉蛇 S1-V2 配置读取
 
 - **AirPods / Beats 被动 BLE 电量（#72）**：协议事实依据 [BatteryHub `28657dda1e152dc5f9390a00f3b9c127ed9c604c`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/28657dda1e152dc5f9390a00f3b9c127ed9c604c) 的 `src/drivers/airpods.rs`、`src/ble.rs`（GPL-3.0-or-later）与 AirPodsDesktop `AppleCP.h`（MIT），按本项目生命周期独立实现。仅在系统已独立确认存在在线 Apple 音频设备（`VID&0001004C` 且 `PID 0x20xx`、存在 Apple AAP 服务 `74EC2172-0BAD-4D01-8F77-997B2BE0722A` 或名称为 AirPods/Beats，且排除非音频 CoD 与非 `0x20xx` Apple 外设）时启动 Windows WinRT 被动 `BluetoothLEAdvertisementWatcher`；无在线设备或扫描失败时立即停止并清空缓存。不发包、不安装内核驱动。
   - 仅解析 Apple 厂商数据 `0x004C` 中的 Continuity TLV `0x07`（长度 `0x19`、头 `07 19 01`、小端型号 `0x20xx`）；单电池型号（AirPods Max 及 Beats 头戴/颈挂）读主电量，双耳型号按 `byte5 bit5` 区分广播侧，合并 60 秒窗口内、RSSI ≥ -90 dBm 且距最强信号 15 dBm 以内的左耳/右耳/充电盒读数；缓存限 64 个地址、10 分钟过期。

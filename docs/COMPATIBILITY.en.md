@@ -2,7 +2,7 @@
 
 [简体中文](COMPATIBILITY.md)
 
-## Unreleased: issue and PR updates
+## 1.5.23: issue and PR updates
 
 - **PR #73 (ATK F1 ULTRA MAX 2.0):** Adds CID/MID `1/12` name and merges wired (`373B:11ED`) and 8K Nano receiver (`373B:11FE`) endpoints into one card with history migration when unambiguous and serials match. Verified on hardware by the contributor.
 - **#72 (Apple AirPods / Beats):** Adds passive BLE proximity-pairing battery readout (approximate 10% steps and charging, with side/case details in anonymous diagnostics). Runs only while an Apple audio device is confirmed connected; zero transmissions and no kernel driver. Hardware verification pending.

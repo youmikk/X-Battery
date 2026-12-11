@@ -1,8 +1,6 @@
-1.5.22
+1.5.23
 
-- Added battery-only Bluetooth support for soundcore Liberty 4 NC (A3947), including approximate five-step levels and charging; hardware verification is pending.
-- Fixed connected Bluetooth headsets being filtered by inactive hands-free service nodes. Headsets without battery information retain audio controls.
-- Added read-only battery paths for specific Rapoo VT9Pro receivers, ATK A87 Pro, ROG SpeedNova and HJS S1-V2. Feedback-device verification is pending.
-- Added VK M3 lite battery, DPI and polling-rate support; fixed input validation and hid stage add/remove controls for its fixed table.
-- Added AULA SC580SE battery, charging and DPI stage readout while keeping USB and receiver devices separate.
-- Hardened report ID validation, model checks before writes, query backoff and stale measurement expiry.
+- Added approximate battery and charging display for Apple AirPods and Beats Bluetooth headsets.
+- Merged ATK F1 ULTRA MAX 2.0 wired and receiver connections into a single device card with unified history and settings.
+- Added read-only battery display for supported Rapoo VT9 Pro 4K receivers.
+- Added read-only DPI stages, active DPI stage and polling rate display for HJS S1-V2.
