@@ -2211,11 +2211,9 @@ pub fn run(
     let mode = crate::ui::theme::resolve(&cfg.theme);
 
     // 缩放比要自己算：nwg 没开 `high-dpi` feature 时 `scale_factor()` 恒返 1.0，
-    // 传给 `CreateWindowExW` 的尺寸就是物理像素。
-    let mut scale = crate::dwm::system_scale();
-    if !(scale.is_finite() && scale > 0.2 && scale < 8.0) {
-        scale = 1.0;
-    }
+    // 传给 `CreateWindowExW` 的尺寸就是物理像素。叠加用户界面缩放档位。
+    crate::ui::frame::set_ui_scale_pct(cfg.ui_scale);
+    let scale = crate::ui::frame::effective_scale(cfg.ui_scale);
 
     // 灯光页要显示「有没有 HID LampArray 设备」。枚举 HID 要几十毫秒，
     // 绝不能落在第一次 WM_PAINT 里，所以在这里（消息循环之前）先探一次。

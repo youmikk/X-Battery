@@ -2,7 +2,6 @@
 use super::BackendId;
 use std::{
     collections::VecDeque,
-    fmt::Write,
     sync::{Mutex, OnceLock},
     time::Instant,
 };
@@ -134,6 +133,45 @@ pub fn render_selected(backend: BackendId, interface: &crate::hid::HidInterface,
     render_channel(&events, backend, channel, address)
 }
 
+/// 导出全设备近期协议查询摘要（跨全部通道与后端），受最大事件数与字节上限严格约束。
+pub fn render_recent(max_events: usize, max_bytes: usize) -> String {
+    let events = EVENTS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    render_recent_events(&events, max_events, max_bytes)
+}
+
+fn render_recent_events(events: &VecDeque<Event>, max_events: usize, max_bytes: usize) -> String {
+    if events.is_empty() || max_events == 0 || max_bytes == 0 {
+        return "All-device protocol query summary: none\n".into();
+    }
+    const HEADER: &str = "All-device protocol query summary (bounded recent events; channel IDs apply only to this run; no payloads)\n";
+    if HEADER.len() >= max_bytes {
+        return String::new();
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut total = HEADER.len();
+    for event in events.iter().rev().take(max_events) {
+        let line = format_event_line(event);
+        if total + line.len() > max_bytes {
+            break;
+        }
+        total += line.len();
+        lines.push(line);
+    }
+    lines.reverse();
+    if lines.is_empty() {
+        return "All-device protocol query summary: none\n".into();
+    }
+    let mut output = String::with_capacity(total);
+    output.push_str(HEADER);
+    for line in lines {
+        output.push_str(&line);
+    }
+    output
+}
+
 fn render_channel(events: &VecDeque<Event>, backend: BackendId, channel: u64,
     address: Option<u8>) -> String {
     let selection = match address {
@@ -152,37 +190,40 @@ fn render_channel(events: &VecDeque<Event>, backend: BackendId, channel: u64,
     output
 }
 
+fn format_event_line(event: &Event) -> String {
+    let request = if event.request_bytes == 0 {
+        "-".into()
+    } else {
+        event.request_bytes.to_string()
+    };
+    let scope = match event.address {
+        Some(address) => format!("scope=address address=0x{address:02x}"),
+        None => "scope=interface".into(),
+    };
+    format!(
+        "at_ms={} seq={} channel={:016x} {} {} {:04X}:{:04X} {} feature={:04X} function={:02X} bytes={}/{} elapsed={}ms result={}{}\n",
+        event.recorded_ms,
+        event.sequence,
+        event.channel,
+        scope,
+        event.backend.name(),
+        event.vendor_id,
+        event.product_id,
+        event.operation,
+        event.feature,
+        event.function,
+        request,
+        event.reply_bytes,
+        event.elapsed_ms,
+        event.outcome.text(),
+        event.sample_age_ms.map(|age| format!(" sample_age_ms={age}")).unwrap_or_default()
+    )
+}
+
 fn render_events<'a>(events: impl IntoIterator<Item = &'a Event>) -> String {
     let mut output = String::from("Protocol query summary (bounded recent events; channel IDs apply only to this run; no payloads)\n");
     for event in events {
-        let request = if event.request_bytes == 0 {
-            "-".into()
-        } else {
-            event.request_bytes.to_string()
-        };
-        let scope = match event.address {
-            Some(address) => format!("scope=address address=0x{address:02x}"),
-            None => "scope=interface".into(),
-        };
-        let _ = writeln!(
-            output,
-            "at_ms={} seq={} channel={:016x} {} {} {:04X}:{:04X} {} feature={:04X} function={:02X} bytes={}/{} elapsed={}ms result={}{}",
-            event.recorded_ms,
-            event.sequence,
-            event.channel,
-            scope,
-            event.backend.name(),
-            event.vendor_id,
-            event.product_id,
-            event.operation,
-            event.feature,
-            event.function,
-            request,
-            event.reply_bytes,
-            event.elapsed_ms,
-            event.outcome.text(),
-            event.sample_age_ms.map(|age| format!(" sample_age_ms={age}")).unwrap_or_default()
-        );
+        output.push_str(&format_event_line(event));
     }
     output
 }
@@ -226,6 +267,27 @@ mod tests {
         other.sequence = 2;
         let filtered = render_channel(&[event, other].into(), BackendId::Logitech, 123, None);
         assert!(!filtered.contains("seq=2"));
+    }
+
+    #[test]
+    fn render_recent_keeps_newest_events_across_channels_within_byte_budget() {
+        let mut queue = VecDeque::new();
+        for seq in 1..=10u64 {
+            let mut e = event(seq, None);
+            e.channel = seq;
+            queue.push_back(e);
+        }
+        let empty = render_recent_events(&VecDeque::new(), 24, 2560);
+        assert_eq!(empty, "All-device protocol query summary: none\n");
+
+        let full = render_recent_events(&queue, 5, 4096);
+        assert!(full.contains("seq=6") && full.contains("seq=10"));
+        assert!(!full.contains("seq=5"));
+
+        let tight = render_recent_events(&queue, 10, 420);
+        assert!(tight.len() <= 420);
+        assert!(tight.contains("seq=10 "));
+        assert!(!tight.contains("seq=1 "));
     }
 
     #[test]

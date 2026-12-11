@@ -448,8 +448,8 @@ struct Ctx {
     ui: Rc<RefCell<Ui>>,
     acts: Rc<RefCell<Vec<Act>>>,
     damage: Rc<dyn Fn()>,
-    /// 逻辑像素 → 物理像素的缩放（125% 屏 = 1.25）。
-    scale: f32,
+    /// 逻辑像素 → 物理像素的缩放（125% 屏 = 1.25）。与 [`Canvas`] 共享同一 `Cell`。
+    scale: Rc<Cell<f32>>,
     /// 上一次设的光标 **id**（`IDC_*`），避免每次 `WM_SETCURSOR` 都 `LoadCursorW` 一遍。
     /// 存 id 而不是 `Cursor` 枚举：边框缩放码不在 `Cursor` 里，用 id 才能统一缓存。
     cursor: Cell<usize>,
@@ -529,8 +529,8 @@ pub struct Canvas {
     /// **绘制时会被改写** —— 命中区是每帧重新登记的，所以页面代码必须先
     /// `ui.hot()` 再画那个控件，反过来就永远点不中（点击用的是上一帧的命中区）。
     ui: Rc<RefCell<Ui>>,
-    /// 逻辑像素 → 物理像素的缩放。和 `Ctx.scale` 同值，两边各存一份只为免去解引用。
-    scale: f32,
+    /// 逻辑像素 → 物理像素的缩放。与 `Ctx.scale` 共享同一 `Cell`，支持运行期实时切换。
+    scale: Rc<Cell<f32>>,
     /// 本轮攒下的动作，主循环 `take_acts` 取走后执行。
     acts: Rc<RefCell<Vec<Act>>>,
     /// 「有东西变了，快重画」的回调（gui.rs 里实现成 `notice_sender.notice()`）。
@@ -615,12 +615,13 @@ impl Canvas {
             return Err(format!("显示窗口创建失败（错误码 {err}）"));
         }
 
+        let scale = Rc::new(Cell::new(if scale.is_finite() && scale > 0.5 { scale } else { 1.0 }));
         let me = Canvas {
             hwnd,
             inner: Rc::new(RefCell::new(GfxCanvas::new())),
             fonts: Rc::new(RefCell::new(fonts)),
             ui: Rc::new(RefCell::new(Ui::default())),
-            scale: if scale > 0.5 { scale } else { 1.0 },
+            scale: Rc::clone(&scale),
             acts: Rc::new(RefCell::new(Vec::new())),
             damage,
             paint: Rc::new(RefCell::new(None)),
@@ -639,7 +640,7 @@ impl Canvas {
             inner: Rc::clone(&me.inner),
             fonts: Rc::clone(&me.fonts),
             paint: Rc::clone(&me.paint),
-            scale: me.scale,
+            scale,
             cursor: Cell::new(IDC_ARROW),
             animation: Rc::clone(&me.animation),
             caret: InputCaret::default(),
@@ -666,6 +667,26 @@ impl Canvas {
     /// 取走这一轮攒下的动作。主循环每帧调一次。
     pub fn take_acts(&self) -> Vec<Act> {
         std::mem::take(&mut *self.acts.borrow_mut())
+    }
+
+    /// 当前有效逻辑缩放比（物理像素 / 逻辑像素）。
+    pub fn scale(&self) -> f32 {
+        self.scale.get()
+    }
+
+    /// 运行期切换界面缩放比：清空旧字号缓存并标脏，下一帧全部矢量控件与文字按新倍率锐利重绘。
+    pub fn set_scale(&self, scale: f32) {
+        let clamped = if scale.is_finite() { scale.clamp(0.5, 4.0) } else { 1.0 };
+        if (self.scale.get() - clamped).abs() < 1e-4 {
+            return;
+        }
+        self.scale.set(clamped);
+        self.fonts.borrow_mut().clear();
+        self.last_fit.set(None);
+        if let Some(c) = unsafe { ctx_of(self.hwnd) } {
+            c.caret.sync(self.hwnd, &c.ui.borrow(), clamped);
+        }
+        self.invalidate();
     }
 
     /// 把整窗标脏（主窗口 `WM_SIZE` 时调）。
@@ -960,12 +981,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     match f {
                         Some(f) => {
                             let (pw, ph) = client_pixel_size(hwnd);
+                            let scale = c.scale.get();
                             let args = PaintArgs {
                                 pixel_w: pw,
                                 pixel_h: ph,
-                                view_w: pw as f32 / c.scale,
-                                view_h: ph as f32 / c.scale,
-                                scale: c.scale,
+                                view_w: pw as f32 / scale,
+                                view_h: ph as f32 / scale,
+                                scale,
                                 hwnd,
                             };
                             let mem = f(
@@ -998,7 +1020,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             }
             EndPaint(hwnd, &ps);
             if let Some(c) = ctx_of(hwnd) {
-                c.caret.sync(hwnd, &c.ui.borrow(), c.scale);
+                c.caret.sync(hwnd, &c.ui.borrow(), c.scale.get());
                 c.animation.sync(hwnd);
             }
             0
@@ -1106,8 +1128,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
         WM_MOUSEMOVE => {
             if let Some(c) = ctx_of(hwnd) {
                 track_mouse_leave(hwnd, false);
-                let x = lo_word(lp) as f32 / c.scale;
-                let y = hi_word(lp) as f32 / c.scale;
+                let scale = c.scale.get();
+                let x = lo_word(lp) as f32 / scale;
+                let y = hi_word(lp) as f32 / scale;
                 let mut ui = c.ui.borrow_mut();
                 let moved = (ui.pointer.x - x).abs() > 0.01 || (ui.pointer.y - y).abs() > 0.01;
                 ui.pointer.x = x;
@@ -1140,7 +1163,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                         return 0;
                     }
-                    let hover_changed = ui.refresh_hover_at(x, y, pw as f32 / c.scale);
+                    let hover_changed = ui.refresh_hover_at(x, y, pw as f32 / scale);
                     // 正在拖滑块时，先把「这一帧该显示的值」写进 `live`，
                     // 页面下一帧就按它画 —— 这是滑块跟手的**唯一**来源。
                     //
@@ -1188,8 +1211,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
         WM_LBUTTONDOWN => {
             if let Some(c) = ctx_of(hwnd) {
                 SetFocus(hwnd);
-                let x = lo_word(lp) as f32 / c.scale;
-                let y = hi_word(lp) as f32 / c.scale;
+                let scale = c.scale.get();
+                let x = lo_word(lp) as f32 / scale;
+                let y = hi_word(lp) as f32 / scale;
                 // 标题栏三按钮的**兜底命中**。
                 //
                 // 正常路径是 WM_NCHITTEST 返回 HTCLOSE/HTMINBUTTON/HTMAXBUTTON，
@@ -1200,7 +1224,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 // 矩形里就一定能触发，双保险（重复触发会被 WM_CLOSE 幂等消化）。
                 {
                     let (pw, _) = client_pixel_size(hwnd);
-                    let cw = pw as f32 / c.scale;
+                    let cw = pw as f32 / scale;
                     if (0.0..=crate::ui::titlebar::TITLE_H).contains(&y) {
                         if let Some(b) = crate::ui::titlebar::hit(x, y, cw) {
                             let target = unsafe { GetParent(hwnd) };
@@ -1250,8 +1274,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 // on_release 就什么都命中不到 —— 点击全部失效（悬停/按下有动效，
                 // 但页面不切换、下拉不弹、输入框不进焦点、开关不响应）。
                 // 正确的顺序：先算出 pushed，再释放捕获。
-                let x = lo_word(lp) as f32 / c.scale;
-                let y = hi_word(lp) as f32 / c.scale;
+                let scale = c.scale.get();
+                let x = lo_word(lp) as f32 / scale;
+                let y = hi_word(lp) as f32 / scale;
                 let mut pushed: Option<Act> = None;
                 let dragging: Option<Slide>;
                 let device_reorder: Option<Act>;
@@ -1298,7 +1323,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 let delta = ((wp >> 16) as u16) as i16 as f32 / 120.0;
                 let mut r = Rect::new(0, 0, 0, 0);
                 GetClientRect(hwnd, &mut r);
-                let vh = r.height() as f32 / c.scale;
+                let vh = r.height() as f32 / c.scale.get();
                 let changed = c.ui.borrow_mut().wheel(delta, vh);
                 if changed {
                     unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
@@ -1320,11 +1345,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             let sy = hi_word(lp) as f32;
             let mut wr = Rect::default();
             GetWindowRect(hwnd, &mut wr);
-            let x = (sx - wr.left as f32) / c.scale;
-            let y = (sy - wr.top as f32) / c.scale;
+            let scale = c.scale.get();
+            let x = (sx - wr.left as f32) / scale;
+            let y = (sy - wr.top as f32) / scale;
             let (pw, ph) = client_pixel_size(hwnd);
-            let cw = pw as f32 / c.scale;
-            let ch = ph as f32 / c.scale;
+            let cw = pw as f32 / scale;
+            let ch = ph as f32 / scale;
             let hit = crate::ui::frame::logical_hit(
                 x,
                 y,
@@ -1387,15 +1413,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             // 双击标题栏最大化。`WM_LBUTTONDBLCLK` 只在 class 有 `CS_DBLCLKS`
             // 时才会发（本类已设），且它先于 `WM_LBUTTONDOWN` 到达。
             if let Some(c) = ctx_of(hwnd) {
-                let x = lo_word(lp) as f32 / c.scale;
-                let y = hi_word(lp) as f32 / c.scale;
+                let scale = c.scale.get();
+                let x = lo_word(lp) as f32 / scale;
+                let y = hi_word(lp) as f32 / scale;
                 let hwnd_parent = unsafe { GetParent(hwnd) };
                 let target = if hwnd_parent.is_null() { hwnd } else { hwnd_parent };
                 let hit = crate::ui::frame::logical_hit(
                     x,
                     y,
-                    client_pixel_size(hwnd).0 as f32 / c.scale,
-                    client_pixel_size(hwnd).1 as f32 / c.scale,
+                    client_pixel_size(hwnd).0 as f32 / scale,
+                    client_pixel_size(hwnd).1 as f32 / scale,
                     crate::ui::titlebar::TITLE_H,
                     crate::ui::frame::owner_is_maximized(hwnd),
                 );

@@ -55,7 +55,7 @@ pub(super) fn settings(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &m
 
 fn settings_general(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     c.h2(p, crate::tr!("外观"), true);
-    let card = c.card(p, layout::ROW_H * 2.0);
+    let card = c.card(p, layout::ROW_H * 3.0);
     let mut y = card.y;
     {
         let area = row_area(card, y);
@@ -98,6 +98,29 @@ fn settings_general(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
             ],
             sel,
             |i| Act::SetTheme(i as u8),
+        );
+        row_rule(p, card, area);
+        y += layout::ROW_H;
+    }
+
+    {
+        let area = row_area(card, y);
+        let ctl = row_label(
+            p,
+            area,
+            crate::ui::feedback::text("界面缩放", "Interface scale"),
+            Some(crate::ui::feedback::text(
+                "在系统缩放基础上等比缩放主界面，立即生效",
+                "Scale the main window relative to system DPI; applies immediately",
+            )),
+            180.0,
+        );
+        drop_button(
+            p,
+            ui,
+            R::new(ctl.x, ctl.cy() - 15.0, 180.0, 30.0),
+            Drop::UiScale,
+            d,
         );
     }
     c.y = card.bottom();

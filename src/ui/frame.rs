@@ -1,6 +1,41 @@
 
 use crate::win32::Handle;
 use crate::win32::{GetMonitorInfoW, MonitorFromWindow, MonitorInfo};
+use std::sync::atomic::{AtomicU16, Ordering};
+
+static UI_SCALE_PCT: AtomicU16 = AtomicU16::new(crate::settings::DEFAULT_UI_SCALE);
+
+pub fn set_ui_scale_pct(pct: u16) {
+    let pct = if crate::settings::UI_SCALE_OPTIONS.contains(&pct) {
+        pct
+    } else {
+        crate::settings::DEFAULT_UI_SCALE
+    };
+    UI_SCALE_PCT.store(pct, Ordering::Relaxed);
+}
+
+pub fn ui_scale_pct() -> u16 {
+    UI_SCALE_PCT.load(Ordering::Relaxed)
+}
+
+/// 计算主界面有效缩放倍率（系统 DPI 缩放 × 用户界面缩放档位），并钳在安全区间内。
+pub fn effective_scale_for(system_scale: f32, ui_scale_pct: u16) -> f32 {
+    let base = if system_scale.is_finite() && system_scale > 0.2 && system_scale < 8.0 {
+        system_scale
+    } else {
+        1.0
+    };
+    let factor = if crate::settings::UI_SCALE_OPTIONS.contains(&ui_scale_pct) {
+        f32::from(ui_scale_pct) / 100.0
+    } else {
+        1.0
+    };
+    (base * factor).clamp(0.5, 4.0)
+}
+
+pub fn effective_scale(ui_scale_pct: u16) -> f32 {
+    effective_scale_for(crate::dwm::system_scale(), ui_scale_pct)
+}
 
 // ── 窗口样式位 ──
 const GWL_STYLE: i32 = -16;
@@ -88,6 +123,38 @@ pub fn owner_is_maximized(hwnd: Handle) -> bool {
     is_maximized(if parent.is_null() { hwnd } else { parent })
 }
 
+fn monitor_work_rect(hwnd: Handle) -> Option<crate::win32::Rect> {
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    if mon.is_null() {
+        return None;
+    }
+    let mut mi = MonitorInfo {
+        cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+        ..Default::default()
+    };
+    (unsafe { GetMonitorInfoW(mon, &mut mi) } != 0).then_some(mi.rc_work)
+}
+
+fn clamp_rect_to_work(
+    cur: crate::win32::Rect,
+    want_w: i32,
+    want_h: i32,
+    min_w: i32,
+    min_h: i32,
+    work: crate::win32::Rect,
+) -> (i32, i32, i32, i32) {
+    let max_w = work.width().max(320);
+    let max_h = work.height().max(240);
+    let w = want_w.clamp(min_w.min(max_w), max_w);
+    let h = want_h.clamp(min_h.min(max_h), max_h);
+    let cx = cur.left + cur.width() / 2;
+    let cy = cur.top + cur.height() / 2;
+    let x = (cx - w / 2).clamp(work.left, (work.right - w).max(work.left));
+    let y = (cy - h / 2).clamp(work.top, (work.bottom - h).max(work.top));
+    (x, y, w, h)
+}
+
 pub fn keep_client_size(hwnd: Handle, want_w: f32, want_h: f32, scale: f32) {
     let want_pw = (want_w * scale).round() as i32;
     let want_ph = (want_h * scale).round() as i32;
@@ -97,14 +164,53 @@ pub fn keep_client_size(hwnd: Handle, want_w: f32, want_h: f32, scale: f32) {
     crate::ui::canvas::get_window_rect(hwnd, &mut wr);
     let dw = (wr.width() - cr.width()).max(0);
     let dh = (wr.height() - cr.height()).max(0);
-    crate::ui::canvas::set_window_pos(
-        hwnd,
-        0,
-        0,
-        want_pw + dw,
-        want_ph + dh,
-        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-    );
+    if let Some(work) = monitor_work_rect(hwnd) {
+        let (min_w, min_h) = crate::ui::layout::min_window_size(scale);
+        let (x, y, w, h) = clamp_rect_to_work(wr, want_pw + dw, want_ph + dh, min_w, min_h, work);
+        crate::ui::canvas::set_window_pos(hwnd, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    } else {
+        crate::ui::canvas::set_window_pos(
+            hwnd,
+            0,
+            0,
+            want_pw + dw,
+            want_ph + dh,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// 切换主界面缩放档位时，以当前窗口中心为锚点等比缩放窗口，并限制在所在显示器工作区内。
+pub fn resize_for_scale(hwnd: Handle, old_scale: f32, new_scale: f32) {
+    if is_maximized(hwnd)
+        || !(old_scale.is_finite() && old_scale > 0.2 && new_scale.is_finite() && new_scale > 0.2)
+    {
+        return;
+    }
+    let mut cr = crate::win32::Rect::default();
+    let mut wr = crate::win32::Rect::default();
+    crate::ui::canvas::get_client_rect(hwnd, &mut cr);
+    crate::ui::canvas::get_window_rect(hwnd, &mut wr);
+    let dw = (wr.width() - cr.width()).max(0);
+    let dh = (wr.height() - cr.height()).max(0);
+    let logical_w = (cr.width().max(1) as f32) / old_scale;
+    let logical_h = (cr.height().max(1) as f32) / old_scale;
+    let want_w = (logical_w * new_scale).round() as i32 + dw;
+    let want_h = (logical_h * new_scale).round() as i32 + dh;
+    let (min_w, min_h) = crate::ui::layout::min_window_size(new_scale);
+    if let Some(work) = monitor_work_rect(hwnd) {
+        let (x, y, w, h) = clamp_rect_to_work(wr, want_w, want_h, min_w, min_h, work);
+        crate::ui::canvas::set_window_pos(hwnd, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    } else {
+        crate::ui::canvas::set_window_pos(
+            hwnd,
+            0,
+            0,
+            want_w.max(min_w),
+            want_h.max(min_h),
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
 }
 
 const SWP_NOACTIVATE: u32 = 0x0010;
@@ -259,7 +365,9 @@ pub fn on_getminmaxinfo(hwnd: Handle, lparam: isize) {
     }
     let work = mi.rc_work;
     let full = mi.rc_monitor;
-    let (min_w, min_h) = crate::ui::layout::min_window_size(crate::dwm::system_scale());
+    let (raw_min_w, raw_min_h) = crate::ui::layout::min_window_size(effective_scale(ui_scale_pct()));
+    let min_w = raw_min_w.min(work.width().max(320));
+    let min_h = raw_min_h.min(work.height().max(240));
 
     // SAFETY: `lparam` 是系统给的 `MINMAXINFO*`，按文档布局写。
     // 用 `*mut i32` 逐字段写而不是声明一个 Rust 结构体：那个结构体
@@ -277,5 +385,36 @@ pub fn on_getminmaxinfo(hwnd: Handle, lparam: isize) {
         // 缩到比这更小，页面也就不会挤成一条缝。
         *base.add(6) = min_w;
         *base.add(7) = min_h;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effective_scale_combines_system_dpi_and_valid_ui_scale() {
+        assert!((effective_scale_for(1.0, 100) - 1.0).abs() < 1e-6);
+        assert!((effective_scale_for(1.5, 125) - 1.875).abs() < 1e-6);
+        assert!((effective_scale_for(1.0, 90) - 0.9).abs() < 1e-6);
+        // 非法系统缩放或非法档位安全回落到 1.0。
+        assert!((effective_scale_for(f32::NAN, 125) - 1.25).abs() < 1e-6);
+        assert!((effective_scale_for(1.25, 200) - 1.25).abs() < 1e-6);
+        // 极端高倍率钳制在上限 4.0。
+        assert!((effective_scale_for(3.5, 150) - 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn clamp_rect_to_work_keeps_scaled_window_inside_monitor_bounds() {
+        let work = crate::win32::Rect::new(0, 0, 1920, 1040);
+        let cur = crate::win32::Rect::new(100, 100, 1200, 840);
+        let (x, y, w, h) = clamp_rect_to_work(cur, 2100, 1200, 900, 600, work);
+        assert_eq!((x, y, w, h), (0, 0, 1920, 1040));
+
+        // 贴近右边界放大时自动向左回拉，防止关闭按钮跑出屏幕外。
+        let near_edge = crate::win32::Rect::new(1100, 300, 1900, 900);
+        let (x2, y2, w2, h2) = clamp_rect_to_work(near_edge, 1100, 740, 800, 560, work);
+        assert!(x2 >= work.left && x2 + w2 <= work.right);
+        assert!(y2 >= work.top && y2 + h2 <= work.bottom);
     }
 }

@@ -5,6 +5,10 @@ use crate::paths;
 pub const LOW_BATTERY_THRESHOLDS: [u8; 5] = [10, 15, 20, 25, 30];
 /// 默认低电量提醒阈值（%）。
 pub const DEFAULT_LOW_BATTERY_THRESHOLD: u8 = 20;
+/// 可选主界面整体缩放档位（相对系统 DPI 的百分比）。
+pub const UI_SCALE_OPTIONS: [u16; 5] = [90, 100, 110, 125, 150];
+/// 默认主界面缩放（100% 跟随系统 DPI）。
+pub const DEFAULT_UI_SCALE: u16 = 100;
 
 /// 任务栏电量条在水平任务栏上的停靠位置。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -146,6 +150,8 @@ pub struct Settings {
     /// 而 UI 模块会链 gdiplus，把 CLI 拖进多余依赖。
     pub theme: String,
     pub language: crate::i18n::Language,
+    /// 主界面整体缩放比例（相对系统 DPI 的百分比，默认 100，支持 90/100/110/125/150）。
+    pub ui_scale: u16,
 }
 
 impl Default for Settings {
@@ -178,6 +184,7 @@ impl Default for Settings {
             onboarding_completed: false,
             theme: "system".to_string(),
             language: crate::i18n::Language::System,
+            ui_scale: DEFAULT_UI_SCALE,
         }
     }
 }
@@ -235,6 +242,10 @@ impl Settings {
                 "language" => match crate::i18n::Language::parse(v) {
                     Some(language) => s.language = language,
                     None => warnings.push(format!("language={v} 只认 system/zh-CN/en，已忽略")),
+                },
+                "ui_scale" => match v.trim_end_matches('%').parse::<u16>() {
+                    Ok(pct) if UI_SCALE_OPTIONS.contains(&pct) => s.ui_scale = pct,
+                    _ => warnings.push(format!("ui_scale={v} 只认 90/100/110/125/150，已忽略")),
                 },
                 "cache_ttl_sec" => match v.parse::<u64>() {
                     Ok(n) => s.cache_ttl_sec = n,
@@ -497,6 +508,8 @@ impl Settings {
         s.push_str(&format!("theme={}\n", self.theme));
         s.push_str("# Language: system / zh-CN / en.\n");
         s.push_str(&format!("language={}\n", self.language.code()));
+        s.push_str("# 主界面缩放百分比（相对系统 DPI）：90 / 100（默认）/ 110 / 125 / 150。\n");
+        s.push_str(&format!("ui_scale={}\n", self.ui_scale));
         if let Some(key) = &self.tray_device {
             s.push_str(&format!("tray_device={key}\n"));
             s.push_str(&format!(
@@ -1008,6 +1021,23 @@ mod preset_tests {
 
         let (fallback, warnings) = Settings::parse_collect("taskbar_widget_monitor=");
         assert_eq!(fallback.taskbar_widget_monitor, TaskbarMonitor::Primary);
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn ui_scale_setting_roundtrip_and_validation() {
+        for pct in UI_SCALE_OPTIONS {
+            let cfg = Settings { ui_scale: pct, ..Default::default() };
+            let (loaded, warnings) = Settings::parse_collect(&cfg.to_text());
+            assert!(warnings.is_empty());
+            assert_eq!(loaded.ui_scale, pct);
+        }
+        let (loaded_pct, warnings_pct) = Settings::parse_collect("ui_scale=125%\n");
+        assert!(warnings_pct.is_empty());
+        assert_eq!(loaded_pct.ui_scale, 125);
+
+        let (fallback, warnings) = Settings::parse_collect("ui_scale=175\n");
+        assert_eq!(fallback.ui_scale, DEFAULT_UI_SCALE);
         assert_eq!(warnings.len(), 1);
     }
 }

@@ -54,6 +54,43 @@ impl Candidate {
         }
         candidate
     }
+
+    /// 导出单行匿名全机型摘要（仅使用白名单字段，不含路径、序列号或用户自定义别名）。
+    pub fn summary_line(&self) -> String {
+        let field = |prefix: &str| {
+            self.diagnostics
+                .lines()
+                .find_map(|line| line.strip_prefix(prefix))
+                .map(clean)
+                .filter(|v| !v.is_empty())
+        };
+        let model = clean(&self.device.name);
+        let family = clean(&self.device.family);
+        let conn = clean(&self.device.connection);
+        let battery = clean(&self.battery);
+        let reading = field("Reading: ").unwrap_or_else(|| "unknown".into());
+        let connected = field("Connected: ").unwrap_or_else(|| "unknown".into());
+        let provider = field("Provider: ").unwrap_or_else(|| "unknown".into());
+        let mut line = format!(
+            "device={:016x}; model=\"{}\"; type={}; connection={}; battery={}; reading={}; connected={}; provider={}",
+            self.key, model, family, conn, battery, reading, connected, provider
+        );
+        if let Some(iface) = &self.interface {
+            let _ = write!(
+                line,
+                "; VID/PID={:04X}:{:04X}; Usage={:04X}:{:04X}; bytes={}/{}/{}",
+                iface.vendor_id,
+                iface.product_id,
+                iface.usage_page,
+                iface.usage,
+                iface.input_len,
+                iface.output_len,
+                iface.feature_len
+            );
+        }
+        line.push('\n');
+        line
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

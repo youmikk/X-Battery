@@ -152,7 +152,7 @@ use super::actions::apply_edit;
         let language = if crate::i18n::english() { 1 } else { 2 };
         vec![
             Act::ToggleDeviceTray, Act::SetTheme(2), Act::SetTheme(0),
-            Act::PickDrop(Drop::Language, language), Act::PickDrop(Drop::TrayDevice, 1),
+            Act::PickDrop(Drop::Language, language), Act::PickDrop(Drop::UiScale, 3), Act::PickDrop(Drop::TrayDevice, 1),
             Act::PickDrop(Drop::TrayKind, 2), Act::PickDrop(Drop::Refresh, 0),
             Act::PickDrop(Drop::CacheTtl, 0), Act::PickDrop(Drop::CloseMode, 2),
             Act::SetTrayIconStyle(crate::settings::TrayIconStyle::BatteryNumber), Act::Toggle(Pref::TaskbarWidget),
@@ -354,6 +354,13 @@ use super::actions::apply_edit;
                 Act::SetTheme(2) => assert_eq!(fixture.canvas.with_ui(|ui| (ui.mode, ui.theme_pref)),
                     (crate::ui::theme::Mode::Dark, 2)),
                 Act::PickDrop(Drop::Language, _) => assert_eq!(crate::i18n::current(), cfg.language),
+                Act::PickDrop(Drop::UiScale, _) => {
+                    assert_eq!(cfg.ui_scale, 125);
+                    assert_eq!(crate::ui::frame::ui_scale_pct(), 125);
+                    assert!((fixture.canvas.scale() - crate::ui::frame::effective_scale(125)).abs() < 1e-4);
+                    assert!(fixture.status().starts_with('✔'));
+                    crate::ui::frame::set_ui_scale_pct(crate::settings::DEFAULT_UI_SCALE);
+                }
                 Act::PickDrop(Drop::Refresh, _) => {
                     assert_eq!(fixture.signal.interval_ms.load(Ordering::Relaxed), cfg.refresh_interval_sec * 1000);
                     assert_eq!(fixture.signal.current_request(), before.request + 1);

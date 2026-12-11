@@ -47,10 +47,11 @@ fn slot_of(drop: Drop) -> usize {
         Drop::Language => 13,
         Drop::DeviceLowThreshold => 14,
         Drop::TaskbarMonitor => 15,
+        Drop::UiScale => 16,
     }
 }
 
-const DROP_SLOTS: usize = 16;
+const DROP_SLOTS: usize = 17;
 
 /// 按语言和下拉种类缓存；切换语言不改变选项对应的协议值。
 static RAW: [std::sync::OnceLock<Vec<(String, usize)>>; DROP_SLOTS * 2] =
@@ -65,6 +66,17 @@ fn build_options(drop: Drop) -> Vec<(String, usize)> {
             ("中文".into(), 1),
             ("English".into(), 2),
         ],
+        Drop::UiScale => crate::settings::UI_SCALE_OPTIONS
+            .iter()
+            .map(|&pct| {
+                let label = if pct == crate::settings::DEFAULT_UI_SCALE {
+                    crate::ui::feedback::text("100%（默认）", "100% (Default)").to_string()
+                } else {
+                    format!("{pct}%")
+                };
+                (label, usize::from(pct))
+            })
+            .collect(),
         Drop::TrayKind => crate::tray_prefs::TrayKind::ALL
             .iter()
             .enumerate()
@@ -169,6 +181,14 @@ pub fn drop_current(drop: Drop, d: &Data) -> String {
     let st = d.state;
     let text = match drop {
         Drop::Language => raw_options(drop)[d.cfg.language as usize].0.clone(),
+        Drop::UiScale => {
+            let pct = d.cfg.ui_scale;
+            if pct == crate::settings::DEFAULT_UI_SCALE {
+                crate::ui::feedback::text("100%（默认）", "100% (Default)").to_string()
+            } else {
+                format!("{pct}%")
+            }
+        }
         Drop::TrayKind => d
             .selected
             .map(|r| d.cfg.tray_for(&r.key).kind.label())
@@ -278,6 +298,7 @@ pub fn drop_selected(drop: Drop, d: &Data) -> usize {
     let st = d.state;
     let cur: usize = match drop {
         Drop::Language => d.cfg.language as usize,
+        Drop::UiScale => usize::from(d.cfg.ui_scale),
         Drop::TrayKind => d
             .selected
             .map(|r| d.cfg.tray_for(&r.key).kind as usize)

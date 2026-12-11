@@ -3,6 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 const MAX_REPORT_BYTES: usize = 10 * 1024;
+const MAX_ALL_DEVICES_BYTES: usize = 2048;
+const MAX_ALL_TRACE_BYTES: usize = 2560;
+const MAX_ALL_TRACE_EVENTS: usize = 24;
 const MAX_PRODUCT_BYTES: usize = 1024;
 const MAX_PRODUCT_CHARS: usize = 96;
 
@@ -29,9 +32,42 @@ pub fn collect_for_devices(devices: &[super::Candidate]) -> DeviceInventory {
             .map_err(|reason| CollectionFailure::new(Stage::Enumeration, &reason)));
     let mut inventory = inventory_for_devices(collected_at, result, devices, crate::diagnostics::anonymous_id);
     inventory.report.push('\n');
+    inventory.report.push_str(&render_all_devices(devices, MAX_ALL_DEVICES_BYTES));
+    inventory.report.push_str(&crate::backends::trace::render_recent(MAX_ALL_TRACE_EVENTS, MAX_ALL_TRACE_BYTES));
     inventory.report.push_str(&crate::backends::bluetooth::diagnostic_report());
     inventory.report.push_str(&crate::backends::xinput::diagnostic_report());
     inventory
+}
+
+/// 导出所有已检测到设备卡片的匿名摘要，确保反馈者选错设备或选「软件反馈」时也能看到全机型状态。
+pub(crate) fn render_all_devices(devices: &[super::Candidate], max_bytes: usize) -> String {
+    if devices.is_empty() {
+        return "All detected devices summary: none\n".into();
+    }
+    const HEADER: &str = "All detected devices summary (bounded; active cards across all backends)\n";
+    let footer_for = |listed: usize, omitted: usize| {
+        format!("listed_devices={listed}; omitted_devices={omitted}\n")
+    };
+    let mut rows = Vec::new();
+    let mut used = HEADER.len();
+    for (idx, device) in devices.iter().take(24).enumerate() {
+        let row = device.summary_line();
+        let next_footer = footer_for(idx + 1, devices.len().saturating_sub(idx + 1));
+        if used + row.len() + next_footer.len() > max_bytes {
+            break;
+        }
+        used += row.len();
+        rows.push(row);
+    }
+    let listed = rows.len();
+    let omitted = devices.len().saturating_sub(listed);
+    let mut output = String::with_capacity(used + 64);
+    output.push_str(HEADER);
+    for row in rows {
+        output.push_str(&row);
+    }
+    output.push_str(&footer_for(listed, omitted));
+    output
 }
 
 fn inventory_for_devices(
@@ -775,5 +811,35 @@ mod tests {
         }
         assert_valid_report(&empty);
         assert_valid_report(&failed_interface);
+    }
+
+    #[test]
+    fn all_devices_summary_lists_every_active_card_within_budget_without_private_fields() {
+        assert_eq!(render_all_devices(&[], MAX_ALL_DEVICES_BYTES), "All detected devices summary: none\n");
+        let mut iface = interface(r"\\?\hid#vid_3554&pid_fa09&mi_01#private-path-secret#{hid}");
+        iface.vendor_id = 0x3554;
+        iface.product_id = 0xfa09;
+        iface.serial = "private-serial-secret".into();
+        let mut dev = known_device(Some(&iface));
+        dev.label = "private-custom-alias".into();
+        dev.device.name = "2.4G 键盘".into();
+        dev.device.family = "keyboard".into();
+        dev.device.connection = "2.4GHz".into();
+        dev.battery = "—".into();
+        dev.diagnostics = "Reading: Unavailable\nConnected: false\nProvider: MCHOSE keyboard\n".into();
+        let summary = render_all_devices(&[dev.clone()], MAX_ALL_DEVICES_BYTES);
+        assert!(summary.contains("All detected devices summary"));
+        assert!(summary.contains("model=\"2.4G 键盘\""));
+        assert!(summary.contains("provider=MCHOSE keyboard"));
+        assert!(summary.contains("VID/PID=3554:FA09"));
+        assert!(summary.contains("listed_devices=1; omitted_devices=0"));
+        for secret in ["private-path-secret", "private-serial-secret", "private-custom-alias"] {
+            assert!(!summary.contains(secret));
+        }
+
+        let many: Vec<_> = (0..30).map(|_| dev.clone()).collect();
+        let bounded = render_all_devices(&many, 480);
+        assert!(bounded.len() <= 480);
+        assert!(bounded.contains("omitted_devices="));
     }
 }

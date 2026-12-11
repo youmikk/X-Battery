@@ -867,6 +867,26 @@ pub(super) fn pick_drop(env: &UiEnv, d: Drop, idx: usize) {
                 env.canvas.repaint_now();
             }
         }
+        Drop::UiScale => {
+            if let Ok(pct) = u16::try_from(code) {
+                if crate::settings::UI_SCALE_OPTIONS.contains(&pct) {
+                    if env.set_cfg(|cfg| cfg.ui_scale = pct).is_err() { return; }
+                    let old_scale = env.canvas.scale();
+                    let new_scale = crate::ui::frame::effective_scale(pct);
+                    crate::ui::frame::set_ui_scale_pct(pct);
+                    env.canvas.set_scale(new_scale);
+                    if let Some(hwnd) = env.window.handle.hwnd() {
+                        crate::ui::frame::resize_for_scale(hwnd as crate::win32::Handle, old_scale, new_scale);
+                    }
+                    env.canvas.refit();
+                    env.say(if crate::i18n::english() {
+                        format!("✔ Interface scale set to {pct}%")
+                    } else {
+                        format!("✔ 界面缩放已设为 {pct}%")
+                    });
+                }
+            }
+        }
         Drop::TrayDevice | Drop::TaskbarMonitor => {}
         Drop::TrayKind => {
             if let Some(key) = env.canvas.with_ui(|u| u.selected_device.clone()) {

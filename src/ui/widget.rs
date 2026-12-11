@@ -72,6 +72,7 @@ pub enum Drop {
     TaskbarMonitor,
     DeviceLowThreshold,
     Language,
+    UiScale,
 }
 
 /// [`Drop::Palette`] 里代表「灯光颜色」的槽位值。
