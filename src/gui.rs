@@ -3830,7 +3830,12 @@ pub fn run(
     ));
     if show_main {
         unsafe {
+            win32::ShowWindow(hwnd, 5);
             let _ = crate::win32::ShowWindow(hwnd, 1);
+            if win32::IsWindowVisible(hwnd) == 0 {
+                let _ = crate::win32::ShowWindow(hwnd, 5);
+            }
+            win32::BringWindowToTop(hwnd);
         }
         // 显示之后**在同一条线程里立刻**把首帧画完，再进消息循环。
         //

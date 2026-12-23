@@ -463,11 +463,17 @@ fn wake_existing() -> bool {
         return false;
     }
     unsafe {
-        // SW_RESTORE(9)：最小化或被托盘隐藏时都能显示并激活。
+        // 隐藏到托盘和最小化是两种不同状态，分别执行 SHOW 与 RESTORE；
+        // 最后显式核验可见性，不能只凭 ShowWindow 返回值判断是否成功。
+        crate::win32::ShowWindow(hwnd, 5);
         crate::win32::ShowWindow(hwnd, 9);
+        if crate::win32::IsWindowVisible(hwnd) == 0 {
+            crate::win32::ShowWindow(hwnd, 1);
+        }
+        crate::win32::BringWindowToTop(hwnd);
         crate::win32::SetForegroundWindow(hwnd);
+        crate::win32::IsWindowVisible(hwnd) != 0
     }
-    true
 }
 
 fn check_single_instance(launch: GuiLaunch) -> Instance {
