@@ -1,6 +1,6 @@
-1.5.31
+1.5.32
 
-- Added a one-shot wake-up guard for the HECATE G5 Max wireless receiver to recover battery readings after an initially silent state.
-- Added battery support for Flydigi APEX 6 Pro, BIGBIG WON controllers, ATACK SHARK 2.4G mice, ROG Strix Scope II 96, and JAMES DONKEY A3 3.0.
-- Improved 258A:01BB battery fallback for ilovbee B98 keyboards and corrected EWEADN X23 Pro / Max devices being misidentified as HJS S1-V2.
-- Fixed click and context-menu callback identification for multi-device tray icons.
+- Fixed tray single-click handling stealing the double-click gesture so double-clicking the tray icon opens the main window reliably.
+- Fixed icon identification in version-4 tray callbacks for left-click, right-click, and double-click across multiple icons.
+- Added battery support for Sony INZONE H5 and the MCHOSE K99 2.4G receiver.
+- Hardened main-window visibility when launching manually or waking an existing instance.
