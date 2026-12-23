@@ -25,7 +25,7 @@ fn control(i: &HidInterface) -> Option<&'static str> {
     if i.vendor_id != SONY_VID || i.usage_page != 0xff04
         || i.input_len != 64 || i.output_len != 64 { return None; }
     match (i.product_id, i.usage) {
-        (0x0ebf, 2) => Some("Sony INZONE H5"),
+        (0x0ebf, 1 | 2) => Some("Sony INZONE H5"),
         (0x0fa8, 1) if i.path.to_ascii_lowercase().split(['#', '&']).any(|p| p == "mi_05") =>
             Some("Sony INZONE H9 II"),
         _ => None,
@@ -645,7 +645,10 @@ mod tests {
         let h5 = interface();
         assert_eq!(control(&h5), Some("Sony INZONE H5"));
         let mut other = h5.clone(); other.usage = 1;
+        assert_eq!(control(&other), Some("Sony INZONE H5"));
+        other.usage = 0;
         assert!(control(&other).is_none());
+        other.usage = 1;
         other.product_id = 0x0fa8;
         assert!(control(&other).is_none());
         other.path = "\\\\?\\HID#VID_054C&PID_0FA8&MI_05&COL03#headset-b".into();
