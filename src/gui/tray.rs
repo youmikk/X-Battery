@@ -9,70 +9,45 @@ pub(super) const TASKBAR_CALLBACK_MSG: u32 = 0x8000 + 101;
 pub(super) const NIN_SELECT: u32 = 0x0400;
 pub(super) const NIN_KEYSELECT: u32 = 0x0401;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TrayAction {
-    Open,
-    Close,
-    Main,
-    Menu,
-}
-
 #[derive(Clone, Copy, Default)]
 pub(super) struct TrayClicks {
-    pressed_was_open: Option<bool>,
-    last_release: Option<u32>,
-    suppress_release: bool,
+    pub(super) pending: Option<(u32, bool)>,
+    pub(super) pressed_was_open: Option<bool>,
+    pub(super) suppress_release: bool,
 }
 
 impl TrayClicks {
-    /// 首次松开马上切换面板。只记录时间戳来识别重复通知和随后的双击。
-    pub(super) fn handle(
-        &mut self,
-        event: u32,
-        timestamp: u32,
-        interval: u32,
-        was_open: bool,
-    ) -> Option<TrayAction> {
-        use winapi::um::winuser::{
-            WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP,
-        };
-        let recent = self.last_release.is_some_and(|t| timestamp.wrapping_sub(t) <= interval);
-        let toggle = |open| if open { TrayAction::Close } else { TrayAction::Open };
-        match event {
-            WM_LBUTTONDOWN => {
-                self.pressed_was_open = Some(was_open);
-                self.suppress_release = false;
-                None
-            }
-            WM_LBUTTONUP | NIN_SELECT => {
-                if self.suppress_release || (self.pressed_was_open.is_none() && recent) {
-                    return None;
-                }
-                self.last_release = Some(timestamp);
-                Some(toggle(self.pressed_was_open.take().unwrap_or(was_open)))
-            }
-            WM_LBUTTONDBLCLK if !self.suppress_release => {
-                self.last_release = None;
-                if recent {
-                    self.pressed_was_open = None;
-                    self.suppress_release = true;
-                    Some(TrayAction::Main)
-                } else {
-                    // 只有来自这个托盘图标的连续点击才打开主窗口。
-                    self.pressed_was_open = Some(was_open);
-                    None
-                }
-            }
-            NIN_KEYSELECT => {
-                *self = Self::default();
-                Some(toggle(was_open))
-            }
-            WM_RBUTTONUP | WM_CONTEXTMENU => {
-                *self = Self::default();
-                Some(TrayAction::Menu)
-            }
-            _ => None,
+    pub(super) fn press(&mut self, was_open: bool) {
+        self.pressed_was_open = Some(was_open);
+        self.suppress_release = false;
+    }
+
+    pub(super) fn release(&mut self, timestamp: u32, was_open: bool) -> bool {
+        if self.suppress_release || self.pending.is_some() {
+            return false;
         }
+        self.pending = Some((timestamp, self.pressed_was_open.take().unwrap_or(was_open)));
+        true
+    }
+
+    pub(super) fn double_click(&mut self, timestamp: u32, interval: u32) -> bool {
+        if self.suppress_release {
+            return false;
+        }
+        let valid = self.pending.take().is_some_and(|(first, _)| {
+            timestamp.wrapping_sub(first) <= interval
+        });
+        self.pressed_was_open = None;
+        self.suppress_release = valid;
+        valid
+    }
+
+    pub(super) fn finish_single(&mut self) -> Option<bool> {
+        self.pending.take().map(|(_, was_open)| was_open)
+    }
+
+    pub(super) fn cancel(&mut self) {
+        *self = Self::default();
     }
 }
 
