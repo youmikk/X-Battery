@@ -127,7 +127,7 @@ impl DualIcon {
             let label = slot.label(cfg.tray_icon_style);
             let value = match pinned(cfg, devices, slot) {
                 Some(r) => format!("{} · {}", short_name(cfg.device_name(r)), status(r)),
-                None if cfg.tray_key(slot).is_some() => {
+                None if cfg.tray_key(slot).is_some() && !cfg.tray_name(slot).is_empty() => {
                     format!(
                         "{} · {}",
                         short_name(cfg.tray_name(slot)),

@@ -199,6 +199,9 @@ pub enum Act {
     ToggleDeviceTray,
     SetSecondaryTrayDevice,
     ToggleDeviceTaskbar,
+    HideDevice(u64),
+    RestoreDevice(u64),
+    ManageHiddenDevices,
     /// 切页。
     Nav(Page),
     SettingsSection(SettingsSection),

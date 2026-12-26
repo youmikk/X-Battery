@@ -186,6 +186,44 @@ fn read_with(t: &Target, transport: &mut impl Transport) -> Result<Snapshot, Str
         sensor_mode: Default::default(),})
 }
 
+// #146: VT9 Pro 1K has a separate 32-byte command collection. Keep the
+// passive device identity and never route this through the 1851 discovery.
+fn vt9_command<'a>(listener: &HidInterface, interfaces: &'a [HidInterface]) -> Option<&'a HidInterface> {
+    if (listener.vendor_id, listener.product_id, listener.usage_page, listener.usage,
+        listener.input_len, listener.output_len, listener.feature_len)
+        != (0x24ae, 0x185a, 0xff00, 2, 7, 7, 0) { return None; }
+    let group = channel::collection_group(listener);
+    let mut matches = interfaces.iter().filter(|i| {
+        (i.vendor_id, i.product_id, i.usage_page, i.usage, i.input_len, i.output_len, i.feature_len)
+            == (0x24ae, 0x185a, 0xff00, 0xe, LENGTH, LENGTH, 0)
+            && i.serial == listener.serial && channel::collection_group(i) == group
+            && !i.path.eq_ignore_ascii_case(&listener.path)
+    });
+    let command = matches.next()?;
+    matches.next().is_none().then_some(command)
+}
+
+pub(super) fn vt9_battery(api: &HidApi, listener: &HidInterface) -> Option<Battery> {
+    let scan = enumeration::scan(api).ok()?;
+    let i = vt9_command(listener, &scan.interfaces)?;
+    let d = descriptor::Descriptor::open(api, i)?;
+    if !d.initialized_input_output_report(i, REPORT, LENGTH) { return None; }
+    let lock = channel::lock(&channel::collection_group(i));
+    let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+    let mut io = NativeTransport::open(i).ok()?;
+    let started = Instant::now();
+    let result = (|| {
+        io.send(&request(), 250).ok()?;
+        std::thread::sleep(Duration::from_millis(50));
+        let reply = io.receive(REPORT, 500).ok()?;
+        battery(&reply).filter(|b| b.percent != Some(0) || b.charging == Some(true))
+    })();
+    trace::record(i, BackendId::RapooVt3Pro, "query-vt9", 0xaa, REPORT, LENGTH.into(),
+        io.reply_bytes.unwrap_or(0), started, if result.is_some() { trace::Outcome::Ok }
+        else if io.reply_bytes.is_some() { trace::Outcome::InvalidData } else { trace::Outcome::NoReply });
+    result
+}
+
 impl DeviceBackend for RapooLegacy {
     fn discover(&self, api: &HidApi, interfaces: &[HidInterface]) -> Result<Vec<Target>, String> {
         Ok(candidates(interfaces).into_iter().filter(|i| proven(api, i)).map(target).collect())
@@ -218,6 +256,25 @@ impl DeviceBackend for RapooLegacy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vt9_only_queries_its_own_unambiguous_command_collection() {
+        let mut command = interface("vt9");
+        command.product_id = 0x185a;
+        command.path = r"\\?\hid#vid_24ae&pid_185a&mi_01&col04#8&abc&0003#{hid}".into();
+        let mut listener = command.clone();
+        listener.path = command.path.replace("col04", "col05").replace("0003", "0004");
+        listener.usage = 2;
+        listener.input_len = 7;
+        listener.output_len = 7;
+        let mut other = command.clone();
+        other.path = other.path.replace("abc", "xyz");
+        assert!(vt9_command(&listener, &[other]).is_none());
+        assert!(vt9_command(&listener, std::slice::from_ref(&command)).is_some());
+        assert!(vt9_command(&listener, &[command.clone(), command.clone()]).is_none());
+        listener.product_id = 0x1205;
+        assert!(vt9_command(&listener, &[command]).is_none());
+    }
 
     fn interface(instance: &str) -> HidInterface {
         HidInterface { path: format!(r"\\?\hid#vid_24ae&pid_1851&mi_01&col04#8&{instance}&0004#{{hid}}"),

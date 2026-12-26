@@ -523,7 +523,8 @@ fn device_tray_settings(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) 
     let in_taskbar = d.cfg.device_in_taskbar(&device.key);
     let custom_low = d.cfg.device_low_threshold(&device.key);
     c.h2(p, crate::tr!("设备偏好"), false);
-    let rows = 3
+    let hide_id = u64::from_str_radix(&device.key, 16).ok().filter(|_| device.key.len() == 16);
+    let rows = 3 + usize::from(hide_id.is_some())
         + usize::from(show_tray_device)
         + usize::from(d.cfg.taskbar_widget_enabled);
     let card = c.card(p, layout::ROW_H * rows as f32);
@@ -668,6 +669,15 @@ fn device_tray_settings(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) 
         Drop::DeviceLowThreshold,
         d,
     );
+    if let Some(id) = hide_id {
+        row_rule(p, card, area);
+        let area = row_area(card, y + layout::ROW_H * 3.0);
+        let ctl = row_label(p, area, crate::ui::feedback::text("隐藏此设备", "Hide this device"),
+            Some(crate::ui::feedback::text("从首页、托盘和任务栏隐藏，暂停提醒。可在设置中恢复",
+                "Hide from Home, tray and taskbar. Pause alerts until restored in Settings.")), 100.0);
+        button(p, ui, R::new(ctl.x, ctl.cy() - 15.0, ctl.w, 30.0),
+            crate::ui::feedback::text("隐藏", "Hide"), false, Act::HideDevice(id));
+    }
     c.y = card.bottom();
 }
 
@@ -808,8 +818,13 @@ fn draw_toast(p: &mut Painter, ui: &mut Ui, d: &Data, f: &Frame) {
     let icon_d = 18.0;
     let pad_x = 12.0;
     let gap = 9.0;
-    let w = (tw + pad_x * 2.0 + icon_d + gap).min(f.width.max(180.0));
-    let h = 40.0;
+    // GDI+ 的字形边距和像素取整可能吃掉最后一个字。短提示留出余量，
+    // 达到内容区宽度后按实际可用宽度换行，并保持提示底边的位置不变。
+    let chrome = pad_x * 2.0 + icon_d + gap;
+    let w = (tw.ceil() + chrome + 12.0).min(f.width);
+    let text_w = w - chrome;
+    let text_h = p.wrapped_height(body, font::HINT, text_w);
+    let h = (text_h + 16.0).clamp(40.0, (f.viewport.h - 40.0).max(40.0));
     let r = R::new(
         f.content.x + (f.width - w) / 2.0,
         scroll + view_h - h - 20.0,
@@ -844,13 +859,11 @@ fn draw_toast(p: &mut Painter, ui: &mut Ui, d: &Data, f: &Frame) {
         Align::Center,
     );
 
-    p.text(
+    p.text_wrap_centered(
         body,
-        R::new(r.x + pad_x + icon_d + gap, r.y, r.w - pad_x * 2.0 - icon_d - gap, r.h),
+        R::new(r.x + pad_x + icon_d + gap, r.y, text_w, r.h),
         font::HINT,
-        false,
         a(t.text),
-        Align::Left,
     );
 
     // 吃掉点击：否则浮层底下的按钮会被误触（`ui.hot` 登记后

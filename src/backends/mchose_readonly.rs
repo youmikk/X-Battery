@@ -89,7 +89,8 @@ fn reports(api: &HidApi, i: &HidInterface) -> Vec<(u8, u16)> {
         if protocol(i) == Some(Protocol::Ultra) && length == 65 {
             return a5_ultra_receiver(i) && (d.feature_byte_report(i, id, 21)
                 || d.feature_byte_report(i, id, 65)
-                || d.feature_reports(i, 65, &[id], &[0x11, 0x12]));
+                || d.feature_reports(i, 65, &[id], &[0x11, 0x12])
+                || d.initialized_feature_report(i, id));
         }
         d.feature_byte_report(i, id, length)
     })
@@ -157,17 +158,40 @@ trait Transport {
     fn pause(&mut self, duration: Duration);
 }
 
-struct Native(FeatureChannel);
+struct Native {
+    channel: FeatureChannel,
+    reply_bytes: usize,
+}
 impl Transport for Native {
     fn now(&self) -> Instant { Instant::now() }
-    fn send(&mut self, packet: &[u8], timeout: u32) -> Result<(), String> { self.0.send(packet, timeout) }
-    fn receive(&mut self, report: u8, timeout: u32) -> Result<Vec<u8>, String> { self.0.receive_raw(report, timeout) }
+    fn send(&mut self, packet: &[u8], timeout: u32) -> Result<(), String> { self.channel.send(packet, timeout) }
+    fn receive(&mut self, report: u8, timeout: u32) -> Result<Vec<u8>, String> {
+        let frame = self.channel.receive_raw(report, timeout)?;
+        self.reply_bytes = frame.len();
+        Ok(frame)
+    }
     fn pause(&mut self, duration: Duration) { std::thread::sleep(duration); }
 }
 
 fn remaining(deadline: Instant, now: Instant) -> Option<u32> {
     let ms = deadline.checked_duration_since(now)?.as_millis().min(200) as u32;
     (ms > 0).then_some(ms)
+}
+
+fn status_reply(p: Protocol, report: u8, length: u16, frame: &[u8]) -> Option<Battery> {
+    // Some transports omit the leading report ID or return 64 rather than
+    // 65 bytes. Restrict this to the exact A5 Ultra receiver's full buffer.
+    if p == Protocol::Ultra && report == 0x11 && length == 65 {
+        if frame.first() == Some(&0xf9) && matches!(frame.len(), 20 | 64) {
+            let mut numbered = vec![report];
+            numbered.extend_from_slice(frame);
+            return battery(p, report, &numbered);
+        }
+        if frame.len() == 64 {
+            return battery(p, report, &frame[..21]);
+        }
+    }
+    battery(p, report, frame)
 }
 
 fn query_with(p: Protocol, report: u8, length: u16, deadline: Instant, io: &mut impl Transport) -> Option<Battery> {
@@ -179,7 +203,7 @@ fn query_with(p: Protocol, report: u8, length: u16, deadline: Instant, io: &mut 
         io.pause(pause);
         let frame = io.receive(report, remaining(deadline, io.now())?).ok();
         if io.now() >= deadline { return None; }
-        if let Some(value) = frame.as_deref().and_then(|r| battery(p, report, r)) { return Some(value); }
+        if let Some(value) = frame.as_deref().and_then(|r| status_reply(p, report, length, r)) { return Some(value); }
     }
     None
 }
@@ -204,7 +228,15 @@ fn read_with(t: &Target, available: &[(u8, u16)],
 
 impl DeviceBackend for MchoseReadonly {
     fn discover(&self, api: &HidApi, interfaces: &[HidInterface]) -> Result<Vec<Target>, String> {
-        Ok(candidates(interfaces).into_iter().filter(|i| !reports(api, i).is_empty()).map(target).collect())
+        Ok(candidates(interfaces).into_iter().filter(|i| {
+            let started = Instant::now();
+            let found = !reports(api, i).is_empty();
+            if !found && a5_ultra_receiver(i) {
+                trace::record(i, BackendId::MchoseReadonly, "feature-descriptor", 0x11, 6,
+                    0, 0, started, trace::Outcome::InvalidData);
+            }
+            found
+        }).map(target).collect())
     }
 
     fn read(&self, api: &HidApi, t: &Target, _: bool) -> Result<Snapshot, String> {
@@ -220,11 +252,17 @@ impl DeviceBackend for MchoseReadonly {
         let deadline = Instant::now() + Duration::from_millis(1800);
         read_with(t, &available, |p, report, length| {
             let started = Instant::now();
-            let mut io = Native(FeatureChannel::open_with_length(current, usize::from(length)).ok()?);
+            let Ok(channel) = FeatureChannel::open_with_length(current, usize::from(length)) else {
+                trace::record(current, BackendId::MchoseReadonly, "open-feature", u16::from(report),
+                    0, 0, 0, started, trace::Outcome::NoReply);
+                return None;
+            };
+            let mut io = Native { channel, reply_bytes: 0 };
             let sample = query_with(p, report, length, deadline, &mut io);
             trace::record(current, BackendId::MchoseReadonly, "query-battery", u16::from(report),
-                if p == Protocol::LegacyA5 { 0x83 } else { 6 }, usize::from(length), 0, started,
-                if sample.is_some() { trace::Outcome::Ok } else { trace::Outcome::NoReply });
+                if p == Protocol::LegacyA5 { 0x83 } else { 6 }, usize::from(length), io.reply_bytes, started,
+                if sample.is_some() { trace::Outcome::Ok }
+                else if io.reply_bytes > 0 { trace::Outcome::InvalidData } else { trace::Outcome::NoReply });
             sample
         })
     }
@@ -400,7 +438,14 @@ mod tests {
         assert_eq!(s.battery.unwrap().percent, Some(67));
         assert!(!s.dpi.writable && !s.polling_rate.writable);
         assert!(battery(Protocol::Ultra, 0x11, &reply[..64]).is_none());
+        for frame in [&reply[1..], &reply[1..21], &reply[..64]] {
+            assert_eq!(status_reply(Protocol::Ultra, 0x11, 65, frame).unwrap().percent, Some(67));
+            assert!(status_reply(Protocol::Ultra, 0x11, 21, frame).is_none());
+        }
+        assert!(status_reply(Protocol::Ultra, 0x12, 65, &reply[1..]).is_none());
+        assert!(status_reply(Protocol::Ultra, 0x11, 65, &reply[..12]).is_none());
         reply[4] ^= 1;
+        assert!(status_reply(Protocol::Ultra, 0x11, 65, &reply[1..]).is_none());
         assert!(battery(Protocol::Ultra, 0x11, &reply).is_none());
         i.product = "g3 mouse 8k".into();
         assert!(read_with(&target(&i), &[(0x11, 65)], |_, _, _| panic!()).is_err());

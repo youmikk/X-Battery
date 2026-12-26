@@ -1,4 +1,4 @@
-//! VT3 PRO MAX / VT9Pro / VT9 Pro 4K：仅监听 FF00:0002 的 BB 状态，不发送命令。
+//! Listen for BB status. Only the VT9 Pro 1K also has a verified BA battery query.
 use super::*;
 use crate::hid::HidDevice;
 use std::time::{Duration, Instant};
@@ -66,6 +66,13 @@ impl DeviceBackend for RapooVt3Pro {
         let i = target.hid()?;
         if target.backend != BackendId::RapooVt3Pro || target.address != 0 || !proven(api, i) {
             return Err(UNAVAILABLE.into());
+        }
+        if i.product_id == 0x185a {
+            if let Some(battery) = super::rapoo_legacy::vt9_battery(api, i) {
+                return Ok(Snapshot { target: target.clone(), battery: Some(battery),
+                    battery_at: Some(Instant::now()), connected: true, battery_unavailable: false,
+                    dpi: Dpi::default(), polling_rate: Default::default(), sensor_mode: Default::default() });
+            }
         }
         let mut device = HidDevice::open_read_only(i)?;
         let started = Instant::now();

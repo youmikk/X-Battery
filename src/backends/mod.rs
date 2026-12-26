@@ -409,7 +409,8 @@ impl BackendId {
     /// 被动状态采样需要及时发布到界面，不能沿用主动查询的长间隔。
     pub fn publish_interval_limit_ms(self) -> Option<u64> {
         match self {
-            Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2 => Some(60_000),
+            Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova => Some(60_000),
+            Self::HjsS1V2 => Some(5_000),
             Self::NdiyN1 => Some(10_000),
             Self::BarracudaX => Some(60_000),
             Self::AppleTrackpad => Some(60_000),

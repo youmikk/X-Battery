@@ -225,7 +225,22 @@ fn settings_general(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
 }
 
 fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
-    c.h2(p, crate::tr!("托盘与任务栏"), true);
+    let hidden = &d.cfg.hidden_devices;
+    if !hidden.is_empty() {
+        c.h2(p, crate::ui::feedback::text("已隐藏设备", "Hidden devices"), true);
+        let card = c.card(p, layout::ROW_H * hidden.len() as f32);
+        for (index, (key, name)) in hidden.iter().enumerate() {
+            let Ok(id) = u64::from_str_radix(key, 16) else { continue };
+            let area = row_area(card, card.y + layout::ROW_H * index as f32);
+            let title = if name.is_empty() { key } else { name };
+            let ctl = row_label(p, area, title, Some(key), 110.0);
+            button(p, ui, R::new(ctl.x, ctl.cy() - 15.0, ctl.w, 30.0),
+                crate::ui::feedback::text("恢复显示", "Restore"), false, Act::RestoreDevice(id));
+            if index + 1 < hidden.len() { row_rule(p, card, area); }
+        }
+        c.y = card.bottom();
+    }
+    c.h2(p, crate::tr!("托盘与任务栏"), hidden.is_empty());
     use crate::settings::{TrayIconStyle, TraySlot};
     let style = d.cfg.tray_icon_style;
     let show_tray_device = d.cfg.shows_tray_battery_device();

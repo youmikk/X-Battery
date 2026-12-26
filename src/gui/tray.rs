@@ -151,7 +151,8 @@ fn device_tooltip(
             )
         })
         .unwrap_or_else(|| {
-            if !cfg.uses_multi_tray_icons() && cfg.tray_device.is_some() && !readings.is_empty() {
+            if !cfg.uses_multi_tray_icons() && cfg.tray_device.is_some()
+                && !cfg.tray_name(crate::settings::TraySlot::Primary).is_empty() && !readings.is_empty() {
                 format!(
                     "{} · {}",
                     cfg.tray_name(crate::settings::TraySlot::Primary),

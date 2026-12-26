@@ -1943,6 +1943,31 @@ mod animation_tests {
     }
 
     #[test]
+    fn toast_keeps_short_messages_compact_and_wraps_long_messages_at_display_scale() {
+        let fixture = TestCanvas::new();
+        fixture.paint_pages();
+        let message = "已隐藏，可在「设置 → 电量与托盘」恢复";
+        let render = |text: &str| {
+            fixture.canvas.with_ui_mut(|ui| ui.set_status(text));
+            fixture.canvas.repaint_now();
+            fixture.canvas.with_ui(|ui| {
+                let toast = ui.hots.last().unwrap();
+                assert_eq!(toast.act, Act::None);
+                toast.rect
+            })
+        };
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            fixture.canvas.set_scale(scale);
+            let short = render(message);
+            assert_eq!(short.h, 40.0);
+            let long = render(&message.repeat(5));
+            assert!(long.h > short.h);
+            assert!((long.bottom() - short.bottom()).abs() < 0.01);
+            assert!(long.x >= 0.0 && long.right() <= 800.0 / scale);
+        }
+    }
+
+    #[test]
     fn toast_expiry_stops_timer_and_static_charging_does_not_restart_it() {
         let fixture = TestCanvas::new();
         fixture.canvas.with_ui_mut(|ui| {

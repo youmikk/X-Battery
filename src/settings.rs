@@ -154,6 +154,8 @@ pub struct Settings {
     pub device_order: Vec<String>,
     /// 用户隐藏、不在任务栏电量条中显示的设备 key 集合。
     pub taskbar_hidden: std::collections::BTreeSet<String>,
+    /// Stable identity and last displayed name, including disconnected devices.
+    pub hidden_devices: std::collections::BTreeMap<String, String>,
     /// 单台设备的低电量提醒阈值覆盖（%），未设置则跟随全局 `low_battery_threshold`。
     pub device_low_threshold: std::collections::BTreeMap<String, u8>,
     pub tray_device: Option<String>,
@@ -219,6 +221,7 @@ impl Default for Settings {
             dpi_presets: Default::default(),
             device_order: Vec::new(),
             taskbar_hidden: Default::default(),
+            hidden_devices: Default::default(),
             device_low_threshold: Default::default(),
             tray_device: None,
             tray_device_name: String::new(),
@@ -473,6 +476,9 @@ impl Settings {
                     if let Some(pref) = parsed { s.dpi_presets.insert(id.to_ascii_lowercase(), pref); }
                     else { warnings.push("DPI 预设配置无效，已忽略".into()); }
                 }
+                key if key.starts_with("hidden_device.") => {
+                    s.hide_device(&key["hidden_device.".len()..], v);
+                }
                 key if key.starts_with("device_name.") => {
                     let id = &key[12..];
                     if id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -652,6 +658,9 @@ impl Settings {
         if !self.device_order.is_empty() {
             s.push_str(&format!("device_order={}\n", self.device_order.join(",")));
         }
+        for (key, name) in &self.hidden_devices {
+            s.push_str(&format!("hidden_device.{key}={name}\n"));
+        }
         if !self.taskbar_hidden.is_empty() {
             let hidden = self.taskbar_hidden.iter().cloned().collect::<Vec<_>>().join(",");
             s.push_str(&format!("taskbar_hidden={hidden}\n"));
@@ -699,6 +708,9 @@ impl Settings {
     }
 
     pub fn tray_name(&self, slot: TraySlot) -> &str {
+        if self.tray_key(slot).is_some_and(|key| self.hidden_devices.contains_key(key)) {
+            return "";
+        }
         self.tray_key(slot)
             .and_then(|key| self.device_names.get(key))
             .map(String::as_str)
@@ -800,9 +812,15 @@ impl Settings {
         Ok(())
     }
 
+    pub fn hide_device(&mut self, key: &str, name: &str) {
+        if key.len() != 16 || !key.bytes().all(|b| b.is_ascii_hexdigit()) { return; }
+        let name: String = name.trim().chars().filter(|c| !c.is_control()).take(80).collect();
+        self.hidden_devices.insert(key.to_ascii_lowercase(), name);
+    }
+
     pub fn device_in_taskbar(&self, key: &str) -> bool {
         let normalized = key.trim().to_ascii_lowercase();
-        !self.taskbar_hidden.contains(&normalized)
+        !self.taskbar_hidden.contains(&normalized) && !self.hidden_devices.contains_key(&normalized)
     }
 
     pub fn set_device_in_taskbar(&mut self, key: &str, visible: bool) {
@@ -861,6 +879,7 @@ impl Settings {
         let multi = self.uses_multi_tray_icons();
         readings.iter().filter(move |r| {
             self.tray_icon_style == TrayIconStyle::BatteryNumber
+                && !self.hidden_devices.contains_key(&r.key)
                 && r.display_percent().is_some()
                 && if multi {
                     self.device_in_tray_multi(&r.key)
@@ -1196,6 +1215,18 @@ mod preset_tests {
         let (reloaded_done, warnings) = Settings::parse_collect(&done.to_text());
         assert!(warnings.is_empty());
         assert!(reloaded_done.onboarding_completed);
+    }
+
+    #[test]
+    fn hidden_preferences_only_accept_stable_ids_and_roundtrip_disconnected_names() {
+        let mut cfg = Settings::default();
+        cfg.hide_device("ABCDEF1234567890", "Keyboard = A\r\nB");
+        cfg.hide_device("invalid", "Mouse");
+        let (saved, warnings) = Settings::parse_collect(&cfg.to_text());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(saved.hidden_devices.len(), 1);
+        assert_eq!(saved.hidden_devices["abcdef1234567890"], "Keyboard = AB");
+        assert!(saved.taskbar_hidden.is_empty());
     }
 
     #[test]

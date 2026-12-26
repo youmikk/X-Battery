@@ -449,6 +449,15 @@ pub(super) fn home(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mut C
         }
     }
     if d.readings.is_empty() {
+        if !d.cfg.hidden_devices.is_empty() {
+            let card = c.card(p, layout::ROW_H);
+            let area = row_area(card, card.y);
+            let label = crate::ui::feedback::text("当前没有可显示的设备", "No visible devices");
+            let ctl = row_label(p, area, label, None, 170.0);
+            button(p, ui, R::new(ctl.x, ctl.cy() - 15.0, ctl.w, 30.0),
+                crate::ui::feedback::text("管理已隐藏设备", "Manage hidden devices"), false, Act::ManageHiddenDevices);
+            c.y = card.bottom();
+        }
         if d.discovery_pending {
             p.text(
                 home_empty_message(true),

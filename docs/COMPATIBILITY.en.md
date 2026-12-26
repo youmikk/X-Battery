@@ -35,7 +35,7 @@ Soundcore Liberty 4 NC (A3947, #63) now has a dedicated battery-only RFCOMM stat
 
 Connected Bluetooth headsets can use a Windows battery from an inactive HFP service after independent device connection confirmation. Active sources take priority and conflicting levels remain unknown. Headsets with no battery keep their device card and audio controls (#70, #66, #63); hardware confirmation is pending.
 
-Added read-only paths for Rapoo VT9Pro `24AE:185A` (#69), ATK A87 Pro `373B:111F` (#67), SpeedNova `0B05:1AD0` Report 3 (#61), and HJS S1-V2 `A8A5:2255` Report F0 (#65). HJS charging is unknown. All require feedback-device verification. Active queries are isolated per interface, spaced 60 seconds after success and 300 seconds after failure, and never return cached measurements.
+Added read-only paths for Rapoo VT9Pro `24AE:185A` (#69), ATK A87 Pro `373B:111F` (#67), SpeedNova `0B05:1AD0` Report 3 (#61), and HJS S1-V2 `A8A5:2255` Report F0 (#65). HJS charging is unknown. All require feedback-device verification. See [protocol details](PROTOCOLS.en.md) for the HJS refresh change (#120) and the VT9 Pro battery query (#146). VT9 Pro DPI remains unavailable.
 
 KZZI K75 (#60) now has an exact receiver fingerprint; it does not establish keyboard connection or a battery percentage. XInput (#57) diagnostics include API return codes, battery type and level without inputs or HID association. PR #62 revalidates M220 before writes and checks the entire DPI table afterwards. PR #68 keeps receiver and USB identities separate.
 
@@ -332,7 +332,11 @@ These receivers use the verified `FF02:0002`, Report `08`, 17-byte input/output 
 
 Windows descriptors must prove exactly one Report `08` in both directions with 17 bytes. Invalid status, command, declared length, percentage or checksum produces no new reading. Other lengths and sibling collections on the same ID do not enter this power-only path. No matching hardware was available for project acceptance testing, so cold start, charging, deep-sleep wake and coexistence with VGN HUB still require hardware verification.
 
-## EWEADN X23 Pro
+## EWEADN X23 Pro and Max
+
+The experimental `A8A5:2255` battery query requires matching X23 Pro or Max product names and report layouts. The fixed full frame can arrive with the mouse off and is discarded. See [protocol details](PROTOCOLS.en.md).
+
+### Passive X23 Pro receiver
 
 Only `04F3:026F`, the exact product name `X23 Pro Receiver`, `MI_01` Collection `04` and usage `000A:0000` are accepted. The descriptor must prove one 32-byte Input report under the resolved USB receiver, with the confirmed report ID `0` or `4`. The app opens a read-only input handle and sends no Output, Feature, pairing or settings command.
 

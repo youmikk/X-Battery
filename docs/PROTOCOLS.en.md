@@ -2,6 +2,17 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+## Receiver updates after v1.5.33
+
+The following status queries use protocol details from the [Octans table](https://github.com/s0ng1v/Octans/blob/4ec55a17a3bc9a8c1b381f995148704d165a16ef/engine/prototable.h), [Octans parsers](https://github.com/s0ng1v/Octans/blob/4ec55a17a3bc9a8c1b381f995148704d165a16ef/engine/family_request.c) and [Wireless-Device-Battery-Monitor drivers](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/ed292953dd4254bf6f9b9908586c2084516f6d41/src/drivers). All await hardware confirmation.
+
+| Issue | Interface | Constraints |
+| --- | --- | --- |
+| #171 MCHOSE A5 Ultra | `0BDA:4762 / FF01:0001 / 21/0/65` | Allow Windows HID to prove Feature 11. Accept omitted IDs and 64-byte replies after checking F9, payload VID, model and level. |
+| #147 KZZI I75 | `3554:FA09 / FF02:0002 / 20/20/0` | Retry `13 4A 00` over interrupt OUT only on unidentified generic receivers after a missed control reply. Validate the 4A or CA checksum and keep the generic name. |
+| #146 Rapoo VT9 Pro 1K | `24AE:185A / FF00:000E / 32/32/0` | Require a unique sibling in the same group with matching serial. Send `BA A5 AA`, read Input BA and fall back to listening for BB. No DPI support. |
+| #123, #129 EWEADN X23 | `A8A5:2255 / FF01:0010` | Match exact Pro (64-byte F0) and Max (65-byte unnumbered) product names and layouts. Wait at least 30 seconds between requests. Reject zero and the fixed full frame also seen with the mouse off. |
+
 ## Battery queries for v1.5.32 reports
 
 The HID inventories in the issues were compared with [Octans](https://github.com/s0ng1v/Octans/blob/HEAD/engine/prototable.h), [Wireless-Device-Battery-Monitor](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/HEAD/src/drivers) and [FerrisPulse](https://github.com/Ferris-echo/FerrisPulse/tree/HEAD/src/Hardware). These battery-only changes have synthetic regression coverage and await hardware confirmation.
@@ -82,7 +93,7 @@ HJS S1-V2 uses its [official web driver](https://hjsdzhi.yjx2012.com/?productNam
 
 The Windows transport strips only the Report 0 slot of unnumbered inputs. Numbered input IDs remain in the complete frame. SpeedNova and HJS validate that ID against the descriptor before removing it and checking the payload length; the HJS input ID need not equal output F0. Regression tests use the actual transport normalization function and cover Report 0, numbered inputs, wrong IDs and short frames.
 
-Active paths revalidate the unique collection, path, product and serial under the channel lock. Success interval is 60 seconds; failure backoff is 300 seconds; unplugging resets the cache. No cached samples are returned. Synthetic protocol and lifecycle tests do not constitute hardware verification.
+These active paths revalidate the unique collection, path, product and serial under the channel lock. ATK and SpeedNova wait 60 seconds after success and 300 seconds after failure. To follow hardware DPI changes (#120), connected HJS devices use a maximum scheduled interval of five seconds with a three-second minimum after success and a 15-second backoff after failure. Unplugging resets the cache. No cached samples are returned. Hardware confirmation is pending.
 
 KZZI K75 receiver identification follows FerrisPulse [`457be39fddfc0f5061bd52c46db587572b35e5e5`](https://github.com/Ferris-echo/FerrisPulse/tree/457be39fddfc0f5061bd52c46db587572b35e5e5), `KzziDeviceHelper.cs`: query `13 05 01 00 02`, exact reply prefix `13 05 01 00 0A 02 00 00 00 00 37 00 01` and sum of the first 19 bytes. Receiver identity never establishes keyboard connection or battery, and no 4A query follows a confirmed K75 fingerprint. Anonymous XInput diagnostics include API return codes, battery type and level only, with no inputs or HID association.
 

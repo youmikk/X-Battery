@@ -404,6 +404,51 @@ use super::actions::apply_edit;
     }
 
     #[test]
+    fn hidden_device_survives_refresh_and_can_be_restored_from_an_empty_home() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let fixture = Fixture::new();
+        let devices = crate::mock::parse("keyboard|Office keyboard|44|0");
+        let key = devices[0].key.clone();
+        let id = u64::from_str_radix(&key, 16).unwrap();
+        {
+            let mut s = lock_shared(&fixture.shared);
+            s.cfg.tray_icon_style = crate::settings::TrayIconStyle::BatteryNumber;
+            s.cfg.bind_tray_device(crate::settings::TraySlot::Primary, &devices[0]);
+            s.replace_mock_readings(devices.clone());
+        }
+        fixture.canvas.with_ui_mut(|u| u.select_device(&key));
+        handle_act(Act::HideDevice(id), &fixture.env(&|_| Err(SAVE_ERROR.into())));
+        assert_eq!(lock_shared(&fixture.shared).readings.len(), 1);
+        let env = fixture.env(&|_| Ok(()));
+        handle_act(Act::HideDevice(id), &env);
+        assert_eq!(fixture.canvas.with_ui(|ui| ui.page), Page::Home);
+        {
+            let mut s = lock_shared(&fixture.shared);
+            assert!(s.readings.is_empty());
+            assert!(s.devices.contains_key(&key));
+            let saved = s.cfg.clone();
+            assert_eq!(saved.hidden_devices[&key], "Office keyboard");
+            assert!(saved.tray_name(crate::settings::TraySlot::Primary).is_empty());
+            assert!(saved.tray_numbers(&devices).next().is_none());
+            assert!(taskbar_strip_content(&devices, &saved).is_none());
+            s.cfg = saved;
+            s.replace_mock_readings(devices.clone());
+            assert!(s.readings.is_empty());
+        }
+        handle_act(Act::ManageHiddenDevices, &env);
+        assert_eq!(fixture.canvas.with_ui(|ui| ui.page), Page::Settings);
+        handle_act(Act::RestoreDevice(id), &env);
+        let mut s = lock_shared(&fixture.shared);
+        assert_eq!(s.readings.len(), 1);
+        assert!(s.cfg.hidden_devices.is_empty());
+        assert_eq!(s.cfg.tray_numbers(&devices).count(), 1);
+        s.cfg.hide_device(&key, "Hidden\nnotify_updates=false");
+        assert!(s.promote_device_key(&key, FIRST_DEVICE));
+        assert!(s.cfg.hidden_devices.contains_key(FIRST_DEVICE));
+        assert!(!s.cfg.to_text().contains("Hidden\nnotify_updates=false"));
+    }
+
+    #[test]
     fn switching_from_multi_to_single_selects_a_readable_device_immediately() {
         use crate::settings::TrayIconStyle;
         let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
@@ -1595,6 +1640,24 @@ use super::store_updates::StorePreparation;
             }) }, connected: true, battery_unavailable: false, battery_at: Some(std::time::Instant::now()), polling_rate: Default::default(),
  sensor_mode: Default::default(), dpi: Dpi::default(), battery: Some(Battery { estimated_percent: None, percent: Some(percent),
                 charging: Some(false), voltage_mv: None, approximate: false, level: None }) }
+    }
+
+    #[test]
+    fn hjs_keeps_fresh_rate_and_inactive_stages_when_current_dpi_is_unchanged() {
+        let mut old = snapshot(BackendId::HjsS1V2, "hjs", 75);
+        old.dpi.current = Some(2400);
+        old.dpi.active_stage = Some(0);
+        old.dpi.stages = vec![crate::device::DpiStage { index: 0, value: 2400 },
+            crate::device::DpiStage { index: 1, value: 3200 }];
+        old.polling_rate.current = Some(1000);
+        let mut live = old.clone();
+        let previous = history_owner_device("hjs", DeviceFamily::Mouse, false, Some(old));
+        live.dpi.stages[1].value = 4800;
+        live.polling_rate.current = Some(500);
+        preserve_configuration(&mut live, &previous, std::time::Instant::now());
+        assert_eq!(live.dpi.stages[1].value, 4800);
+        assert_eq!(live.polling_rate.current, Some(500));
+        assert!(!live.dpi.writable && !live.polling_rate.writable);
     }
 
     fn history_owner_device(

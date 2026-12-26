@@ -1,4 +1,4 @@
-//! EWEADN X23 Pro receiver: read-only sensor collection Input Report pushes.
+//! X23: passive 04F3 receiver and product-gated A8A5 status queries.
 use super::*;
 use crate::{hid::HidDevice, win32::*};
 use std::collections::BTreeMap;
@@ -149,16 +149,108 @@ fn current(
         .ok_or_else(|| UNAVAILABLE.into())
 }
 
+// The A8A5 PID also belongs to unrelated mice, including HJS S1-V2 and MX301.
+// Only use the X23 layouts reported in #123 and #129, never the keyboard probes.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum X23Receiver { Pro, Max }
+
+fn receiver(i: &HidInterface) -> Option<X23Receiver> {
+    if (i.vendor_id, i.product_id, i.usage_page, i.usage, i.feature_len)
+        != (0xa8a5, 0x2255, 0xff01, 0x10, 0) { return None; }
+    match (i.product.trim().to_ascii_lowercase().as_str(), i.input_len, i.output_len) {
+        ("eweadn x23pro" | "eweadn x23 pro", 64, 64) => Some(X23Receiver::Pro),
+        ("eweadn x23max" | "eweadn x23 max", 65, 65) => Some(X23Receiver::Max),
+        _ => None,
+    }
+}
+
+fn receiver_target(api: &HidApi, i: &HidInterface, interfaces: &[HidInterface]) -> Option<Target> {
+    let model = receiver(i)?;
+    let group = channel::collection_group(i);
+    if interfaces.iter().filter(|s| receiver(s).is_some() && channel::collection_group(s) == group)
+        .count() != 1 { return None; }
+    let id = if model == X23Receiver::Pro { 0xf0 } else { 0 };
+    if !descriptor::Descriptor::open(api, i)?.only_input_output_report(i, id, i.input_len) {
+        return None;
+    }
+    let mut t = Target::new(BackendId::EweadnX23, i, 0);
+    t.family = DeviceFamily::Mouse;
+    t.name = i.product.trim().to_owned();
+    Some(t)
+}
+
+fn receiver_query(model: X23Receiver) -> Vec<u8> {
+    let mut p = match model {
+        X23Receiver::Pro => vec![0xf0, 0x30, 0xa5, 0x0b, 0x2e, 1, 1, 1],
+        X23Receiver::Max => vec![0, 0x55, 0x30, 1, 0x0b, 0x2e, 1, 1, 1],
+    };
+    p.resize(if model == X23Receiver::Pro { 64 } else { 65 }, 0);
+    p
+}
+
+fn receiver_level(model: X23Receiver, frame: &[u8]) -> Option<(u8, bool)> {
+    let data = match model {
+        X23Receiver::Pro if frame.len() == 64 && frame.starts_with(&[0xf0, 0x30]) => frame,
+        X23Receiver::Max if frame.len() == 65 && matches!(frame, [0, 0xaa | 0x55 | 0xf0, 0x30, ..]) => &frame[1..],
+        _ => return None,
+    };
+    // #129: this exact fixed 100% sentinel also occurs with the mouse off.
+    // Ignore it even when a transport adds nonzero trailing padding.
+    if data.starts_with(&[0xf0, 0x30, 0xa5, 0x95, 0x2e, 1, 1, 1, 100, 0])
+        || !(1..=100).contains(&data[8]) || data[9] > 2 { return None; }
+    Some((data[8], data[9] != 0))
+}
+
+// The five-second schedule belongs to the passive 04F3 listener. Avoid
+// repeatedly waking active receivers on that schedule or during UI activity.
+fn query_due(next: &mut BTreeMap<String, Instant>, key: &str, now: Instant) -> bool {
+    next.retain(|_, until| *until > now);
+    if next.contains_key(key) { return false; }
+    next.insert(key.to_owned(), now + Duration::from_secs(30));
+    true
+}
+
+fn read_receiver(api: &HidApi, original: &Target, model: X23Receiver) -> Result<Snapshot, String> {
+    static NEXT: std::sync::Mutex<BTreeMap<String, Instant>> = std::sync::Mutex::new(BTreeMap::new());
+    let i = original.hid()?;
+    let lock = channel::lock(&channel::collection_group(i));
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if !query_due(&mut NEXT.lock().unwrap_or_else(|e| e.into_inner()), &original.key, Instant::now()) {
+        return Err(UNAVAILABLE.into());
+    }
+    let scan = enumeration::scan(api)?;
+    let current = scan.interfaces.iter().find(|s| s.path.eq_ignore_ascii_case(&i.path)
+        && s.serial == i.serial && receiver(s) == Some(model)).ok_or(UNAVAILABLE)?;
+    let mut t = receiver_target(api, current, &scan.interfaces)
+        .filter(|t| t.key == original.key && original.address == 0).ok_or(UNAVAILABLE)?;
+    let packet = receiver_query(model);
+    let mut device = HidDevice::open(current)?;
+    let started = Instant::now();
+    let reply = device.transact(&packet, 600, |r| receiver_level(model, r).is_some());
+    trace::record(current, BackendId::EweadnX23, "query-x23", packet[0].into(), 0x30,
+        packet.len(), reply.as_ref().map_or(0, Vec::len), started,
+        if reply.is_some() { trace::Outcome::Ok } else { trace::Outcome::NoReply });
+    let (level, charging) = reply.as_deref().and_then(|r| receiver_level(model, r)).ok_or(UNAVAILABLE)?;
+    t.verified_identity = true;
+    let mut result = snapshot(&t, level, Instant::now());
+    if let Some(b) = &mut result.battery { b.charging = Some(charging); }
+    Ok(result)
+}
+
 impl DeviceBackend for EweadnX23 {
     fn discover(&self, api: &HidApi, interfaces: &[HidInterface]) -> Result<Vec<Target>, String> {
         Ok(select_with(interfaces, usb_parent, |i| prove_input(api, i))
             .into_iter()
             .map(|(i, parent, _)| target(i, &parent))
+            .chain(interfaces.iter().filter_map(|i| receiver_target(api, i, interfaces)))
             .collect())
     }
 
     fn read(&self, api: &HidApi, original: &Target, _: bool) -> Result<Snapshot, String> {
         if original.backend != BackendId::EweadnX23 { return Err(UNAVAILABLE.into()); }
+        if let Some(model) = receiver(original.hid()?) {
+            return read_receiver(api, original, model);
+        }
         let (interface, parent, layout) = current(api, original)?;
         let current_target = target(&interface, &parent);
         if current_target.key != original.key { return Err(UNAVAILABLE.into()); }
@@ -202,6 +294,55 @@ mod tests {
         frame[1..=3].copy_from_slice(&[1, 2, 3]);
         frame[4] = level;
         frame
+    }
+
+    #[test]
+    fn active_receivers_skip_fast_ticks_independently() {
+        let now = Instant::now();
+        let mut next = BTreeMap::new();
+        assert!(query_due(&mut next, "first", now));
+        assert!(!query_due(&mut next, "first", now + Duration::from_secs(5)));
+        assert!(query_due(&mut next, "second", now + Duration::from_secs(10)));
+        assert!(query_due(&mut next, "first", now + Duration::from_secs(30)));
+        assert!(query_due(&mut next, "first", now + Duration::from_secs(60)));
+        assert_eq!(next.len(), 1);
+    }
+
+    #[test]
+    fn freq_variants_reject_shared_pid_echo_short_frames_and_offline_full() {
+        for (model, name, len) in [(X23Receiver::Pro, "EWEADN X23Pro", 64),
+            (X23Receiver::Max, "EWEADN X23Max", 65)] {
+            let mut i = interface();
+            i.vendor_id = 0xa8a5;
+            i.product_id = 0x2255;
+            i.usage_page = 0xff01;
+            i.usage = 0x10;
+            i.input_len = len;
+            i.output_len = len;
+            i.feature_len = 0;
+            i.product = name.into();
+            assert_eq!(receiver(&i), Some(model));
+            for unrelated in ["HJS S1-V2", "MX301 PRO_2.4G", "EWEADN X23SE", ""] {
+                i.product = unrelated.into();
+                assert!(receiver(&i).is_none());
+            }
+            let mut frame = receiver_query(model);
+            assert!(receiver_level(model, &frame).is_none());
+            let offset = usize::from(model == X23Receiver::Max);
+            if offset == 1 { frame[1] = 0xaa; }
+            frame[offset + 3] = 0x95;
+            frame[offset + 8] = 58;
+            frame[offset + 9] = 1;
+            assert_eq!(receiver_level(model, &frame), Some((58, true)));
+            for n in 0..frame.len() { assert!(receiver_level(model, &frame[..n]).is_none()); }
+            frame[offset + 8] = 101;
+            assert!(receiver_level(model, &frame).is_none());
+            if offset == 0 {
+                frame[8] = 100;
+                frame[9] = 0;
+                assert!(receiver_level(model, &frame).is_none());
+            }
+        }
     }
 
     #[test]

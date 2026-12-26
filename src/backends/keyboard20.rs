@@ -286,7 +286,32 @@ fn aula_battery(frame: &[u8]) -> Option<Battery> {
     })
 }
 
+// #147: some FA09 receivers accept the interrupt-OUT variant with packet
+// count zero. Its checked 4A/CA reply must not establish a retail model.
+fn fa09_fallback(i: &HidInterface) -> Option<[u8; 20]> {
+    if model(i) != Some(Model::SharedReceiver) || i.usage_page != 0xff02
+        || i.feature_len != 0 || !generic_receiver(&i.product) { return None; }
+    let mut packet = [0; 20];
+    packet[..2].copy_from_slice(&[0x13, 0x4a]);
+    packet[19] = checksum(&packet[..19]);
+    Some(packet)
+}
+
+fn fa09_reply(frame: &[u8]) -> Option<Battery> {
+    if frame.len() != 20 || frame[0] != 0x13 || !matches!(frame[1], 0x4a | 0xca)
+        || frame[2] > 1 || frame[3] != 0 || checksum(&frame[..19]) != frame[19]
+        || !(1..=100).contains(&frame[5]) || !matches!(frame[6], 0 | 1 | 0x10 | 0x11) {
+        return None;
+    }
+    Some(Battery { percent: Some(frame[5]), charging: Some(frame[6] & 0x10 != 0 && frame[5] < 100),
+        estimated_percent: None, voltage_mv: None, approximate: false, level: None })
+}
+
 fn keyboard_battery(frame: &[u8], selected: Model, identified: bool) -> Option<Battery> {
+    if selected == Model::SharedReceiver && (frame.get(1) == Some(&0xca)
+        || frame.starts_with(&[0x13, 0x4a, 0])) {
+        return fa09_reply(frame);
+    }
     let battery = by_battery(frame, identified)?;
     (selected != Model::Z75sCandidate || battery.percent != Some(0)).then_some(battery)
 }
@@ -408,7 +433,18 @@ fn read_mchose(
         // Never fall back to ordinary key input or a feature-only sibling.
         let response = match selected {
             Model::SharedReceiver => {
-                device.transact_control_output(&query(command), 2200, matches)
+                let response = device.transact_control_output(&query(command), 2200, matches);
+                if response.is_none() && command == 0x4a && !identified {
+                    if let Some(packet) = fa09_fallback(target.hid().ok()?) {
+                        let retry = Instant::now();
+                        let reply = device.transact(&packet, 650, |r| fa09_reply(r).is_some());
+                        trace::record(target.hid().ok()?, BackendId::Keyboard20, "query-fa09-interrupt",
+                            0x13, 0x4a, packet.len(), reply.as_ref().map_or(0, Vec::len), retry,
+                            if reply.is_some() { trace::Outcome::Ok } else { trace::Outcome::NoReply });
+                        return reply;
+                    }
+                }
+                response
             }
             Model::Z75sCandidate | Model::IdentifiedReceiver | Model::G98Receiver => {
                 device.transact(&query(command), 2200, matches)
@@ -547,6 +583,29 @@ mod tests {
         frame[..4].copy_from_slice(&[0x13, command, 1, 0]);
         frame[5..5 + payload.len()].copy_from_slice(payload);
         frame.to_vec()
+    }
+
+    #[test]
+    fn fa09_interrupt_fallback_checks_receiver_checksum_and_level() {
+        let mut i = interface();
+        let packet = fa09_fallback(&i).unwrap();
+        assert_eq!(&packet[..3], &[0x13, 0x4a, 0]);
+        assert_eq!(packet[19], 0x5d);
+        assert!(fa09_reply(&packet).is_none());
+        for cmd in [0x4a, 0xca] {
+            let mut reply = response(cmd, &[52, 0x10]);
+            reply[2] = 0;
+            reply[19] = checksum(&reply[..19]);
+            let parsed = keyboard_battery(&reply, Model::SharedReceiver, false).unwrap();
+            assert_eq!((parsed.percent, parsed.charging), (Some(52), Some(true)));
+            assert!(keyboard_battery(&reply, Model::G98Receiver, false).is_none());
+            for n in 0..20 { assert!(fa09_reply(&reply[..n]).is_none()); }
+            reply[19] ^= 1;
+            assert!(fa09_reply(&reply).is_none());
+        }
+        assert!(fa09_reply(&response(0xca, &[101, 0])).is_none());
+        i.product_id = 0xfa0a;
+        assert!(fa09_fallback(&i).is_none());
     }
 
     #[test]

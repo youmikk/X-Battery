@@ -806,6 +806,11 @@ fn preserve_configuration(snapshot: &mut crate::backends::Snapshot, previous: &D
         return;
     }
     let live = snapshot.dpi.clone();
+    // HJS returns a complete profile in the same poll as the battery. Do not
+    // overwrite new stage values/rate when only the inactive stages changed.
+    if snapshot.target.backend == crate::backends::BackendId::HjsS1V2 && live.current.is_some() {
+        return;
+    }
     if dpi_context_changed(&live, &stored.dpi) { return; }
     snapshot.dpi = stored.dpi.clone();
     for (stored, live) in [(&mut snapshot.dpi.current, live.current),
@@ -873,6 +878,7 @@ fn merge_additional_update(shared: &mut Shared, backend: crate::backends::Backen
             if poll.legacy_key_migrations.get(&old) != Some(&snapshot.target.key) { continue; }
             if old!=snapshot.target.key && (shared.cfg.device_names.contains_key(&old)
                 || shared.cfg.device_tray.contains_key(&old) || shared.cfg.dpi_presets.contains_key(&old)
+                || shared.cfg.hidden_devices.contains_key(&old)
                 || shared.cfg.device_order.contains(&old) || shared.cfg.tray_device.as_ref()==Some(&old)
                 || shared.cfg.tray_secondary_device.as_ref() == Some(&old)) {
                 if shared.promote_device_key(&old,&snapshot.target.key) {shared.device_keys_dirty=true;}
@@ -1274,6 +1280,9 @@ impl Shared {
             .map(|device| device.reading.clone()).collect();
         self.readings.extend(device_workers::pending_readings(self));
         self.readings.extend(rog_refresh::pending_readings(self));
+        // All UI surfaces and battery alerts use this list. Keep the underlying
+        // device records intact for polling, identity promotion and history.
+        self.readings.retain(|r| !self.cfg.hidden_devices.contains_key(&r.key));
         self.sort_readings();
         self.observe_history();
     }
@@ -1426,6 +1435,10 @@ impl Shared {
             }
         }
         let mut changed = self.cfg.migrate_tray_key(old, new);
+        if let Some(name) = self.cfg.hidden_devices.remove(old) {
+            self.cfg.hidden_devices.entry(new.to_owned()).or_insert(name);
+            changed = true;
+        }
         if self.cfg.taskbar_hidden.remove(&old.to_ascii_lowercase()) {
             self.cfg.taskbar_hidden.insert(new.to_ascii_lowercase());
             changed = true;

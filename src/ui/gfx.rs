@@ -1283,27 +1283,29 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// 量一段文字的尺寸，返回**逻辑单位**。
-    ///
-    /// 世界变换在生效，`GdipMeasureString` 返回的是设备单位，
-    /// 所以这里除以 `scale` 换算回去 —— 页面代码不用知道 DPI。
-    ///
-    /// **必须用和 `text()` 同一个格式**（`fmt_oneline`：不折行、尾部省略）。
-    /// 以前这里传的是 `null`，GDI+ 按默认格式排版 —— 允许折行，于是同样一段
-    /// 长文字量出来是多行高度、宽度被 4096 的版面宽截住，而 `text()` 实际画的是
-    /// 一行带省略号。调用方拿这个数去判断「放不放得下」，结论自然是错的。
+    /// 用与 text 相同的单行格式测量，返回逻辑尺寸。
     pub fn measure(&mut self, s: &str, size: f32, bold: bool) -> (f32, f32) {
+        self.measure_layout(s, size, bold, None)
+    }
+
+    /// 用与 text_wrap_centered 相同的换行规则，给矩形两端的像素取整留出余量。
+    pub fn wrapped_height(&mut self, s: &str, size: f32, width: f32) -> f32 {
+        let width = (width - 1.0 / self.scale.max(0.5)).max(1.0);
+        self.measure_layout(s, size, false, Some(width)).1.ceil()
+    }
+
+    fn measure_layout(&mut self, s: &str, size: f32, bold: bool, wrap_width: Option<f32>) -> (f32, f32) {
         let size = self.snapped_font_size(size);
         let font = self.fonts.get(size, bold);
         if font.is_null() || s.is_empty() {
             return (0.0, 0.0);
         }
-        let fmt = self.obj.fmt_oneline(0);
+        let fmt = if wrap_width.is_some() { self.obj.fmt_wrap() } else { self.obj.fmt_oneline(0) };
         if fmt.is_null() {
             return (0.0, 0.0);
         }
         let u: Vec<u16> = s.encode_utf16().collect();
-        let layout = RectF { x: 0.0, y: 0.0, w: 4096.0, h: 4096.0 };
+        let layout = RectF { x: 0.0, y: 0.0, w: wrap_width.unwrap_or(4096.0), h: 4096.0 };
         let mut bounds = RectF::default();
         let mut fitted: i32 = 0;
         let mut lines: i32 = 0;

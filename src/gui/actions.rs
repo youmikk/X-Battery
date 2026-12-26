@@ -67,8 +67,13 @@ impl<'a> UiEnv<'a> {
             self.say(error.clone());
             return Err(error);
         }
+        let visibility_changed = snapshot.hidden_devices != shared.cfg.hidden_devices;
         shared.cfg = snapshot;
-        shared.sort_readings();
+        if visibility_changed {
+            shared.rebuild_readings();
+        } else {
+            shared.sort_readings();
+        }
         let language = shared.cfg.language;
         drop(shared);
         crate::i18n::apply(language);
@@ -237,6 +242,42 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
                     env.pin_tray_device(&key, slot);
                 }
             }
+        }
+        Act::ManageHiddenDevices => {
+            env.canvas.with_ui_mut(|u| {
+                u.page = Page::Settings;
+                u.select_settings_section(crate::ui::widget::SettingsSection::Battery);
+                *u.scroll_mut(Page::Settings) = 0.0;
+            });
+            env.canvas.repaint_now();
+        }
+        Act::HideDevice(id) | Act::RestoreDevice(id) => {
+            let key = format!("{id:016x}");
+            let hide = matches!(a, Act::HideDevice(_));
+            if hide {
+                let name = {
+                    let s = lock_shared(env.shared);
+                    let Some(r) = s.readings.iter().find(|r| r.key == key) else { return };
+                    s.cfg.device_name(r).to_owned()
+                };
+                if env.set_cfg(|cfg| cfg.hide_device(&key, &name)).is_err() { return; }
+            } else if env.set_cfg(|cfg| { cfg.hidden_devices.remove(&key); }).is_err() {
+                return;
+            }
+            env.canvas.with_ui_mut(|u| {
+                u.cancel_edit();
+                u.set_open_drop(None);
+                u.hover = None;
+                if hide {
+                    u.selected_device = None;
+                    u.page = Page::Home;
+                }
+            });
+            env.say(if hide {
+                crate::ui::feedback::text("已隐藏，可在「设置 → 电量与托盘」恢复", "Hidden. Restore in Settings → Battery & tray.")
+            } else {
+                crate::ui::feedback::text("已恢复显示，设备连接后可见", "Restored. The device appears when connected.")
+            });
         }
         Act::ToggleDeviceTaskbar => {
             if let Some(key) = env.canvas.with_ui(|u| u.selected_device.clone()) {

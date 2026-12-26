@@ -193,6 +193,21 @@ impl Descriptor {
             && self.initialized_input_output_report(interface, id, length))
     }
 
+    /// Windows can describe a single Feature report as multiple fields.
+    /// Ask the HID parser to initialize the specific ID without doing any I/O.
+    pub fn initialized_feature_report(&self, i: &HidInterface, id: u8) -> bool {
+        if id == 0 || !(2..=4096).contains(&i.feature_len)
+            || self.caps.usage_page != i.usage_page || self.caps.usage != i.usage
+            || self.caps.feature_report_byte_length != i.feature_len
+            || self.caps.input_report_byte_length != i.input_len
+            || self.caps.output_report_byte_length != i.output_len { return false; }
+        let mut buf = vec![0; usize::from(i.feature_len)];
+        let result = unsafe {
+            (self.api.initialize_report_for_id)(2, id, self.preparsed, buf.as_mut_ptr(), buf.len() as u32)
+        };
+        result >= 0 && buf[0] == id
+    }
+
     pub fn initialized_input_output_report(&self, interface: &HidInterface, id: u8, length: u16) -> bool {
         if self.caps.usage_page != interface.usage_page || self.caps.usage != interface.usage
             || !(2..=4096).contains(&length)

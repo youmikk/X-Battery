@@ -2,6 +2,17 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
+## v1.5.33 之后的接收器适配
+
+本轮根据 [Octans 协议表](https://github.com/s0ng1v/Octans/blob/4ec55a17a3bc9a8c1b381f995148704d165a16ef/engine/prototable.h)、[查询与解析逻辑](https://github.com/s0ng1v/Octans/blob/4ec55a17a3bc9a8c1b381f995148704d165a16ef/engine/family_request.c) 和 [Wireless-Device-Battery-Monitor 的 aula.rs、mchose.rs](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/ed292953dd4254bf6f9b9908586c2084516f6d41/src/drivers) 独立实现。以下路径只读取状态，均待反馈者实机验证。
+
+| 议题 | 接口 | 限制 |
+| --- | --- | --- |
+| #171 迈从 A5 Ultra | `0BDA:4762 / FF01:0001 / 21/0/65` | 允许 Windows HID 解析器确认 Feature 11。兼容缺少报告 ID 和 64 字节回复，仍校验 F9、载荷 VID、型号及电量。 |
+| #147 KZZI I75 | `3554:FA09 / FF02:0002 / 20/20/0` | 通用接收器未识别出型号且常规查询超时才通过中断 OUT 重试 `13 4A 00`，校验 4A 或 CA 回复的累加和。不能据此确认零售型号。 |
+| #146 雷柏 VT9 Pro 1K | `24AE:185A / FF00:000E / 32/32/0` | 限同组且序列号一致的唯一命令接口。发送 `BA A5 AA` 后读取 Input BA，失败时回到原有 BB 监听。未加入 DPI 读写。 |
+| #123、#129 前行者 X23 | `A8A5:2255 / FF01:0010` | 限完整产品名。Pro 使用 64 字节 F0 报告，Max 使用 65 字节无编号报告。每台至少间隔 30 秒，拒绝零值与关机时仍可收到的固定满电帧。 |
+
 ## v1.5.32 反馈中的电量读取
 
 依据议题的 HID 清单、[Octans 协议表](https://github.com/s0ng1v/Octans/blob/HEAD/engine/prototable.h)、[Wireless-Device-Battery-Monitor 驱动](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/HEAD/src/drivers) 和 [FerrisPulse](https://github.com/Ferris-echo/FerrisPulse/tree/HEAD/src/Hardware) 的查询格式实现。以下改动仅涉及电量读取，回归测试使用构造帧。各项仍待用户实机验证。
@@ -95,7 +106,7 @@ OpenSCQ30 的已知完整 159 字节布局中，充电盒位于 body139；其它
 
 Windows 传输层仅剥离未编号报告的 Report 0 占位字节；非零输入报告 ID 保留在完整帧内。SpeedNova 和 HJS 解析器先校验该字节与描述符输入 ID 一致，再剥离并验证载荷长度；HJS 输入 ID 不要求与输出 F0 相同。回归测试使用真实传输层归一化函数，覆盖 Report 0、非零输入 ID、错误 ID 和短帧。
 
-这三条主动查询在同一通道锁内重新枚举并验证唯一管理集合、路径、产品和序列号；成功至少间隔 60 秒，失败退避 300 秒，拔出清除状态，不发布缓存值。新增协议均经过合成回包、短帧、错误命令、非法百分比、双设备及生命周期测试，仍待反馈设备验收。
+这三条主动查询在同一通道锁内重新枚举并验证唯一管理集合、路径、产品和序列号。ATK 和 SpeedNova 成功后至少间隔 60 秒，失败退避 300 秒。为跟踪实体 DPI 按键，HJS（#120）接入后按最长 5 秒的周期调度，成功后至少间隔 3 秒，失败退避 15 秒。拔出清除状态，不发布缓存值。协议和生命周期测试仍需反馈设备实测确认。
 
 #60 K75 依据 [FerrisPulse `457be39fddfc0f5061bd52c46db587572b35e5e5`](https://github.com/Ferris-echo/FerrisPulse/tree/457be39fddfc0f5061bd52c46db587572b35e5e5) 的 `KzziDeviceHelper.cs`：`13 05 01 00 02`，checksum 为前 19 字节之和；严格校验 `13 05 01 00 0A 02 00 00 00 00 37 00 01` 状态指纹与 checksum。仅展示接收器型号，不确认键盘在线、不查询已知不可靠的 4A 电量、不把状态字节当百分比。#57 的匿名 XInput 诊断仅包含 API 返回码、电池类型与档位，不保存按钮、轴、包号或把 slot 关联到 HID。
 

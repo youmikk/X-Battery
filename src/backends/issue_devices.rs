@@ -165,7 +165,15 @@ impl RetryCache {
         self.entries.get(key).is_none_or(|next| now >= *next)
     }
     fn finish(&mut self, key: CacheKey, success: bool, now: Instant) {
-        self.entries.insert(key, now + Duration::from_secs(if success { 60 } else { 300 }));
+        // HJS also reports changes from the physical DPI button. Leave margin
+        // for the two USB transfers within the five-second polling interval.
+        let seconds = match (key.0, success) {
+            (BackendId::HjsS1V2, true) => 3,
+            (BackendId::HjsS1V2, false) => 15,
+            (_, true) => 60,
+            (_, false) => 300,
+        };
+        self.entries.insert(key, now + Duration::from_secs(seconds));
     }
     fn prune(&mut self, interfaces: &[HidInterface], backend: BackendId) {
         self.entries.retain(|k, _| k.0 != backend || interfaces.iter()
@@ -414,6 +422,21 @@ mod tests {
         assert!(hjs_config(&bad_active, 0xf0).is_none());
         let mut bad_dpi = frame.clone(); bad_dpi[13] = 0; bad_dpi[14] = 0;
         assert!(hjs_config(&bad_dpi, 0xf0).is_none());
+    }
+    #[test]
+    fn hjs_rechecks_the_physical_dpi_button_without_restarting() {
+        let mut cache = RetryCache::default();
+        let now = Instant::now();
+        let backend = BackendId::HjsS1V2;
+        let id = key(&interface(backend, "hjs"), backend);
+        let tick = Duration::from_millis(backend.publish_interval_limit_ms().unwrap());
+        assert_eq!(tick, Duration::from_secs(5));
+        cache.finish(id.clone(), true, now + Duration::from_millis(1100));
+        assert!(!cache.ready(&id, now + Duration::from_secs(2)));
+        assert!(cache.ready(&id, now + tick));
+        cache.finish(id.clone(), false, now);
+        assert!(!cache.ready(&id, now + tick));
+        assert!(cache.ready(&id, now + tick * 3));
     }
     #[test]
     fn query_backoff_does_not_refresh_cached_levels_and_unplug_resets_it() {
