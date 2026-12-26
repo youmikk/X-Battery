@@ -853,8 +853,29 @@ impl Settings {
         self.tray_for(&device.key).kind.resolve(device.family)
     }
 
+    /// 数字预览和实际托盘共用同一份筛选结果，单设备模式保留用户的绑定。
+    pub fn tray_numbers<'a>(
+        &'a self,
+        readings: &'a [crate::device::DeviceReading],
+    ) -> impl Iterator<Item = &'a crate::device::DeviceReading> {
+        let multi = self.uses_multi_tray_icons();
+        readings.iter().filter(move |r| {
+            self.tray_icon_style == TrayIconStyle::BatteryNumber
+                && r.display_percent().is_some()
+                && if multi {
+                    self.device_in_tray_multi(&r.key)
+                } else {
+                    self.tray_device.as_ref() == Some(&r.key)
+                }
+        }).take(if multi { MAX_MULTI_TRAY_ICONS } else { 1 })
+    }
+
     /// 首次选定后固定身份；设备断开或顺序变化时不自动换成另一台。
     pub fn ensure_tray_device(&mut self, readings: &[crate::device::DeviceReading]) -> bool {
+        // 软件图标和平铺不需要槽位，避免在用户切换样式之前就绑定临时设备。
+        if !self.shows_tray_battery_device() || self.uses_multi_tray_icons() {
+            return false;
+        }
         let dual = self.tray_icon_style.is_dual();
         let mut changed = false;
         // 唯一设备可被手动移到下层 / 内环，切回数字时仍应能看到它。
@@ -875,7 +896,7 @@ impl Settings {
                 readings.iter()
                     .filter(|r| self.tray_device.as_ref() != Some(&r.key)
                         && self.tray_secondary_device.as_ref() != Some(&r.key))
-                    .filter(|r| !dual || r.display_percent().is_some() || r.coarse_level().is_some())
+                    .filter(|r| r.display_percent().is_some() || (dual && r.coarse_level().is_some()))
                     .min_by_key(|r| (
                         !self.tray_for(&r.key).enabled,
                         self.device_kind(r).order(),
@@ -1175,6 +1196,26 @@ mod preset_tests {
         let (reloaded_done, warnings) = Settings::parse_collect(&done.to_text());
         assert!(warnings.is_empty());
         assert!(reloaded_done.onboarding_completed);
+    }
+
+    #[test]
+    fn tray_digits_wait_for_a_percentage_and_keep_explicit_pins() {
+        let mut devices = crate::mock::parse("mouse|Mouse|70|0\nkeyboard|Keyboard|0|0");
+        devices[0].battery = None;
+        let mut cfg = Settings::default();
+        assert!(!cfg.ensure_tray_device(&devices));
+        cfg.tray_icon_style = TrayIconStyle::BatteryNumber;
+        cfg.tray_multi_icons = true;
+        assert!(!cfg.ensure_tray_device(&devices));
+        assert_eq!(cfg.tray_numbers(&devices).count(), 1);
+        cfg.tray_multi_icons = false;
+        assert!(!cfg.ensure_tray_device(&devices[..1]));
+        assert!(cfg.ensure_tray_device(&devices));
+        assert_eq!(cfg.tray_numbers(&devices).next().unwrap().name, "Keyboard");
+        cfg.bind_tray_device(TraySlot::Primary, &devices[0]);
+        assert!(!cfg.ensure_tray_device(&devices));
+        assert!(cfg.tray_numbers(&devices).next().is_none());
+        assert_eq!(cfg.tray_device.as_ref(), Some(&devices[0].key));
     }
 
     #[test]

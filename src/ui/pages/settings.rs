@@ -230,6 +230,7 @@ fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     let style = d.cfg.tray_icon_style;
     let show_tray_device = d.cfg.shows_tray_battery_device();
     let is_number = style == TrayIconStyle::BatteryNumber;
+    let number_preview = d.cfg.tray_numbers(d.readings).next();
     let show_single_picker = is_number && !d.cfg.tray_multi_icons;
     let rows = 2
         + 3 * usize::from(d.cfg.taskbar_widget_enabled)
@@ -324,18 +325,22 @@ fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     }
     {
         let mut area = row_area(card, y);
+        let origin = (area.x, area.cy() - 16.0);
         if style.is_dual() {
             crate::tray_icon::DualIcon::from_readings(d.cfg, d.readings)
-                .paint(p, style, area.x, area.cy() - 16.0);
-            area.x += 46.0;
-            area.w -= 46.0;
+                .paint(p, style, origin.0, origin.1);
+        } else if let Some(r) = number_preview {
+            crate::tray_icon::paint_device_content(
+                p, r.display_percent(), r.is_charging(), d.cfg.device_kind(r),
+                crate::tray_prefs::TrayContent::Number, p.t, origin,
+            );
+        } else {
+            p.image_rounded(crate::ui::gfx::app_icon_bitmap(),
+                R::new(origin.0, origin.1, 32.0, 32.0), 6.0);
         }
-        let hint = match style {
-            TrayIconStyle::AppIcon => crate::tr!("单击查看全部设备"),
-            TrayIconStyle::BatteryNumber => crate::tr!("无读数时显示软件图标"),
-            TrayIconStyle::StackedBatteries => crate::tr!("其他设备低电量时，右侧显示红点"),
-            TrayIconStyle::ConcentricRings => crate::tr!("其他设备低电量时，圆心显示红点"),
-        };
+        area.x += 46.0;
+        area.w -= 46.0;
+        let hint = crate::ui::feedback::text("不改变任务栏电量条", "Taskbar strip unchanged");
         let ctl = row_label(p, area, crate::tr!("托盘显示样式"), Some(hint), 308.0);
         let styles = TrayIconStyle::ALL;
         segmented(
@@ -355,8 +360,10 @@ fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
         for slot in TraySlot::BOTH {
             let area = row_area(card, y);
             let first = slot == TraySlot::Primary;
-            let hint = if first {
-                crate::tr!("切换双设备样式时保留所选设备")
+            let hint = if first && style == TrayIconStyle::StackedBatteries {
+                crate::tr!("其他设备低电量时，右侧显示红点")
+            } else if first {
+                crate::tr!("其他设备低电量时，圆心显示红点")
             } else {
                 crate::tr!("选择另一位置的设备可交换位置")
             };
@@ -372,10 +379,12 @@ fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
         }
     } else if is_number {
         let area = row_area(card, y);
-        let hint = if d.cfg.tray_multi_icons {
+        let hint = if number_preview.is_none() {
+            crate::tr!("无读数时显示软件图标")
+        } else if d.cfg.tray_multi_icons {
             crate::tr!("为每台开启托盘显示的设备独立显示电量图标（最多 8 个）")
         } else {
-            crate::tr!("任务栏电量条会同时显示全部有电量设备")
+            crate::ui::feedback::text("托盘只显示下方所选设备", "Shows the device selected below")
         };
         let ctl = row_label(p, area, crate::tr!("电量数字模式"), Some(hint), 184.0);
         segmented(
@@ -396,7 +405,11 @@ fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
                 p,
                 area,
                 crate::tr!("标准托盘图标设备"),
-                Some(crate::tr!("任务栏电量条会同时显示全部有电量设备")),
+                Some(if number_preview.is_none() {
+                    crate::ui::feedback::text("暂无读数，可选择其他有电量的设备", "No reading. Choose a device with battery data.")
+                } else {
+                    crate::tr!("单击查看全部设备")
+                }),
                 180.0,
             );
             drop_button(

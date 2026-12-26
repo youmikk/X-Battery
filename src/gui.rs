@@ -3565,7 +3565,6 @@ pub fn run(
                             tray_log(&format!("save selection failed: {e}"));
                         }
                     }
-                    tray.sync(&s.readings, &s.cfg);
                     let mut low_alerts = Vec::new();
                     let mut full_alerts = Vec::new();
                     for reading in &readings {
@@ -3607,6 +3606,7 @@ pub fn run(
                             reading, s.devices.get(&reading.key), &cfg, cfg.taskbar_widget_enabled, now);
                     }
                     drop(s);
+                    tray.sync(&readings, &cfg);
                     taskbar_updates.sync(
                         cfg.taskbar_widget_enabled,
                         taskbar_strip_content(&readings, &cfg),
@@ -3679,15 +3679,17 @@ pub fn run(
                 taskbar_strip.tick();
                 // A hidden window must remain reachable when the last battery
                 // expires, Explorer restarts or the taskbar strip is unavailable.
-                if !tray_tb.available() {
-                    let ticks = tray_retry_ticks.get().saturating_add(1);
-                    tray_retry_ticks.set(ticks);
-                    if ticks >= 5 {
-                        tray_retry_ticks.set(0);
-                        let s = lock_shared(&shared_tray);
-                        tray_tb.sync(&s.readings, &s.cfg);
+                tray_retry_ticks.set(tray_retry_ticks.get().saturating_add(1));
+                if tray_retry_ticks.get() >= 5 {
+                    tray_retry_ticks.set(0);
+                    if tray_tb.needs_repair() {
+                        let (readings, cfg) = {
+                            let s = lock_shared(&shared_tray);
+                            (s.readings.clone(), s.cfg.clone())
+                        };
+                        tray_tb.sync(&readings, &cfg);
                     }
-                } else { tray_retry_ticks.set(0); }
+                }
                 if !tray_tb.available() && !taskbar_strip.host_available()
                     && win32::IsWindowVisible(hwnd) == 0 {
                     win32::ShowWindow(hwnd, 7); // SW_SHOWMINNOACTIVE

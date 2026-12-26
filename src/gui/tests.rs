@@ -404,6 +404,29 @@ use super::actions::apply_edit;
     }
 
     #[test]
+    fn switching_from_multi_to_single_selects_a_readable_device_immediately() {
+        use crate::settings::TrayIconStyle;
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let fixture = Fixture::new();
+        let env = fixture.env(&|_| Ok(()));
+        let mut devices = crate::mock::parse("mouse|Mouse|70|0\nkeyboard|Keyboard|44|0");
+        devices[0].battery = None;
+        let expected = devices[1].key.clone();
+        {
+            let mut shared = lock_shared(env.shared);
+            shared.cfg.tray_device = None;
+            shared.cfg.tray_device_name.clear();
+            shared.cfg.tray_multi_icons = true;
+            shared.readings = devices;
+        }
+        handle_act(Act::SetTrayIconStyle(TrayIconStyle::BatteryNumber), &env);
+        assert!(env.cfg().tray_device.is_none());
+        handle_act(Act::SetTrayMultiIcons(false), &env);
+        assert_eq!(env.cfg().tray_device, Some(expected));
+        assert!(env.cfg().taskbar_widget_enabled);
+    }
+
+    #[test]
     fn multi_tray_mode_toggles_per_device_visibility_without_clobbering_dual_pins() {
         use crate::settings::{TrayIconStyle, TraySlot};
         let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());

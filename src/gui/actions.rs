@@ -56,7 +56,9 @@ impl<'a> UiEnv<'a> {
         }
         let mut snapshot = shared.cfg.clone();
         f(&mut snapshot);
-        if snapshot.shows_tray_battery_device() && snapshot.tray_icon_style != shared.cfg.tray_icon_style {
+        if snapshot.tray_icon_style != shared.cfg.tray_icon_style
+            || snapshot.tray_multi_icons != shared.cfg.tray_multi_icons
+        {
             snapshot.ensure_tray_device(&shared.readings);
         }
         if let Err(error) = (self.save_settings)(&snapshot) {
@@ -76,7 +78,19 @@ impl<'a> UiEnv<'a> {
     pub(super) fn toggle_multi_tray_device(&self, key: &str) {
         let next = !self.cfg().device_in_tray_multi(key);
         if self.set_cfg(|cfg| cfg.set_device_in_tray_multi(key, next)).is_ok() {
-            self.sync_tray();
+            if !self.sync_tray() { return; }
+            if next {
+                let shared = lock_shared(self.shared);
+                let visible = shared.cfg.tray_numbers(&shared.readings).any(|r| r.key == key);
+                if !visible {
+                    drop(shared);
+                    self.say(crate::ui::feedback::text(
+                        "已开启此设备，需有电量读数且在前 8 台内才会显示",
+                        "Enabled. Only the first 8 devices with battery data appear.",
+                    ));
+                    return;
+                }
+            }
             self.say(if next {
                 crate::ui::feedback::text(
                     "✔ 已在系统托盘独立显示此设备",
@@ -106,12 +120,29 @@ impl<'a> UiEnv<'a> {
         }
     }
 
-    fn sync_tray(&self) {
+    /// 返回 false 时已给出具体状态，调用方不再用通用成功提示覆盖。
+    fn sync_tray(&self) -> bool {
         let (readings, cfg) = {
             let shared = lock_shared(self.shared);
             (shared.readings.clone(), shared.cfg.clone())
         };
-        self.tray.sync(&readings, &cfg);
+        if !self.tray.sync(&readings, &cfg) {
+            self.say(crate::ui::feedback::text(
+                "设置已保存，系统托盘未完全更新，将自动重试",
+                "Settings saved. Retrying the system tray update.",
+            ));
+            return false;
+        }
+        if cfg.tray_icon_style == crate::settings::TrayIconStyle::BatteryNumber
+            && cfg.tray_numbers(&readings).next().is_none()
+        {
+            self.say(crate::ui::feedback::text(
+                "所选设备暂无电量读数，托盘暂时显示软件图标",
+                "No battery reading for the selection. Showing the app icon for now.",
+            ));
+            return false;
+        }
+        true
     }
 
     pub(super) fn submit(&self, cmd: Cmd) -> bool {
@@ -325,8 +356,9 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
                     u.set_open_drop(None);
                 }
             });
-            env.sync_tray();
-            env.say(crate::trf!("✔ 托盘图标已切换为{}", style.label()));
+            if env.sync_tray() {
+                env.say(crate::trf!("✔ 托盘图标已切换为{}", style.label()));
+            }
         }
 
         Act::SetTrayMultiIcons(multi) => {
@@ -338,7 +370,7 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
                     u.set_open_drop(None);
                 }
             });
-            env.sync_tray();
+            if !env.sync_tray() { return; }
             env.say(if multi {
                 crate::tr!("✔ 托盘已切换为多设备平铺")
             } else {
@@ -746,13 +778,13 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
             {
                 return;
             }
-            env.sync_tray();
             env.canvas.with_ui_mut(|u| u.show_onboarding_dialog = false);
+            let tray_ready = env.sync_tray();
             if draft.autostart {
                 if !env.submit(Cmd::AutoStart(true)) {
                     env.say(crate::tr!("✘ 当前有其他设置正在处理，开机自启暂未修改，请稍后再试"));
                 }
-            } else {
+            } else if tray_ready {
                 env.say(crate::tr!("✔ 常用设置已应用"));
             }
             env.canvas.repaint_now();

@@ -88,6 +88,7 @@ pub(super) fn tray_log(line: &str) {
 pub(super) struct TrayCtl {
     pub(super) hwnd: win32::Handle,
     pub(super) enabled: Cell<bool>,
+    retry_pending: Cell<bool>,
     pub(super) entries: std::cell::RefCell<Vec<TrayEntry>>,
 }
 
@@ -176,6 +177,7 @@ impl TrayCtl {
         Self {
             hwnd,
             enabled: Cell::new(false),
+            retry_pending: Cell::new(false),
             entries: Default::default(),
         }
     }
@@ -192,8 +194,8 @@ impl TrayCtl {
         }
     }
 
-    pub(super) fn sync(&self, readings: &[crate::device::DeviceReading], cfg: &Settings) {
-        self.sync_with(
+    pub(super) fn sync(&self, readings: &[crate::device::DeviceReading], cfg: &Settings) -> bool {
+        let complete = self.sync_with(
             readings,
             cfg,
             |id, icon, tip| win32::tray_update(self.hwnd, id, Some(icon), Some(tip)),
@@ -206,6 +208,8 @@ impl TrayCtl {
             },
             |id| win32::tray_remove(self.hwnd, id),
         );
+        self.retry_pending.set(!complete);
+        complete
     }
 
     fn sync_with(
@@ -215,15 +219,12 @@ impl TrayCtl {
         mut update: impl FnMut(win32::TrayId, win32::Handle, &str) -> bool,
         mut add: impl FnMut(win32::Handle, &str, u8) -> Option<win32::TrayId>,
         mut remove: impl FnMut(win32::TrayId) -> bool,
-    ) {
+    ) -> bool {
         self.set_visibility(true);
         let base = base_slot();
         let multi = cfg.uses_multi_tray_icons();
         let wanted: Vec<String> = if multi {
-            let mut keys: Vec<String> = readings
-                .iter()
-                .filter(|r| cfg.device_in_tray_multi(&r.key) && number_reading(Some(r), cfg).is_some())
-                .take(crate::settings::MAX_MULTI_TRAY_ICONS)
+            let mut keys: Vec<String> = cfg.tray_numbers(readings)
                 .map(|r| r.key.clone())
                 .collect();
             if keys.is_empty() {
@@ -283,10 +284,14 @@ impl TrayCtl {
                 .iter()
                 .any(|entry| entry.present && entry.key == key && entry.signature == signature)
             {
-                return;
+                return true;
             }
+            let mut rendered = true;
             let icon = if let Some(icon) = dual {
-                icon.render(cfg.tray_icon_style).or_else(app_icon_handle)
+                icon.render(cfg.tray_icon_style).or_else(|| {
+                    rendered = false;
+                    app_icon_handle()
+                })
             } else if let Some(r) = number_reading(reading, cfg) {
                 crate::tray_icon::render_device(
                     r.display_percent(),
@@ -297,7 +302,9 @@ impl TrayCtl {
             } else {
                 app_icon_handle()
             };
-            let Some(icon) = icon else { return };
+            let Some(icon) = icon else { return false };
+            // 渲染失败时保留入口，但不能让软件图标命中双设备样式缓存。
+            let signature = if rendered { signature } else { String::new() };
             if let Some(entry) = entries.first_mut() {
                 let updated = entry.present && update(entry.id, icon, &tip);
                 let added = if updated {
@@ -337,7 +344,7 @@ impl TrayCtl {
                     win32::DestroyIcon(icon);
                 }
             }
-            return;
+            return rendered && entries.first().is_some_and(|entry| entry.present);
         }
 
         // 多设备平铺模式：
@@ -365,6 +372,7 @@ impl TrayCtl {
 
         // 2. 逐台更新或注册独立托盘图标；已有设备保留其原有 slot，新设备优先复用孤立 base 或取最小空闲 slot。
         let content = crate::tray_prefs::TrayContent::Number;
+        let mut rendered = true;
         for key in &wanted {
             let reading = readings.iter().find(|r| r.key == *key);
             let pref = cfg.tray_for(key);
@@ -390,7 +398,7 @@ impl TrayCtl {
                 } else {
                     app_icon_handle()
                 };
-                let Some(icon) = icon else { continue };
+                let Some(icon) = icon else { rendered = false; continue };
                 let updated = entry.present && update(entry.id, icon, &tip);
                 let added = if updated {
                     None
@@ -426,7 +434,7 @@ impl TrayCtl {
             } else {
                 app_icon_handle()
             };
-            let Some(icon) = icon else { continue };
+            let Some(icon) = icon else { rendered = false; continue };
 
             if let Some(entry) = entries
                 .iter_mut()
@@ -497,6 +505,31 @@ impl TrayCtl {
             }
         }
         *entries = final_entries;
+        rendered && entries.len() == wanted.len() && entries.iter().all(|entry| entry.present)
+    }
+
+    pub(super) fn needs_repair(&self) -> bool {
+        self.check_registration(
+            |id| win32::tray_rect(self.hwnd, id).is_some(),
+            |entry| win32::tray_update(self.hwnd, entry.id, Some(entry.icon), Some(&entry.tip)),
+        )
+    }
+
+    fn check_registration(
+        &self,
+        mut has_rect: impl FnMut(win32::TrayId) -> bool,
+        mut refresh: impl FnMut(&TrayEntry) -> bool,
+    ) -> bool {
+        let Ok(mut entries) = self.entries.try_borrow_mut() else { return false };
+        let mut retry = entries.is_empty() || self.retry_pending.get();
+        for entry in entries.iter_mut() {
+            // 折叠区图标可能没有矩形。先原位刷新，只有 Shell 也拒绝更新才重新注册。
+            if entry.present && !has_rect(entry.id) && !refresh(entry) {
+                entry.present = false;
+            }
+            retry |= !entry.present;
+        }
+        retry
     }
 
     pub(super) fn available(&self) -> bool {
@@ -558,6 +591,38 @@ mod tests {
         cfg.tray_icon_style = crate::settings::TrayIconStyle::AppIcon;
         tray.sync_with(&[], &cfg, |_, _, _| panic!("lost icon requires add"), |_, _, slot| Some(id(slot)), |_| true);
         assert!(tray.available());
+    }
+
+    #[test]
+    fn missing_rect_does_not_readd_overflow_icons_and_only_lost_slots_retry() {
+        let tray = TrayCtl::new(std::ptr::null_mut());
+        let devices = crate::mock::parse("mouse|Mouse|76|0\nkeyboard|Keyboard|100|0");
+        let cfg = Settings {
+            tray_icon_style: crate::settings::TrayIconStyle::BatteryNumber,
+            tray_multi_icons: true,
+            ..Default::default()
+        };
+        let sync = |add: &mut dyn FnMut(u8) -> bool| {
+            tray.sync_with(&devices, &cfg, |_, _, _| panic!("no pixel change"),
+                |_, _, slot| add(slot).then(|| win32::TrayId {
+                    guid: win32::tray_guid_at(slot), uid: 900 + u32::from(slot), uses_guid: false,
+                }), |_| panic!("no removal"))
+        };
+        assert!(!sync(&mut |slot| slot == base_slot()));
+        assert!(tray.available());
+        assert!(sync(&mut |slot| slot != base_slot()));
+        assert!(!tray.check_registration(|_| false, |_| true));
+        assert!(sync(&mut |_| panic!("overflow icon still registered")));
+        let lost = base_slot() + 1;
+        assert!(tray.check_registration(|id| id.uid == 900 + u32::from(base_slot()), |entry| {
+            assert_eq!(entry.slot, lost);
+            false
+        }));
+        assert!(tray.available());
+        let mut added = Vec::new();
+        assert!(sync(&mut |slot| { added.push(slot); true }));
+        assert_eq!(added, [lost]);
+        assert!(!tray.check_registration(|_| true, |_| panic!("already visible")));
     }
 
     #[test]

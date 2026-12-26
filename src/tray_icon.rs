@@ -37,7 +37,7 @@ fn render_device_at(
     size: i32,
 ) -> Option<Handle> {
     render_with(theme, size, |p| {
-        paint_device_content(p, level, charging, kind, content, theme, 0.0);
+        paint_device_content(p, level, charging, kind, content, theme, (0.0, 0.0));
     })
 }
 
@@ -85,14 +85,14 @@ fn render_with(
     }
 }
 
-fn paint_device_content(
+pub(crate) fn paint_device_content(
     p: &mut crate::ui::gfx::Painter,
     level: Option<crate::device::BatteryPercent>,
     charging: bool,
     kind: crate::tray_prefs::TrayKind,
     content: crate::tray_prefs::TrayContent,
     theme: &crate::ui::theme::Theme,
-    x: f32,
+    (x, y): (f32, f32),
 ) {
     use crate::tray_prefs::TrayContent;
     use crate::ui::gfx::R;
@@ -104,9 +104,9 @@ fn paint_device_content(
     let combined = content == TrayContent::Combined;
     if content != TrayContent::Number {
         let area = if combined {
-            R::new(x + 1.5, 6.0, 10.0, 20.0)
+            R::new(x + 1.5, y + 6.0, 10.0, 20.0)
         } else {
-            R::new(x + 2.0, 2.0, 28.0, 28.0)
+            R::new(x + 2.0, y + 2.0, 28.0, 28.0)
         };
         device_glyph(p, area, kind, ink);
     }
@@ -114,9 +114,9 @@ fn paint_device_content(
         let text = level.map(|value| value.label(false)).unwrap_or_else(|| "–".to_string());
         let rect = if combined {
             let width = if text.len() == 1 { 10.0 } else { 18.0 };
-            R::new(x + 22.5 - width / 2.0, 4.0, width, 24.0)
+            R::new(x + 22.5 - width / 2.0, y + 4.0, width, 24.0)
         } else {
-            R::new(x + 1.0, 4.0, 30.0, 24.0)
+            R::new(x + 1.0, y + 4.0, 30.0, 24.0)
         };
         if let Some(value) = level {
             if value.approximate && !combined {
@@ -125,10 +125,10 @@ fn paint_device_content(
                 let digits = value.value.to_string();
                 let digit_width = if digits.len() == 1 { 13.0 } else { 25.0 };
                 let left = x + (32.0 - digit_width - 7.0) / 2.0;
-                p.icon_text("≈", R::new(left, 12.0, 5.5, 7.0), 18.0, ink, true);
+                p.icon_text("≈", R::new(left, y + 12.0, 5.5, 7.0), 18.0, ink, true);
                 p.icon_text(
                     &digits,
-                    R::new(left + 7.0, 4.0, digit_width, 24.0),
+                    R::new(left + 7.0, y + 4.0, digit_width, 24.0),
                     28.0,
                     ink,
                     digits.len() == 1,
@@ -148,7 +148,7 @@ fn paint_device_content(
         }
     }
     if charging && level.is_some() {
-        p.dot(x + if combined { 6.5 } else { 29.0 }, 2.0, 1.8, crate::ui::theme::CHARGING_GREEN);
+        p.dot(x + if combined { 6.5 } else { 29.0 }, y + 2.0, 1.8, crate::ui::theme::CHARGING_GREEN);
     }
 }
 

@@ -566,7 +566,8 @@ impl StripInstance {
             && foreground != unsafe { GetShellWindow() }
             && unsafe { IsWindowVisible(foreground) } != 0
             && unsafe { GetWindowRect(foreground, &mut foreground_rect) } != 0
-            && covers_monitor(foreground_rect, monitor_info.rc_monitor);
+            && covers_monitor(foreground_rect, monitor_info.rc_monitor)
+            && !is_desktop_host(&window_class_name(foreground));
         if foreground_fullscreen {
             self.hide_now();
             return;
@@ -636,7 +637,9 @@ impl StripInstance {
         let geometry_changed = !was_visible
             || unsafe { GetWindowRect(hwnd, &mut current) } == 0
             || current != desired;
-        if was_visible && !needs_repaint && !geometry_changed {
+        // Explorer 重建合成层时，子窗口仍可见且位置未变，但可能已被盖住。
+        let covered = was_visible && strip_covered(taskbar, hwnd, desired);
+        if was_visible && !needs_repaint && !geometry_changed && !covered {
             return;
         }
         if let Some(raster) = &raster {
@@ -647,18 +650,23 @@ impl StripInstance {
             self.rendered = Some(render_key);
             self.rendered_size = (raster.width, raster.height);
         }
-        if !was_visible || (geometry_changed && raster.is_none()) {
+        let move_only = was_visible && geometry_changed && raster.is_none();
+        if !was_visible || move_only || covered {
             let mut client_position = Point { x, y };
-            if unsafe { ScreenToClient(taskbar, &mut client_position) } == 0 {
+            if move_only && unsafe { ScreenToClient(taskbar, &mut client_position) } == 0 {
                 self.hide_now();
                 return;
             }
             let flags = SWP_NOACTIVATE
                 | SWP_NOOWNERZORDER
-                | if was_visible {
-                    SWP_NOZORDER | SWP_NOREDRAW
-                } else {
+                | if !was_visible {
                     SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE
+                } else if !covered {
+                    SWP_NOZORDER | SWP_NOREDRAW
+                } else if move_only {
+                    0
+                } else {
+                    SWP_NOMOVE | SWP_NOSIZE
                 };
             let positioned = unsafe {
                 SetWindowPos(
@@ -1580,6 +1588,32 @@ fn paint_raster(hwnd: Handle, raster: &render::Raster, position: (i32, i32)) -> 
     painted
 }
 
+fn is_desktop_host(class: &str) -> bool {
+    class.eq_ignore_ascii_case("Progman") || class.eq_ignore_ascii_case("WorkerW")
+}
+
+// 仅检查同一任务栏中排在电量条上方的原生子窗口。正常置顶时只查询第一个子窗口。
+fn strip_covered(taskbar: Handle, strip: Handle, target: Rect) -> bool {
+    let mut after = ptr::null_mut();
+    for _ in 0..256 {
+        let child = unsafe { FindWindowExW(taskbar, after, ptr::null(), ptr::null()) };
+        if child.is_null() || child == strip || child == after {
+            break;
+        }
+        after = child;
+        let mut rect = Rect::default();
+        if unsafe { IsWindowVisible(child) } != 0
+            && unsafe { GetWindowRect(child, &mut rect) } != 0
+            && rect.left.max(target.left) < rect.right.min(target.right)
+            && rect.top.max(target.top) < rect.bottom.min(target.bottom)
+            && is_builtin_taskbar_child_class(&window_class_name(child))
+        {
+            return unsafe { GetParent(strip) == taskbar && GetParent(child) == taskbar };
+        }
+    }
+    false
+}
+
 fn covers_monitor(window: Rect, monitor: Rect) -> bool {
     monitor.right > monitor.left && monitor.bottom > monitor.top
         && window.left <= monitor.left && window.top <= monitor.top
@@ -2147,6 +2181,14 @@ mod tests {
     }
 
     #[test]
+    fn foreground_desktop_is_not_a_fullscreen_app() {
+        assert!(is_desktop_host("WorkerW"));
+        assert!(is_desktop_host("Progman"));
+        assert!(!is_desktop_host("ApplicationFrameWindow"));
+        assert!(!is_desktop_host(""));
+    }
+
+    #[test]
     fn native_widget_is_avoided_even_when_shell_enumeration_omits_it() {
         struct Host(Handle);
         impl Drop for Host {
@@ -2171,11 +2213,24 @@ mod tests {
         let own_strip = create("STATIC", host.0, 565, 131, true);
         create("STATIC", host.0, 650, 40, false); // hidden widget
         create("STATIC", host.0, 0, 1000, true); // full-width container
-        create("BUTTON", host.0, 520, 100, true); // native taskbar control
+        let shell_child = create("BUTTON", host.0, 520, 100, true); // native taskbar control
         create("STATIC", host.0, 900, 100, true); // inside the tray
         create("STATIC", host.0, 480, 3, true); // decoration
         let bar = Rect::new(-32000, -32000, -31000, -31952);
         let tray = Rect::new(-31100, -32000, -31000, -31952);
+        let target = Rect::new(-31435, -32000, -31304, -31952);
+        let raise = |hwnd| assert_ne!(unsafe {
+            SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER)
+        }, 0);
+        raise(own_strip);
+        raise(widget);
+        assert!(!strip_covered(host.0, own_strip, target));
+        raise(shell_child);
+        assert!(strip_covered(host.0, own_strip, target));
+        assert!(!strip_covered(host.0, own_strip, Rect::new(-31380, -32000, -31304, -31952)));
+        raise(own_strip);
+        assert!(!strip_covered(host.0, own_strip, target));
         let omitted = || collect_taskbar_obstacles_with(host.0, own_strip, bar, tray, |_, _, _, _| {});
         let expected = Rect::new(-31300, -32000, -31140, -31952);
         assert_eq!(omitted(), [expected]);
