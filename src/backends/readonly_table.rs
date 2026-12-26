@@ -62,7 +62,7 @@ enum ProtoKind {
     SteelSeriesGameBuds,
     /// HyperX Pulsefire Haste 2 Wireless：`50 02` → `51 02 <pct> <state> .. <mv LE>`。
     HyperXHaste2,
-    /// HyperX Cloud III S：`0C 02 03 01 00 06/48` → 电量与充电态。
+    /// HyperX Cloud III S：01C0 电量查询，充电状态来自异步 0D 事件。
     HyperXCloud3S,
     /// HyperX Cloud Flight：`21 FF 05` → 电压曲线估算电量与充电态。
     HyperXFlight,
@@ -964,8 +964,8 @@ const TABLE: &[ProtoEntry] = &[
         name: "HyperX Cloud III S Wireless",
         vid: 0x03f0,
         pid: 0x02cc,
-        usage_page: 0xffff,
-        usage: 0,
+        usage_page: 0x01c0,
+        usage: 1,
         mi: None,
         family: DeviceFamily::Headset,
         proto: ProtoKind::HyperXCloud3S,
@@ -974,8 +974,8 @@ const TABLE: &[ProtoEntry] = &[
         name: "HyperX Cloud III S Wireless",
         vid: 0x03f0,
         pid: 0x06be,
-        usage_page: 0xffff,
-        usage: 0,
+        usage_page: 0x01c0,
+        usage: 1,
         mi: None,
         family: DeviceFamily::Headset,
         proto: ProtoKind::HyperXCloud3S,
@@ -2450,6 +2450,7 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "DURGOD K330W", vid: 0x2f68, pid: 0x8041, usage_page: 0xffc2, usage: 0x0002, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::DurgodK330w },
     ProtoEntry { name: "VGN N75 V2", vid: 0x391d, pid: 0x2003, usage_page: 0xff02, usage: 0x0002, mi: Some(1), family: DeviceFamily::Keyboard, proto: ProtoKind::Bytech916Feature { has_charging: true } },
     ProtoEntry { name: "银雕 YD-Y95", vid: 0x258a, pid: 0x019d, usage_page: 0xff02, usage: 0x0002, mi: Some(1), family: DeviceFamily::Keyboard, proto: ProtoKind::Bytech916Feature { has_charging: false } },
+    ProtoEntry { name: "MCHOSE G98 Pro", vid: 0x258a, pid: 0x01b9, usage_page: 0xff02, usage: 0x0001, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::Bytech916Feature { has_charging: true } },
     ProtoEntry { name: "Sony Wireless Stereo Headset (Gold)", vid: 0x12ba, pid: 0x0035, usage_page: 0xff01, usage: 0x0020, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::SonyPulse3D },
     ProtoEntry { name: "Sony Platinum Wireless Headset", vid: 0x12ba, pid: 0x0050, usage_page: 0xff01, usage: 0x0020, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::SonyPulse3D },
     // ── 第三批上游适配：复用既有协议模板（Audeze Maxwell 2 / ROG 无线耳机 / 赛睿 Nova Pro Omni / Jabra / 机械师 L8 Max / ATK HECHI / VGN KC2 / CHERRY / C-Media 55）──
@@ -2557,6 +2558,7 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "VGN V98Pro V4 (USB)", vid: 0x391d, pid: 0x200c, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::VgnV4Direct },
     ProtoEntry { name: "VGN V98Pro V4 TIMI (USB)", vid: 0x391d, pid: 0x201c, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::VgnV4Direct },
     ProtoEntry { name: "VGN V87Pro V2", vid: 0x391d, pid: 0x2a06, usage_page: 0xff60, usage: 0x0061, mi: Some(3), family: DeviceFamily::Keyboard, proto: ProtoKind::VgnV4Direct },
+    ProtoEntry { name: "VGN V98Pro V4 8K", vid: 0x391d, pid: 0x2a03, usage_page: 0xff60, usage: 0x0061, mi: Some(3), family: DeviceFamily::Keyboard, proto: ProtoKind::VgnV4Direct },
     ProtoEntry { name: "GravaStar Mercury K98 PRO", vid: 0x372e, pid: 0x10fe, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::VgnV4Direct },
     ProtoEntry { name: "LEOBOG Hi87 Pro / EWEADN X98 Pro", vid: 0x258a, pid: 0x02d7, usage_page: 0xff60, usage: 0x0061, mi: Some(3), family: DeviceFamily::Keyboard, proto: ProtoKind::VgnV4Direct },
     ProtoEntry { name: "PMO Aurora 80", vid: 0x36b0, pid: 0x3004, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::PmoRdrKeyboard },
@@ -2736,6 +2738,7 @@ const TABLE: &[ProtoEntry] = &[
     // ── 第六批上游适配：Octans v2.1.16–v2.1.19 + HaloBattery v2.0 + HeadsetControl ──
     // ATK 8K L0 / M1 / PHANTOM（避开 atk_nano 既有 4 PID）
     ProtoEntry { name: "ATK 8K L0", vid: 0x373b, pid: 0x124f, usage_page: 0xff05, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::AtkPhantom8k },
+    ProtoEntry { name: "ATK Zero 8K L1", vid: 0x373b, pid: 0x1155, usage_page: 0xff05, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::AtkPhantom8k },
     ProtoEntry { name: "ATK 8K M1", vid: 0x373b, pid: 0x12f5, usage_page: 0xff05, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::AtkPhantom8k },
     ProtoEntry { name: "ATK PHANTOM", vid: 0x373b, pid: 0x12f5, usage_page: 0xff05, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::AtkPhantom8k },
     // 弱水时砂 ROSE FIRST ANGEL / ilovbee B75pro / VK87 / Angry Miao AM Infinity 8K / Press Play ICARUS V2 / Logitech G930
@@ -2873,7 +2876,7 @@ fn capacities_match(proto: ProtoKind, i: &HidInterface) -> bool {
         ProtoKind::SteelSeriesNovaPro | ProtoKind::SteelSeriesNovaElite => i.output_len >= 64 && i.input_len >= 16,
         ProtoKind::SteelSeriesGameBuds => i.output_len >= 64 && i.input_len >= 7,
         ProtoKind::HyperXHaste2 => i.output_len >= 52 && i.input_len >= 8,
-        ProtoKind::HyperXCloud3S => i.output_len >= 64 && i.input_len >= 7,
+        ProtoKind::HyperXCloud3S => i.output_len == 64 && i.input_len == 64,
         ProtoKind::HyperXFlight => i.output_len >= 20 && i.input_len >= 15,
         ProtoKind::Sinowealth65B => i.feature_len >= 64,
         ProtoKind::CompX17Feature => i.feature_len >= 17,
@@ -2954,7 +2957,9 @@ fn capacities_match(proto: ProtoKind, i: &HidInterface) -> bool {
         ProtoKind::RaigorB5 => i.output_len == 8 && i.input_len == 8,
         ProtoKind::Hs6219 => i.output_len == 16 && i.input_len == 32,
         ProtoKind::DurgodK330w => i.input_len == 65,
-        ProtoKind::Bytech916Feature { .. } => i.feature_len == 520,
+        ProtoKind::Bytech916Feature { .. } => i.feature_len == 520
+            && (i.product_id != 0x01b9 || (i.input_len == 0 && i.output_len == 0
+                && i.product.trim().eq_ignore_ascii_case("MCHOSE G98 Pro"))),
         ProtoKind::SonyInzoneMouse { .. }
         | ProtoKind::DarkrimShadow
         | ProtoKind::DailingG4
@@ -3078,7 +3083,7 @@ fn capacities_match(proto: ProtoKind, i: &HidInterface) -> bool {
         ProtoKind::AtkPhantom8k => {
             i.input_len == 64
                 && i.output_len == 64
-                && ((i.product_id == 0x124f && path_has_mi(&i.path, 3) && i.feature_len == 0)
+                && ((matches!(i.product_id, 0x124f | 0x1155) && path_has_mi(&i.path, 3) && i.feature_len == 0)
                     || (i.product_id == 0x12f5
                         && ((path_has_mi(&i.path, 3) && i.feature_len == 0)
                             || (path_has_mi(&i.path, 1) && i.feature_len == 32))))
@@ -3148,7 +3153,9 @@ fn match_entry(i: &HidInterface) -> Option<&'static ProtoEntry> {
 fn target(i: &HidInterface, entry: &ProtoEntry) -> Target {
     let mut t = Target::new(BackendId::ReadonlyTable, i, 0);
     let product = i.product.trim();
-    t.name = if product.is_empty()
+    t.name = if matches!(entry.proto, ProtoKind::Ikbc1a81)
+        || matches!((i.vendor_id, i.product_id), (0x373b, 0x1155) | (0x391d, 0x2a03))
+        || product.is_empty()
         || product.eq_ignore_ascii_case("Wireless Receiver")
         || product.eq_ignore_ascii_case("2.4G Wireless Receiver")
         || product.eq_ignore_ascii_case("USB Composite Device")
@@ -3611,17 +3618,21 @@ fn parse_hyperx_haste2(buf: &[u8]) -> Option<Parsed> {
     Some(exact_battery(buf[2], Some(buf[3] == 1), voltage))
 }
 
-fn parse_hyperx_cloud3s(buf: &[u8]) -> Option<(Option<u8>, Option<bool>)> {
-    if buf.len() < 7 || buf[0] != 0x0c || buf[6] == 0xff {
-        return None;
+fn parse_hyperx_cloud3s(buf: &[u8], charging: &mut Option<bool>) -> Option<Parsed> {
+    match buf {
+        [0x0d, 2, 3, 0, 0x0a, state @ 0..=1, ..] => {
+            *charging = Some(*state == 1);
+            None
+        }
+        [0x0c, 2, 3, 1, 0, 6, 0xff, ..] => Some(Parsed::Offline),
+        [0x0c, 2, 3, 1, 0, 6, pct @ 0..=100, high, low, ..] => {
+            let mv = u16::from_be_bytes([*high, *low]);
+            // A zero-filled echo of the request is not a 0% reading.
+            if *pct == 0 && mv == 0 { return None; }
+            Some(exact_battery(*pct, *charging, (2000..=5000).contains(&mv).then_some(mv)))
+        }
+        _ => None,
     }
-    if buf[5] == 0x06 && buf[6] <= 100 {
-        return Some((Some(buf[6]), Some(false)));
-    }
-    if buf[5] == 0x48 {
-        return Some((None, Some(buf[6] != 0)));
-    }
-    None
 }
 
 fn parse_hyperx_flight(buf: &[u8]) -> Option<Parsed> {
@@ -4837,9 +4848,10 @@ fn parse_durgod_k330w(frame: &[u8]) -> Option<Parsed> {
     Some(exact_battery(pct, None, None))
 }
 
-fn parse_bytech_916(frame: &[u8], has_charging: bool) -> Option<Parsed> {
+fn parse_bytech_916(frame: &[u8], rid: u8, has_charging: bool) -> Option<Parsed> {
     if frame.len() < 10
-        || frame[..7] != [0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02]
+        || !matches!(rid, 0x06 | 0x09)
+        || frame[..7] != [rid, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02]
     {
         return None;
     }
@@ -6126,7 +6138,7 @@ fn transact_any(
 
 // ── 实时收发调度 ─────────────────────────────────────────────
 
-fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
+fn query_entry(api: &HidApi, i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
     match entry.proto {
         ProtoKind::CorsairBragi { route, query_charging } => {
             let mut dev = HidDevice::open(i)?;
@@ -6419,23 +6431,12 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
         }
         ProtoKind::HyperXCloud3S => {
             let mut dev = HidDevice::open(i)?;
-            let mut req = vec![0u8; usize::from(i.output_len).clamp(64, 65)];
+            let mut req = [0u8; 64];
             req[..6].copy_from_slice(&[0x0c, 0x02, 0x03, 0x01, 0x00, 0x06]);
-            let resp = transact_any(&mut dev, &req, QUERY_TIMEOUT_MS, |r| {
-                parse_hyperx_cloud3s(r).is_some_and(|(p, _)| p.is_some())
-            })
-            .ok_or(UNAVAILABLE)?;
-            let (pct, mut chg) = parse_hyperx_cloud3s(&resp).ok_or(UNAVAILABLE)?;
-            let pct = pct.ok_or(UNAVAILABLE)?;
-            req[5] = 0x48;
-            if let Some(cr) = transact_any(&mut dev, &req, 250, |r| {
-                parse_hyperx_cloud3s(r).is_some_and(|(p, c)| p.is_none() && c.is_some())
-            }) {
-                if let Some((_, c)) = parse_hyperx_cloud3s(&cr) {
-                    chg = c;
-                }
-            }
-            Ok(exact_battery(pct, chg, None))
+            let mut charging = None;
+            let resp = dev.transact(&req, 1500, |r| parse_hyperx_cloud3s(r, &mut charging).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_hyperx_cloud3s(&resp, &mut charging).ok_or_else(|| UNAVAILABLE.into())
         }
         ProtoKind::HyperXFlight => {
             let mut dev = HidDevice::open(i)?;
@@ -7268,14 +7269,20 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
         }
         ProtoKind::DurgodK330w => read_passive(i, parse_durgod_k330w),
         ProtoKind::Bytech916Feature { has_charging } => {
+            // #160: the G98 Pro also exposes 6- and 1032-byte firmware collections.
+            let rid = if i.product_id == 0x01b9 {
+                let d = descriptor::Descriptor::open(api, i).ok_or(UNAVAILABLE)?;
+                [0x09, 0x06].into_iter().find(|&id| d.feature_byte_report(i, id, 520)
+                    || d.feature_reports(i, 520, &[id], &[id])).ok_or(UNAVAILABLE)?
+            } else { 0x09 };
             let mut ch = feature::FeatureChannel::open_with_length(i, 520)?;
             let mut req = vec![0u8; 520];
-            req[..7].copy_from_slice(&[0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02]);
+            req[..7].copy_from_slice(&[rid, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02]);
             ch.send(&req, 300)?;
             std::thread::sleep(Duration::from_millis(30));
             for _ in 0..3 {
-                if let Ok(resp) = ch.receive(0x09, 300) {
-                    if let Some(parsed) = parse_bytech_916(&resp, has_charging) {
+                if let Ok(resp) = ch.receive(rid, 300) {
+                    if let Some(parsed) = parse_bytech_916(&resp, rid, has_charging) {
                         return Ok(parsed);
                     }
                 }
@@ -7623,7 +7630,8 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
         }
         ProtoKind::Ikbc1a81 => {
             let mut ch = feature::FeatureChannel::open_with_length(i, 8)?;
-            let resp = ch.receive(0x06, 300)?;
+            // #157: GetFeature(06) can return 00 in byte zero. Validate all eight bytes below.
+            let resp = ch.receive_raw(0x06, 300)?;
             parse_ikbc_1a81(&resp).ok_or_else(|| UNAVAILABLE.into())
         }
         ProtoKind::IkfLinkCodec => {
@@ -7701,11 +7709,15 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
             Err(UNAVAILABLE.into())
         }
         ProtoKind::VgnV4Direct => {
+            let rid = if i.product_id == 0x2a03 {
+                descriptor::Descriptor::open(api, i)
+                    .and_then(|d| d.first_numbered_io_report(i, 64)).ok_or(UNAVAILABLE)?
+            } else { 0x09 };
             let mut dev = HidDevice::open(i)?;
-            let req = build_vgn_v4_req(0x09);
-            let resp = transact_any(&mut dev, &req, 800, |r| parse_vgn_v4_direct(r, 0x09).is_some())
+            let req = build_vgn_v4_req(rid);
+            let resp = transact_any(&mut dev, &req, 800, |r| parse_vgn_v4_direct(r, rid).is_some())
                 .ok_or(UNAVAILABLE)?;
-            parse_vgn_v4_direct(&resp, 0x09).ok_or_else(|| UNAVAILABLE.into())
+            parse_vgn_v4_direct(&resp, rid).ok_or_else(|| UNAVAILABLE.into())
         }
         ProtoKind::PmoRdrKeyboard => {
             let mut dev = HidDevice::open(i)?;
@@ -8084,6 +8096,9 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
             if pct > 100 {
                 return Err(UNAVAILABLE.into());
             }
+            if i.product_id == 0x1155 {
+                return Ok(exact_battery(pct, None, None));
+            }
             let chg_req = build_atk_phantom_req(0x0f);
             let charging = transact_any(&mut dev, &chg_req, 350, |r| {
                 parse_atk_phantom_data(r, 0x0f).is_some()
@@ -8328,7 +8343,7 @@ fn read_hecate(api: &HidApi, target: &Target, entry: &ProtoEntry, interface: &Hi
     for candidate in &candidates {
         let lock = channel::lock(&channel::collection_group(candidate));
         let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let result = query_entry(candidate, entry);
+        let result = query_entry(api, candidate, entry);
         hecate_trace(candidate, started, &result);
         match result {
             Ok(Parsed::Offline) => {
@@ -8401,7 +8416,7 @@ impl DeviceBackend for ReadonlyTable {
         let lock = channel::lock(&channel::collection_group(i));
         let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
         let started = Instant::now();
-        let result = query_entry(i, entry);
+        let result = query_entry(api, i, entry);
         trace::record(
             i,
             BackendId::ReadonlyTable,
@@ -8471,6 +8486,77 @@ mod tests {
             product: String::new(),
             serial: String::new(),
         }
+    }
+
+    #[test]
+    fn cloud_iii_s_uses_only_the_battery_collection() {
+        for pid in [0x06be, 0x02cc] {
+            let i = iface(0x03f0, pid, 0x01c0, 1, 3, (64, 64, 0));
+            assert_eq!(match_entry(&i).unwrap().proto, ProtoKind::HyperXCloud3S);
+            for (page, usage, size) in [(0xff13, 1, 62), (0xffc0, 0x202, 32), (0xff13, 1, 64),
+                (0x01c0, 2, 64), (0x01c0, 1, 62)] {
+                assert!(match_entry(&iface(0x03f0, pid, page, usage, 3, (size, size, 0))).is_none());
+            }
+        }
+        let mut charging = None;
+        assert_eq!(parse_hyperx_cloud3s(&[12, 2, 3, 1, 0, 6, 255], &mut charging), Some(Parsed::Offline));
+        assert!(parse_hyperx_cloud3s(&[12, 2, 3, 1, 0, 6], &mut charging).is_none());
+        assert!(parse_hyperx_cloud3s(&[12, 0, 3, 1, 0, 6, 90, 15, 0], &mut charging).is_none());
+    }
+
+    #[test]
+    fn ikbc_accepts_zero_report_id_but_not_unrelated_feature_data() {
+        let i = iface(0x1a81, 0x1202, 0xff02, 2, 1, (0, 0, 8));
+        assert_eq!(match_entry(&i).unwrap().proto, ProtoKind::Ikbc1a81);
+        for id in [0, 6] {
+            let mut r = [id, 0, 0, 0, 0, 0, 0, 70];
+            assert_eq!(parse_ikbc_1a81(&r), Some(exact_battery(70, None, None)));
+            assert!(parse_ikbc_1a81(&r[..7]).is_none());
+            r[3] = 1;
+            assert!(parse_ikbc_1a81(&r).is_none());
+        }
+        assert!(parse_ikbc_1a81(&[7, 0, 0, 0, 0, 0, 0, 82]).is_none());
+    }
+
+    #[test]
+    fn g98_wired_requires_exact_feature_and_matching_report_id() {
+        let mut i = iface(0x258a, 0x01b9, 0xff02, 1, 2, (0, 0, 520));
+        assert!(match_entry(&i).is_none());
+        i.product = "MCHOSE G98 Pro".into();
+        assert_eq!(match_entry(&i).unwrap().name, "MCHOSE G98 Pro");
+        for len in [6, 1032] {
+            i.feature_len = len;
+            assert!(match_entry(&i).is_none());
+        }
+        for id in [6, 9] {
+            let reply = [id, 0x87, 0, 0, 1, 0, 2, 0, 76, 0x10];
+            assert_eq!(parse_bytech_916(&reply, id, true), Some(exact_battery(76, Some(true), None)));
+            assert!(parse_bytech_916(&reply, 15 - id, true).is_none());
+            assert!(parse_bytech_916(&reply[..9], id, true).is_none());
+        }
+    }
+
+    #[test]
+    fn vgn_v98pro_v4_and_atk_zero_8k_use_separate_vendor_reports() {
+        let mut vgn = iface(0x391d, 0x2a03, 0xff60, 0x61, 3, (64, 64, 0));
+        assert_eq!(match_entry(&vgn).unwrap().proto, ProtoKind::VgnV4Direct);
+        vgn.usage_page = 0xff00;
+        assert!(match_entry(&vgn).is_none());
+        let mut r = build_vgn_v4_req(6);
+        assert!(parse_vgn_v4_direct(&r, 6).is_none());
+        r[6] = 2;
+        r[7] = 55;
+        r[63] = r[63].wrapping_sub(57);
+        assert_eq!(parse_vgn_v4_direct(&r, 6), Some(exact_battery(55, None, None)));
+        assert!(parse_vgn_v4_direct(&r, 9).is_none());
+        r[63] ^= 1;
+        assert!(parse_vgn_v4_direct(&r, 6).is_none());
+        let mut atk = iface(0x373b, 0x1155, 0xff05, 1, 3, (64, 64, 0));
+        assert_eq!(match_entry(&atk).unwrap().proto, ProtoKind::AtkPhantom8k);
+        atk.feature_len = 64;
+        assert!(match_entry(&atk).is_none());
+        assert_eq!(&build_atk_phantom_req(7)[..8], &[8, 0x7d, 0x72, 2, 0, 1, 7, 1]);
+        assert_eq!(parse_atk_phantom_data(&[8, 0x72, 0, 3, 0, 7, 1, 94], 7), Some(94));
     }
 
     #[test]
@@ -8689,8 +8775,12 @@ mod tests {
             parse_hyperx_haste2(&[0x51, 0x02, 79, 1, 0, 0, 0x88, 0x0f]),
             Some(exact_battery(79, Some(true), Some(3976)))
         );
-        assert_eq!(parse_hyperx_cloud3s(&[0x0c, 0, 0, 0, 0, 0x06, 54]), Some((Some(54), Some(false))));
-        assert_eq!(parse_hyperx_cloud3s(&[0x0c, 0, 0, 0, 0, 0x48, 1]), Some((None, Some(true))));
+        let mut charging = None;
+        let reply = [0x0c, 2, 3, 1, 0, 6, 54, 0x0f, 0x40];
+        assert_eq!(parse_hyperx_cloud3s(&reply, &mut charging), Some(exact_battery(54, None, Some(3904))));
+        assert_eq!(parse_hyperx_cloud3s(&[0x0d, 2, 3, 0, 10, 1], &mut charging), None);
+        assert_eq!(parse_hyperx_cloud3s(&reply, &mut charging), Some(exact_battery(54, Some(true), Some(3904))));
+        assert_eq!(parse_hyperx_cloud3s(&[0x0c, 2, 3, 1, 0, 6, 0, 0, 0], &mut charging), None);
 
         let mut fl = [0u8; 20];
         fl[0] = 0x21;
@@ -9134,8 +9224,8 @@ mod tests {
         assert_eq!(parse_durgod_k330w(&k330), Some(exact_battery(90, None, None)));
         let mut b916 = [0u8; 520];
         b916[..10].copy_from_slice(&[0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 100, 0x11]);
-        assert_eq!(parse_bytech_916(&b916, true), Some(exact_battery(100, Some(true), None)));
-        assert_eq!(parse_bytech_916(&b916, false), Some(exact_battery(100, None, None)));
+        assert_eq!(parse_bytech_916(&b916, 9, true), Some(exact_battery(100, Some(true), None)));
+        assert_eq!(parse_bytech_916(&b916, 9, false), Some(exact_battery(100, None, None)));
         assert_eq!(
             match_entry(&iface(0x12ba, 0x0035, 0xff01, 0x0020, 1, (8, 0, 0))).map(|e| e.name),
             Some("Sony Wireless Stereo Headset (Gold)")

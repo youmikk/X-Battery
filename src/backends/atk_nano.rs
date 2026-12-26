@@ -179,6 +179,21 @@ fn report_id(api: &HidApi, i: &HidInterface) -> Option<u8> {
     (output == OUTPUT_ID).then_some(input)
 }
 
+// #156: some NK receivers expose additional HID reports. Only the battery
+// reader may use that layout. Configuration still requires report_id().
+fn nk_receiver(i: &HidInterface) -> bool {
+    management(i) && i.product_id == 0x1216
+        && (i.input_len, i.output_len, i.feature_len) == (64, 64, 0)
+        && i.product.trim().eq_ignore_ascii_case("NK mouse NANO dongle")
+}
+
+fn battery_report_id(api: &HidApi, i: &HidInterface) -> Option<u8> {
+    if !nk_receiver(i) { return None; }
+    let d = descriptor::Descriptor::open(api, i)?;
+    (d.initialized_input_output_report(i, OUTPUT_ID, 64)
+        || d.only_input_output_report(i, OUTPUT_ID, 64)).then_some(OUTPUT_ID)
+}
+
 fn select_with(
     interfaces: &[HidInterface],
     mut parent: impl FnMut(&HidInterface) -> Option<String>,
@@ -343,7 +358,6 @@ fn build_v2_frame(
 }
 
 /// 默认无线接收器电量查询帧（与历史 `373B:1216` 抓包字节完全一致）。
-#[cfg(test)]
 fn request() -> [u8; OUTPUT_LENGTH as usize] {
     build_v2_frame(V2_TARGET_MOUSE, V2_CMD_BATTERY, 2, 1, &[])
 }
@@ -1012,12 +1026,21 @@ fn with_live_session<T>(
     t: &Target,
     f: impl FnOnce(&mut Session<DeviceChannel>, &Target) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_proven_session(api, t, report_id, f)
+}
+
+fn with_proven_session<T>(
+    api: &HidApi,
+    t: &Target,
+    prove: fn(&HidApi, &HidInterface) -> Option<u8>,
+    f: impl FnOnce(&mut Session<DeviceChannel>, &Target) -> Result<T, String>,
+) -> Result<T, String> {
     if t.backend != BackendId::AtkNano {
         return Err(UNAVAILABLE.into());
     }
     // 每次通信前重新校验物理父节点与唯一报告形状，避免错用变更后的接口。
     let interfaces = crate::hid::enumerate_all_report(api)?.interfaces;
-    let candidates = select_with(&interfaces, usb_parent, |i| report_id(api, i));
+    let candidates = select_with(&interfaces, usb_parent, |i| prove(api, i));
     let (i, parent, input) = candidates
         .into_iter()
         .find(|(i, _, _)| {
@@ -1040,7 +1063,6 @@ fn with_live_session<T>(
     f(&mut session, &current)
 }
 
-#[cfg(test)]
 fn read_with(
     t: &Target,
     input: u8,
@@ -1068,13 +1090,22 @@ fn read_with(
 
 impl DeviceBackend for AtkNano {
     fn discover(&self, api: &HidApi, interfaces: &[HidInterface]) -> Result<Vec<Target>, String> {
-        Ok(select_with(interfaces, usb_parent, |i| report_id(api, i))
+        Ok(select_with(interfaces, usb_parent, |i| report_id(api, i).or_else(|| battery_report_id(api, i)))
             .into_iter()
             .map(|(i, parent, _)| target(i, &parent))
             .collect())
     }
 
     fn read(&self, api: &HidApi, t: &Target, detail: bool) -> Result<Snapshot, String> {
+        let i = t.hid()?;
+        if nk_receiver(i) && report_id(api, i).is_none() {
+            return with_proven_session(api, t, battery_report_id, |session, current| {
+                read_with(current, OUTPUT_ID, |packet| {
+                    session.channel.exchange(packet, V2_CMD_BATTERY, TIMEOUT_MS,
+                        &mut |r| battery(r, OUTPUT_ID, 64).is_some())
+                })
+            });
+        }
         with_live_session(api, t, |session, current| session.snapshot(current, detail))
     }
 
@@ -1174,6 +1205,24 @@ mod tests {
 
     fn synthetic_frame(input: u8, capacity: u16, percent: u8) -> Vec<u8> {
         v2_reply(input, capacity, V2_CMD_BATTERY, &[percent])
+    }
+
+    #[test]
+    fn nk_receiver_alternate_descriptor_is_limited_to_battery() {
+        let mut i = interface("nk");
+        assert!(nk_receiver(&i));
+        let t = target(&i, &parent("nk"));
+        let sample = read_with(&t, OUTPUT_ID, |packet| {
+            assert_eq!(&packet[..8], &[8, 0x7d, 0x72, 2, 0, 1, 7, 1]);
+            Some(synthetic_frame(8, 64, 48))
+        }).unwrap();
+        assert_eq!(sample.battery.unwrap().percent, Some(48));
+        assert!(!sample.dpi.writable && !sample.polling_rate.writable);
+        i.product_id = 0x11dc;
+        assert!(!nk_receiver(&i));
+        i.product_id = 0x1216;
+        i.product.clear();
+        assert!(!nk_receiver(&i));
     }
 
     struct MockV2 {

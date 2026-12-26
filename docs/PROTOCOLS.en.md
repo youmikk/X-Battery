@@ -2,6 +2,22 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+## Battery queries for v1.5.32 reports
+
+The HID inventories in the issues were compared with [Octans](https://github.com/s0ng1v/Octans/blob/HEAD/engine/prototable.h), [Wireless-Device-Battery-Monitor](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/HEAD/src/drivers) and [FerrisPulse](https://github.com/Ferris-echo/FerrisPulse/tree/HEAD/src/Hardware). These battery-only changes have synthetic regression coverage and await hardware confirmation.
+
+| Issue | Device | Query scope |
+| --- | --- | --- |
+| #168 | HyperX Cloud III S, `03F0:06BE/02CC` | Use the 64-byte `01C0:0001` channel. Charging is known only if a cable event arrives during the query. |
+| #167 | VGN V98Pro V4 8K, `391D:2A03` | Use a descriptor-confirmed bidirectional report on MI_03 `FF60:0061`. Check the `87` response and checksum. |
+| #162 | ATK Zero L1, `373B:1155` | Request only battery command `07` on MI_03 `FF05:0001`. |
+| #158 | ROG Harpe Ace Aim Lab on OMNI `0B05:1ACE` | Require paired PID `1A94` and a unique mouse collection. Both counted and zero-padded pair lists allow only `03 12 07`. |
+| #157 | iKBC W200, `1A81:1202` | Accept eight-byte `GetFeature(06)` replies starting with `00` or `06` after checking reserved bytes. |
+| #164 | MCHOSE A5 Ultra, `0BDA:4762` | Allow a 65-byte Windows Feature buffer for report `11` on the named `21/0/65` variant. |
+| #160 | MCHOSE G98 Pro USB, `258A:01B9` | Require exact name and the 520-byte `FF02:0001` Feature collection. Select report `09` or `06` from the descriptor. |
+| #156 | NK receiver reported with VXE Dragonfly V3 Pro, `373B:1216` | Allow a shared collection with confirmed report `08` for a battery-only fallback. |
+| #170 | NuPhy Halo75 V2 Dongle, `19F5:3247` | Experimental NuPhyIO probe on the named `FF31:0074` unnumbered interface. Check the wireless or base profile offset and checksum. Stock firmware responses remain unconfirmed. |
+
 ## XINMENG M75
 
 Sources: M75 keyboard Driver Beta 1.0.0.0 `DeviceDriver.exe` (SHA-256 `ff19aa79cde50dd9121875f044752ee53bfe0eba3a4adbe687d2caabbb62d85b`, battery `0x435EB0`, discovery `0x450360`) and hardware on 2026-12-13. Its `config.xml` lists `0C45:8006` wired and `05AC:024F` wireless. The actual receiver is `0C45:FEFE / 2.4G Dongle / bcdDevice 0138 / MI_03` without a Col suffix, `FF60:0061 / 33/33/0`, one unnumbered 32-byte array each way. Only this combination selects the M75 protocol. No new commands target FF59, keyboard inputs, the wired body or other catalog receivers.
@@ -173,7 +189,7 @@ Protocol facts are pinned to [Wireless-Device-Battery-Monitor `7f78da5`](https:/
 - G3 V2 / Pro: `3837:4245/418C`, `FF01:0010`, sole unnumbered input/output reports with 65-byte Windows capacities. Output is `00 55 30 A5 0B 2E 01 01 01` plus zeros. After the zero report slot is removed, a 64-byte `AA 30` reply carries percentage 1–100 at byte8 and known charge values 0/1 at byte9. One second and 32 frames bound the query. Silence produces no new sample. Upstream G3 V2 validation is not project hardware acceptance.
 - First-generation A5 Pro / Pro Max: receivers `2023:F013/F015/F018`, cables `F017/F019`, FFFF collection, independently proven Feature `0/65`. Only `00 00 00 02 02 00 83` plus zeros is sent. Reply markers `A1` and `00 83` precede charge and percentage. Zero, FF and values above100 are rejected rather than clamped; unknown charging remains unknown. AX5 `2023:F024` uses the separate exact admission described under issue #29 below.
 - Realtek: `3837:1001/100A/1012` and A5 V2 `41E4:1101/1102`, FF01:0001 with Feature capacity65. Only independently proven reports `12/65` and `11/21` are queried, in that order. Command F9 uses inverted fields. Payload VID, model constraints and percentage are checked; A5 V2 additionally requires model `1101/1102/100C`.
-- First A5 Ultra / G3 Mouse 8K: shared `0BDA:4762` requires exact product `A5 Ultra`, `MCHOSE A5 Ultra` or `g3 mouse 8k`, ignoring case/outer whitespace. `3837:100C` uses this path only for exact `A5 Ultra`, disjoint from the existing A5 V2 reader. Only proven `11/21` is used, requiring payload VID `0001/0BDA` and model `4762`. Tests include upstream #1135's published 15-byte reply; other fixtures are mainly synthetic. AX5 ProMax with unconfirmed identity fields is excluded.
+- First A5 Ultra / G3 Mouse 8K share `0BDA:4762` and require exact product `A5 Ultra`, `MCHOSE A5 Ultra` or `g3 mouse 8k`, ignoring case/outer whitespace. `3837:100C` uses this path only for exact `A5 Ultra`, disjoint from the existing A5 V2 reader. Report `11` normally uses 21 bytes, with the #164 exception above. Require payload VID `0001/0BDA` and model `4762`. Tests include upstream #1135's published 15-byte reply. Other fixtures are mainly synthetic. AX5 ProMax with unconfirmed identity fields is excluded.
 
 The new Feature reader allows at most three status requests per report within a shared 1.8-second budget and rejects late successes. New G3/Feature backends default to a 60-second background interval and 120-second sample lifetime; failed reads do not refresh timestamps. HID instances stay separate, with collection/descriptor revalidation before I/O. Cable and receiver are not merged without reliable physical association. No DPI, polling-rate, pairing or configuration writes are added.
 

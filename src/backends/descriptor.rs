@@ -188,6 +188,11 @@ impl Descriptor {
 
     /// For a caller's exact, independently documented Windows descriptor
     /// variant. Initializing a report only touches local memory, not the device.
+    pub fn first_numbered_io_report(&self, interface: &HidInterface, length: u16) -> Option<u8> {
+        self.report_ids(1)?.into_iter().find(|&id| id != 0
+            && self.initialized_input_output_report(interface, id, length))
+    }
+
     pub fn initialized_input_output_report(&self, interface: &HidInterface, id: u8, length: u16) -> bool {
         if self.caps.usage_page != interface.usage_page || self.caps.usage != interface.usage
             || !(2..=4096).contains(&length)

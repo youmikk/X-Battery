@@ -65,10 +65,17 @@ fn candidates(interfaces: &[HidInterface]) -> Vec<&HidInterface> {
 fn reports_with(p: Protocol, mut proven: impl FnMut(u8, u16) -> bool) -> Vec<(u8, u16)> {
     let reports: &[(u8, u16)] = match p {
         Protocol::LegacyA5 => &[(0, 65)],
-        Protocol::Ultra => &[(0x11, 21)],
+        Protocol::Ultra => &[(0x11, 65), (0x11, 21)],
         Protocol::Realtek | Protocol::Mchose5253 | Protocol::A5V2 => &[(0x12, 65), (0x11, 21)],
     };
     reports.iter().copied().filter(|&(id, length)| proven(id, length)).collect()
+}
+
+fn a5_ultra_receiver(i: &HidInterface) -> bool {
+    (i.vendor_id, i.product_id, i.input_len, i.output_len, i.feature_len)
+        == (0x0bda, 0x4762, 21, 0, 65)
+        && matches!(i.product.trim().to_ascii_lowercase().as_str(), "a5 ultra" | "mchose a5 ultra")
+        && protocol(i) == Some(Protocol::Ultra)
 }
 
 fn reports(api: &HidApi, i: &HidInterface) -> Vec<(u8, u16)> {
@@ -76,7 +83,16 @@ fn reports(api: &HidApi, i: &HidInterface) -> Vec<(u8, u16)> {
     // generic 5253 fallback for the other receiver/descriptor variants.
     if !control(i) || mchose_mouse::handles_a7_pro(api, i) { return Vec::new(); }
     let Some(d) = descriptor::Descriptor::open(api, i) else { return Vec::new(); };
-    reports_with(protocol(i).unwrap(), |id, length| d.feature_byte_report(i, id, length))
+    reports_with(protocol(i).unwrap(), |id, length| {
+        // #164: Windows can require the collection's full 65-byte Feature buffer
+        // even when report 11 itself contains only 21 bytes. Never use report 12.
+        if protocol(i) == Some(Protocol::Ultra) && length == 65 {
+            return a5_ultra_receiver(i) && (d.feature_byte_report(i, id, 21)
+                || d.feature_byte_report(i, id, 65)
+                || d.feature_reports(i, 65, &[id], &[0x11, 0x12]));
+        }
+        d.feature_byte_report(i, id, length)
+    })
 }
 
 fn target(i: &HidInterface) -> Target {
@@ -109,7 +125,10 @@ fn battery(p: Protocol, report: u8, frame: &[u8]) -> Option<Battery> {
         if body.len() < 8 || body[0] != 0xa1 || body[4..6] != [0, 0x83] { return None; }
         (body[7], body[6])
     } else {
-        let length = match report { 0x11 => 21, 0x12 if p != Protocol::Ultra => 65, _ => return None };
+        let length = match report {
+            0x11 if p == Protocol::Ultra && frame.len() == 65 => 65,
+            0x11 => 21, 0x12 if p != Protocol::Ultra => 65, _ => return None,
+        };
         if !(13..=length).contains(&frame.len()) || frame[..2] != [report, 0xf9] { return None; }
         let vid = u16::from_le_bytes([!frame[2], !frame[3]]);
         let model = u16::from_le_bytes([!frame[4], !frame[5]]);
@@ -174,7 +193,8 @@ fn read_with(t: &Target, available: &[(u8, u16)],
     let p = protocol(i).ok_or(UNAVAILABLE)?;
     // Intersect with the fixed protocol list: even a bad caller cannot send
     // configuration commands or an unproved report through this reader.
-    let battery = reports_with(p, |id, length| available.contains(&(id, length))).into_iter()
+    let battery = reports_with(p, |id, length| available.contains(&(id, length))
+        && (p != Protocol::Ultra || length != 65 || a5_ultra_receiver(i))).into_iter()
         .find_map(|(id, length)| query(p, id, length)).ok_or(UNAVAILABLE)?;
     let mut target = target(i); target.verified_identity = true;
     Ok(Snapshot { target, battery: Some(battery), battery_at: Some(Instant::now()),
@@ -364,6 +384,26 @@ mod tests {
             let i = interface(vid, pid, name, "one"); assert!(!control(&i));
             assert!(read_with(&target(&i), &[(0x11, 21)], |_, _, _| panic!("excluded device")).is_err());
         }
+    }
+
+    #[test]
+    fn a5_ultra_uses_full_windows_buffer_only_on_reported_receiver() {
+        let mut i = interface(0x0bda, 0x4762, "A5 ultra", "one");
+        i.input_len = 21;
+        let mut reply = inverted(0x11, 0x0bda, 0x4762, 67, 1);
+        reply.resize(65, 0);
+        let s = read_with(&target(&i), &[(0x11, 65), (0x12, 65)], |p, id, len| {
+            assert_eq!((id, len), (0x11, 65));
+            assert_eq!(&request(p, id, len)[..3], &[0x11, 0xf9, 0xff]);
+            battery(p, id, &reply)
+        }).unwrap();
+        assert_eq!(s.battery.unwrap().percent, Some(67));
+        assert!(!s.dpi.writable && !s.polling_rate.writable);
+        assert!(battery(Protocol::Ultra, 0x11, &reply[..64]).is_none());
+        reply[4] ^= 1;
+        assert!(battery(Protocol::Ultra, 0x11, &reply).is_none());
+        i.product = "g3 mouse 8k".into();
+        assert!(read_with(&target(&i), &[(0x11, 65)], |_, _, _| panic!()).is_err());
     }
 
     #[test]

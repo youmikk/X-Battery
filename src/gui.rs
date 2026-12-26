@@ -1065,6 +1065,7 @@ fn merge_additional_update(shared: &mut Shared, backend: crate::backends::Backen
                 mode: "Bluetooth".into(),
                 report_id: 0,
                 read_only: true,
+                battery_only_pid: None,
                 iface,
                 all_interfaces: Vec::new(),
             });

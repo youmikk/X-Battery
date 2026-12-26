@@ -1594,6 +1594,7 @@ use super::store_updates::StorePreparation;
             state: None,
             link: linked.then(|| hid::Link {
                 mode: "Wireless24G".into(), report_id: 0, read_only: false, iface,
+                battery_only_pid: None,
                 all_interfaces: Vec::new(),
             }),
             battery_at: None,

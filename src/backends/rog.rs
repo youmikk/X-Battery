@@ -15,18 +15,24 @@ pub fn fetch(
     let started = std::time::Instant::now();
     let mut device = crate::hid::HidDevice::open(&link.iface)?;
     let mut identity_frames = 0;
-    let mut outcome = fetch_bound_with(&mut device,
-        |device| read_live_identity_with(link.report_id, |rid, cmd, sub, tail| {
-            let frame = device.xfer(rid, cmd, sub, tail, crate::hid::DEFAULT_TIMEOUT_MS);
-            if frame.as_ref().is_some_and(|frame| !crate::hid::is_nak(frame)) { identity_frames += 1; }
-            frame
-        }),
-        |device| if detail {
-            crate::snapshot::fetch(device, &link.all_interfaces, link.report_id, &link.mode)
-        } else {
-            crate::snapshot::fetch_light(device, link.report_id, &link.mode)
-        },
-    )?;
+    let mut outcome = if let Some(pid) = link.battery_only_pid {
+        fetch_omni_battery(pid, |rid, cmd, sub, tail| {
+            device.xfer(rid, cmd, sub, tail, crate::hid::DEFAULT_TIMEOUT_MS)
+        })
+    } else {
+        fetch_bound_with(&mut device,
+            |device| read_live_identity_with(link.report_id, |rid, cmd, sub, tail| {
+                let frame = device.xfer(rid, cmd, sub, tail, crate::hid::DEFAULT_TIMEOUT_MS);
+                if frame.as_ref().is_some_and(|frame| !crate::hid::is_nak(frame)) { identity_frames += 1; }
+                frame
+            }),
+            |device| if detail {
+                crate::snapshot::fetch(device, &link.all_interfaces, link.report_id, &link.mode)
+            } else {
+                crate::snapshot::fetch_light(device, link.report_id, &link.mode)
+            },
+        )?
+    };
     outcome.elapsed = started.elapsed();
     outcome.frames_read += identity_frames;
     trace::record(
@@ -47,6 +53,16 @@ pub fn fetch(
         },
     );
     Ok(outcome)
+}
+
+fn fetch_omni_battery(pid: u16, mut ask: impl FnMut(u8, u8, u8, &[u8]) -> Option<Vec<u8>>)
+    -> crate::snapshot::FetchOutcome {
+    let mut result = crate::snapshot::fetch_light_frames(3, "Wireless24G", true, |rid, cmd, sub, tail| {
+        ask(rid, cmd, sub, tail).filter(|r| r.len() == 64 && r.starts_with(&[3, 0x12, 7])
+            && (1..=100).contains(&r[5]))
+    });
+    std::sync::Arc::make_mut(&mut result.snapshot).identity.wireless_pid = pid;
+    result
 }
 
 fn read_live_identity_with(
@@ -228,6 +244,27 @@ mod tests {
 
     fn identity(serial: &str, mac: &str) -> Identity {
         Identity { mouse_sn: serial.into(), mouse_mac: mac.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn aim_lab_queries_only_energy_and_rejects_asleep_or_foreign_reports() {
+        for (id, pct) in [(3, 73), (3, 0), (3, 255), (2, 73)] {
+            let result = fetch_omni_battery(crate::hid::PID_HARPE_AIM_LAB, |rid, cmd, sub, _| {
+                assert_eq!((rid, cmd, sub), (3, 0x12, 7));
+                let mut frame = vec![0; 64];
+                frame[..3].copy_from_slice(&[id, cmd, sub]);
+                frame[5] = pct;
+                frame[10] = 1;
+                Some(frame)
+            });
+            let b = result.snapshot.battery();
+            assert_eq!(b.is_some(), id == 3 && pct == 73);
+            if let Some(b) = b {
+                assert!(result.snapshot.failed.is_empty());
+                assert_eq!((b.percent, b.charging), (Some(73), Some(true)));
+                assert_eq!(result.snapshot.identity.wireless_pid, 0x1a94);
+            }
+        }
     }
 
     fn sample() -> FetchOutcome {

@@ -15,12 +15,16 @@ fn model(i: &HidInterface) -> Option<&'static str> {
         0xa011 | 0x8f01 => Some("NuPhy WH80"),
         0x2620 => Some("NuPhy Kick75 IO"),
         0x8f0b => Some("RK T98 2.4G"),
+        // #170: 3247 is shared by several Air and Halo receivers.
+        0x3247 if i.product.trim().eq_ignore_ascii_case("NuPhy Halo75 V2 Dongle") =>
+            Some("NuPhy Halo75 V2"),
         _ => None,
     }
 }
 
 fn management(i: &HidInterface) -> bool {
-    model(i).is_some() && i.usage_page == 1 && i.usage == 0
+    let expected = if i.product_id == 0x3247 { (0xff31, 0x74) } else { (1, 0) };
+    model(i).is_some() && (i.usage_page, i.usage) == expected
 }
 
 fn control(i: &HidInterface) -> bool {
@@ -45,16 +49,16 @@ fn target(i: &HidInterface) -> Target {
     t
 }
 
-fn request() -> [u8; LENGTH as usize] {
+fn request(offset: u8) -> [u8; LENGTH as usize] {
     let mut frame = [0; LENGTH as usize];
-    frame[..9].copy_from_slice(&[0, 0x55, 5, 0, 0x21, 1, 0x20, 0, 0]);
+    frame[..9].copy_from_slice(&[0, 0x55, 5, 0, offset.wrapping_add(1), 1, offset, 0, 0]);
     frame
 }
 
-fn battery(frame: &[u8]) -> Option<Battery> {
+fn battery_at(frame: &[u8], offset: u8) -> Option<Battery> {
     // The descriptor-proven zero Report ID is removed by the transport.
     if frame.len() != 64 || frame[..2] != [0xaa, 5]
-        || frame[4..8] != [1, 0x20, 0, 0]
+        || frame[4..8] != [1, offset, 0, 0]
         || frame[4..].iter().fold(0u8, |sum, b| sum.wrapping_add(*b)) != frame[3] { return None; }
     let raw = frame[8] ^ frame[2];
     if raw & 0x7f > 100 { return None; }
@@ -63,13 +67,18 @@ fn battery(frame: &[u8]) -> Option<Battery> {
         estimated_percent: None, voltage_mv: None, approximate: true, level: None })
 }
 
-fn read_with(t: &Target, exchange: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Result<Snapshot, String> {
+fn read_with(t: &Target, mut exchange: impl FnMut(&[u8]) -> Option<Vec<u8>>) -> Result<Snapshot, String> {
     let i = t.hid()?;
     if t.backend != BackendId::Nuphy || t.address != 0 || !control(i) || t.key != target(i).key {
         return Err(UNAVAILABLE.into());
     }
-    let frame = exchange(&request()).ok_or(UNAVAILABLE)?;
-    let battery = battery(&frame).ok_or(UNAVAILABLE)?;
+    // NuPhyIO stores the battery byte at profile * 64 + 32. Probe only the
+    // wireless and base profiles; this receiver's firmware is not yet verified.
+    let offsets: &[u8] = if i.product_id == 0x3247 { &[0x60, 0x20] } else { &[0x20] };
+    let battery = offsets.iter().find_map(|&offset| {
+        let frame = exchange(&request(offset))?;
+        battery_at(&frame, offset)
+    }).ok_or(UNAVAILABLE)?;
     let mut target = target(i); target.verified_identity = true;
     Ok(Snapshot { target, battery: Some(battery), battery_at: Some(Instant::now()),
         connected: true, battery_unavailable: false, dpi: Dpi::default(),
@@ -96,11 +105,11 @@ impl DeviceBackend for Nuphy {
             let mut remaining = 32u8;
             let response = device.transact_with_input_report(packet, 0, 600, |frame| {
                 remaining = remaining.saturating_sub(1);
-                battery(frame).is_some() || remaining == 0
+                battery_at(frame, packet[6]).is_some() || remaining == 0
             });
             trace::record(current, BackendId::Nuphy, "query-battery", 0, 5, packet.len(),
                 response.as_ref().map_or(0, Vec::len), started, match response.as_deref() {
-                    Some(frame) if battery(frame).is_some() => trace::Outcome::Ok,
+                    Some(frame) if battery_at(frame, packet[6]).is_some() => trace::Outcome::Ok,
                     Some(_) => trace::Outcome::InvalidData, None => trace::Outcome::NoReply,
                 });
             response
@@ -124,7 +133,33 @@ mod tests {
     }
 
     #[test]
+    fn halo75_v2_checks_shared_receiver_name_and_profile() {
+        let mut i = interface(0x3247, "halo");
+        i.product = "NuPhy Halo75 V2 Dongle".into();
+        assert!(!control(&i));
+        i.usage_page = 0xff31;
+        i.usage = 0x74;
+        assert!(control(&i));
+        let mut offsets = Vec::new();
+        let s = read_with(&target(&i), |q| {
+            assert_eq!(&q[..6], &[0, 0x55, 5, 0, q[6] + 1, 1]);
+            offsets.push(q[6]);
+            Some(reply(0x80 | 60))
+        }).unwrap();
+        assert_eq!(offsets, [0x60, 0x20]);
+        assert_eq!(s.battery.unwrap().percent, Some(60));
+        let mut r = reply(70);
+        r[5] = 0x60;
+        r[3] = r[3].wrapping_add(0x40);
+        assert_eq!(battery_at(&r, 0x60).unwrap().percent, Some(70));
+        assert!(read_with(&target(&i), |q| Some(q[1..].to_vec())).is_err());
+        i.product = "NuPhy Air75 V2 Dongle".into();
+        assert!(read_with(&target(&i), |_| panic!()).is_err());
+    }
+
+    #[test]
     fn complete_checksum_validated_reply_keeps_coarse_zero_and_charge() {
+        let battery = |r: &[u8]| battery_at(r, 0x20);
         for value in [0, 50, 100, 0x80, 0x80 | 50, 0x80 | 100] {
             let r = reply(value); let b = battery(&r).unwrap();
             assert_eq!(b.percent, Some(value & 0x7f)); assert!(b.approximate);
@@ -132,7 +167,7 @@ mod tests {
             for len in 0..64 { assert!(battery(&r[..len]).is_none()); }
             let mut long = r; long.push(0); assert!(battery(&long).is_none());
         }
-        assert!(battery(&request()).is_none()); assert!(battery(&request()[1..]).is_none());
+        assert!(battery(&request(0x20)).is_none()); assert!(battery(&request(0x20)[1..]).is_none());
         assert!(battery(&reply(101)).is_none()); assert!(battery(&reply(255)).is_none());
         for index in [0, 1, 3, 4, 5, 6, 7, 63] {
             let mut r = reply(80); r[index] ^= 1; assert!(battery(&r).is_none());

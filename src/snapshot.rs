@@ -206,6 +206,7 @@ mod battery_tests {
         let old = text.lines().filter(|line| !line.starts_with("source_usb=")).collect::<Vec<_>>().join("\n");
         let old = Snapshot::from_cache_text(&old).unwrap();
         let link = Link { mode: "Wireless24G".into(), report_id: 0, read_only: false,
+            battery_only_pid: None,
             all_interfaces: vec![], iface: crate::hid::HidInterface {
                 path: "impact-ii".into(), vendor_id: 0x0b05, product_id: 0x1949,
                 usage_page: 0xff01, usage: 1, input_len: 65, output_len: 65, feature_len: 0,
@@ -300,11 +301,20 @@ pub fn fetch_light(dev: &mut HidDevice, report_id: u8, link_mode: &str) -> Fetch
 pub fn fetch_light_with<F>(
     report_id: u8,
     link_mode: &str,
-    mut ask: F,
+    ask: F,
 ) -> FetchOutcome
 where
     F: FnMut(u8, u8, u8, &[u8]) -> Option<Vec<u8>>,
 {
+    fetch_light_frames(report_id, link_mode, false, ask)
+}
+
+pub(crate) fn fetch_light_frames(
+    report_id: u8,
+    link_mode: &str,
+    energy_only: bool,
+    mut ask: impl FnMut(u8, u8, u8, &[u8]) -> Option<Vec<u8>>,
+) -> FetchOutcome {
     let started = Instant::now();
     let mut snap = Snapshot {
         link_mode: link_mode.to_string(),
@@ -314,6 +324,7 @@ where
 
     let mut frames_read = 0usize;
     for (i, (key, cmd, sub, tail)) in LIGHT_FRAMES.iter().enumerate() {
+        if energy_only && (*cmd, *sub) != (0x12, 7) { continue; }
         match ask(report_id, *cmd, *sub, tail) {
             Some(m) if !crate::hid::is_nak(&m) => {
                 snap.frames.insert((*key).to_string(), m);
@@ -852,6 +863,7 @@ mod configuration_tests {
     fn link(path: &str) -> Link {
         Link {
             mode: "Wireless24G".into(), report_id: 3, read_only: false, all_interfaces: Vec::new(),
+            battery_only_pid: None,
             iface: crate::hid::HidInterface {
                 path: path.into(), vendor_id: 0x0b05, product_id: 0x1ace,
                 usage_page: 0xff01, usage: 1, input_len: 64, output_len: 64,

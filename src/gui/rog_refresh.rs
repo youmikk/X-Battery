@@ -492,6 +492,7 @@ mod tests {
     fn link(path: &str) -> hid::Link {
         let iface = interface(path);
         hid::Link { mode: "Wired".into(), report_id: 1, read_only: false,
+            battery_only_pid: None,
             iface: iface.clone(), all_interfaces: vec![iface] }
     }
 

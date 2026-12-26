@@ -13,6 +13,7 @@ pub const VID_ASUS: u16 = 0x0B05;
 pub const PID_DONGLE: u16 = 0x1ACE;
 pub const PID_MOUSE_WIRELESS: u16 = 0x1B65;
 pub const PID_MOUSE_WIRED: u16 = 0x1B63;
+pub const PID_HARPE_AIM_LAB: u16 = 0x1A94;
 
 /// 接收器控制通道（report id 0x01）
 pub const USAGE_PAGE_DONGLE_CTRL: u16 = 0xFF02;
@@ -1067,6 +1068,8 @@ pub struct Link {
     pub mode: String,
     pub report_id: u8,
     pub read_only: bool,
+    /// Explicit OMNI pairing for models that only support the battery query.
+    pub battery_only_pid: Option<u16>,
     pub iface: HidInterface,
     /// 同一物理设备的接口；无法确认分组时仅保留当前接口。
     pub all_interfaces: Vec<HidInterface>,
@@ -1079,6 +1082,9 @@ pub struct LinkScan {
 
 impl Link {
     pub fn device_key(&self) -> String {
+        if let Some(pid) = self.battery_only_pid {
+            return crate::device::stable_key(&format!("{}:{}:{pid:04x}", self.iface.path.to_ascii_lowercase(), self.report_id));
+        }
         crate::device::stable_key(&format!("{}:{}", self.iface.path.to_ascii_lowercase(), self.report_id))
     }
 }
@@ -1096,6 +1102,24 @@ pub(crate) fn parse_pairing_table(scan: &[u8], wanted: &[u16]) -> Option<u8> {
         }
     }
     report_id
+}
+
+// Some OMNI firmware returns two zero-padded PID slots without a count or
+// report IDs. Only infer report 3 for one Aim Lab and at most one keyboard.
+fn unnumbered_aim_lab_pairing(scan: &[u8]) -> bool {
+    if scan.len() != 64 || !scan.starts_with(&[1, 0xa0, 0, 0, 0])
+        || scan[13..].iter().any(|&b| b != 0) { return false; }
+    let mut found = false;
+    for (index, slot) in scan[5..13].as_chunks::<4>().0.iter().enumerate() {
+        if slot[2..] != [0, 0] { return false; }
+        match u16::from_le_bytes([slot[0], slot[1]]) {
+            PID_HARPE_AIM_LAB if !found => found = true,
+            0 if index == 1 => (),
+            pid if crate::devices::find(pid).is_some_and(|d| d.kind == crate::devices::Kind::Keyboard) => (),
+            _ => return false,
+        }
+    }
+    found
 }
 
 /// 可能是命令通道的 usage page。
@@ -1210,7 +1234,7 @@ fn discover_links_with(
                 || !is_command_page(iface.usage_page) { continue; }
             if let Some(report_id) = wired_report_id(iface) {
                 links.push(Link {
-                    mode: "Wired".into(), report_id, read_only: false, iface: iface.clone(),
+                    mode: "Wired".into(), report_id, read_only: false, battery_only_pid: None, iface: iface.clone(),
                     all_interfaces: interfaces.clone(),
                 });
             }
@@ -1227,18 +1251,27 @@ fn discover_links_with(
             [mouse] => *mouse,
             _ => continue,
         };
-        let (report_id, read_only) = match pairing_table(control) {
+        let (report_id, read_only, battery_only_pid) = match pairing_table(control) {
             Ok(Some(scan)) => {
-                let Some(report_id) = parse_pairing_table(&scan, &[PID_MOUSE_WIRELESS, PID_MOUSE_WIRED])
-                    else { continue; };
-                (report_id, false)
+                let unnumbered = unnumbered_aim_lab_pairing(&scan);
+                let Some(report_id) = parse_pairing_table(&scan,
+                    &[PID_MOUSE_WIRELESS, PID_MOUSE_WIRED, PID_HARPE_AIM_LAB])
+                    .or(unnumbered.then_some(3)) else { continue; };
+                if unnumbered || parse_pairing_table(&scan, &[PID_HARPE_AIM_LAB]).is_some() {
+                    // #158: the Aim Lab is on the mouse collection, never the pairing channel.
+                    if !group.2 || mice.len() != 1 || report_id != 3 || iface.usage != 1
+                        || (iface.input_len, iface.output_len) != (64, 64) { continue; }
+                    (report_id, true, Some(PID_HARPE_AIM_LAB))
+                } else {
+                    (report_id, false, None)
+                }
             }
             Ok(None) if group.2 && control.vendor_id == VID_ASUS
-                && control.product_id == PID_DONGLE && mice.len() == 1 => (3, true),
+                && control.product_id == PID_DONGLE && mice.len() == 1 => (3, true, None),
             _ => continue,
         };
         links.push(Link {
-            mode: "Wireless24G".into(), report_id, read_only, iface: iface.clone(),
+            mode: "Wireless24G".into(), report_id, read_only, battery_only_pid, iface: iface.clone(),
             all_interfaces: interfaces.clone(),
         });
     }
@@ -1344,6 +1377,33 @@ mod link_tests {
         assert_eq!(scan.links[0].report_id, 3);
         assert_eq!(scan.links[0].iface.path, "mouse");
         assert!(!scan.links[0].read_only);
+    }
+
+    #[test]
+    fn omni_aim_lab_is_battery_only_and_must_have_one_mouse_slot() {
+        let scan = |frame: Vec<u8>| open_links_with(report(vec![
+            interface("control", USAGE_PAGE_DONGLE_CTRL),
+            interface("mouse", USAGE_PAGE_MOUSE_CTRL),
+        ]), |_| Some("omni".into()), |_| None, |_| Some(frame.clone())).unwrap();
+        let mut frame = vec![1, 0xa0, 0, 2, 0, 0x85, 0x1a, 2, 0, 0x94, 0x1a, 3, 5];
+        let links = scan(frame.clone());
+        assert_eq!(links.len(), 1);
+        assert!(links[0].read_only);
+        assert_eq!(links[0].battery_only_pid, Some(PID_HARPE_AIM_LAB));
+        assert_eq!(links[0].iface.path, "mouse");
+        frame[11] = 2;
+        assert!(scan(frame.clone()).is_empty());
+        frame[11] = 3;
+        frame[5..7].copy_from_slice(&PID_MOUSE_WIRELESS.to_le_bytes());
+        assert!(scan(frame).is_empty());
+        let mut unnumbered = vec![1, 0xa0, 0, 0, 0, 0x25, 0x1c, 0, 0, 0x94, 0x1a, 0, 0];
+        assert!(scan(unnumbered.clone()).is_empty());
+        unnumbered.resize(64, 0);
+        let links = scan(unnumbered.clone());
+        assert!(links[0].read_only);
+        assert_eq!(links[0].report_id, 3);
+        unnumbered[5..7].copy_from_slice(&PID_MOUSE_WIRELESS.to_le_bytes());
+        assert!(scan(unnumbered).is_empty());
     }
 
     #[test]
@@ -1562,7 +1622,7 @@ mod link_tests {
 
     #[test]
     fn duplicate_receiver_serials_keep_distinct_unverified_link_keys() {
-        let mut first = Link { mode: "Wireless24G".into(), report_id: 3, read_only: false,
+        let mut first = Link { mode: "Wireless24G".into(), report_id: 3, read_only: false, battery_only_pid: None,
             iface: interface("receiver-a", USAGE_PAGE_MOUSE_CTRL), all_interfaces: Vec::new() };
         first.iface.serial = "DUPLICATE".into();
         let mut second = first.clone();
