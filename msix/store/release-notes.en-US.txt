@@ -1,6 +1,6 @@
-1.5.32
+1.5.33
 
-- Fixed tray single-click handling stealing the double-click gesture so double-clicking the tray icon opens the main window reliably.
-- Fixed icon identification in version-4 tray callbacks for left-click, right-click, and double-click across multiple icons.
-- Added battery support for Sony INZONE H5 and the MCHOSE K99 2.4G receiver.
-- Hardened main-window visibility when launching manually or waking an existing instance.
+- Fixed automatic selection of devices without battery readings for the numeric tray icon. Added a preview and status messages.
+- Added automatic recovery for missing tray icons and improved taskbar strip visibility after returning to the desktop.
+- Added or improved battery readings for HyperX Cloud III S Wireless, VGN V98Pro V4 8K, ATK Zero L1, ROG Harpe Ace Aim Lab via OMNI, iKBC W200, VXE Dragonfly V3 Pro, MCHOSE A5 Ultra and wired G98 Pro.
+- Added experimental battery support for the NuPhy Halo75 V2 receiver.
