@@ -18,7 +18,10 @@ use crate::ui::canvas::{self, Canvas};
 use crate::ui::widget::{Act, Drop, Edit, Page, Pref, Slide};
 use crate::win32;
 
-mod rapoo_devices;
+use crate::device_core::{DeviceSnapshot, Quick, Publication, rapoo_devices, legacy_rog_history_owner,
+    rog_sample_lifetime, rog_record, mark_rog_unread, reconcile_rog_identity};
+#[cfg(test)]
+use crate::device_core::preserve_configuration;
 mod device_workers;
 mod rog_refresh;
 mod actions;
@@ -54,38 +57,6 @@ const WIN_W: f32 = 1100.0;
 const WIN_H: f32 = 740.0;
 
 // ==================== 后台线程 ↔ GUI 线程的交接 ====================
-
-/// 一次读取里「会变的那几项」。每轮轻量读取都会更新。
-#[derive(Clone, Copy, Debug)]
-struct Quick {
-    level: u8,
-    charging: bool,
-    voltage_mv: u16,
-    poll_code: Option<u8>,
-    active_stage: Option<u8>,
-}
-
-impl Quick {
-    fn from_snapshot(snapshot: &snapshot::Snapshot) -> Option<Self> {
-        snapshot.battery()?;
-        let state = &snapshot.state;
-        Some(Self {
-            level: state.power,
-            charging: state.charging != 0,
-            voltage_mv: state.voltage_mv,
-            poll_code: snapshot.parsed_frame("12:04:00").then_some(state.poll_code),
-            active_stage: snapshot.parsed_frame("12:00:00").then_some(state.active_stage),
-        })
-    }
-
-    fn apply_to(self, state: &mut proto::State) {
-        state.power = self.level;
-        state.charging = u8::from(self.charging);
-        state.voltage_mv = self.voltage_mv;
-        if let Some(code) = self.poll_code { state.poll_code = code; }
-        if let Some(stage) = self.active_stage { state.active_stage = stage; }
-    }
-}
 
 #[derive(Default)]
 enum Status {
@@ -505,19 +476,6 @@ fn full_battery_reading(
     full_battery_alert(percent, reading.is_charging(), state)
 }
 
-#[derive(Clone)]
-struct DeviceSnapshot {
-    reading: crate::device::DeviceReading,
-    state: Option<proto::State>,
-    ident: proto::Identity,
-    link: Option<hid::Link>,
-    full_at: std::time::Instant,
-    detail_loaded: bool,
-    basic: Option<crate::backends::Snapshot>,
-    basic_status: Option<crate::backends::status::Status>,
-    battery_at: Option<std::time::Instant>,
-}
-
 fn feedback_candidates(shared: &Shared) -> Vec<crate::feedback::Candidate> {
     shared.readings.iter().map(|reading| {
         let record = shared.devices.get(&reading.key);
@@ -539,7 +497,8 @@ fn feedback_candidates(shared: &Shared) -> Vec<crate::feedback::Candidate> {
         let connection = link.map(|link| match link.mode.as_str() {
             "Wireless24G" => "2.4GHz", "Wired" => "USB", "Bluetooth" => "Bluetooth", _ => "unknown",
         }).unwrap_or("unknown");
-        let lifetime = basic.map(|basic| basic.target.sample_lifetime()).or_else(||
+        let info = crate::device_core::readings::ReadingInfo::new(reading, record, &shared.cfg, std::time::Instant::now());
+        let lifetime = info.lifetime.or_else(||
             backend.filter(|backend| *backend != crate::backends::BackendId::Rog).map(|backend| backend.sample_lifetime()))
             .unwrap_or_else(|| rog_sample_lifetime(&shared.cfg));
         let address = basic.map(|basic| basic.target.address);
@@ -561,9 +520,11 @@ fn feedback_candidates(shared: &Shared) -> Vec<crate::feedback::Candidate> {
             };
             (dpi, polling_rate)
         } else { Default::default() };
-        crate::feedback::candidate(shared.cfg.device_name(reading).to_string(), reading, interface,
+        let mut candidate = crate::feedback::candidate(shared.cfg.device_name(reading).to_string(), reading, interface,
             backend, address, connection, family, record.and_then(|record| record.battery_at), lifetime,
-            &dpi, &polling_rate)
+            &dpi, &polling_rate);
+        crate::diagnostics::device::append_reading(&mut candidate.diagnostics, &info);
+        candidate
     }).collect()
 }
 
@@ -573,26 +534,12 @@ fn record_reading_diagnostic(surface: crate::diagnostics::readings::Surface,
     let matching = record.filter(|record| &record.reading == reading);
     let interface = matching.and_then(|record| record.basic.as_ref()
         .and_then(|snapshot| snapshot.target.hid().ok()).or_else(|| record.link.as_ref().map(|link| &link.iface)));
-    let lifetime = matching.map(|record| record.basic.as_ref().map(|snapshot| snapshot.target.sample_lifetime())
-        .unwrap_or_else(|| rog_sample_lifetime(cfg)));
+    let lifetime = matching.map(|record| record.lifetime(cfg));
     crate::diagnostics::readings::observe(surface, reading, matching.and_then(|record| record.battery_at),
         interface.map(|interface| interface.path.as_str()), lifetime,
         enabled && if surface == crate::diagnostics::readings::Surface::Taskbar {
             device_shown_in_taskbar_strip(reading, cfg)
         } else { reading.display_percent().is_some() || reading.coarse_level().is_some() }, now);
-}
-
-fn rog_sample_lifetime(settings: &Settings) -> Duration {
-    Duration::from_secs(settings.refresh_interval_sec.saturating_mul(3).max(180))
-}
-
-impl DeviceSnapshot {
-    fn command_target(&self) -> Option<crate::commands::RogTarget> {
-        Some(crate::commands::RogTarget {
-            link: self.link.clone()?,
-            identity: snapshot::device_identity(&self.ident),
-        })
-    }
 }
 
 fn diagnostic_link(link: &hid::Link) -> crate::diagnostics::DeviceInfo {
@@ -659,139 +606,8 @@ fn diagnostic_facts<'a>(
     }
 }
 
-fn rog_record(link: &hid::Link, outcome: &FetchOutcome, previous: Option<&DeviceSnapshot>) -> Option<DeviceSnapshot> {
-    let current = &outcome.snapshot.identity;
-    if current.device_id().is_none() && previous.is_some_and(|device| device.ident.device_id().is_some()) {
-        return None;
-    }
-    let battery = outcome.snapshot.battery()?;
-    let same = previous.filter(|device| device.ident.same_device(current)
-        || (device.ident.device_id().is_none() && current.device_id().is_none()));
-    let mut ident = same.map(|device| device.ident.clone()).unwrap_or_default();
-    for (stored, observed) in [
-        (&mut ident.model_name, &current.model_name),
-        (&mut ident.mouse_sn, &current.mouse_sn),
-        (&mut ident.dongle_sn, &current.dongle_sn),
-        (&mut ident.dongle_mac, &current.dongle_mac),
-        (&mut ident.dongle_firmware, &current.dongle_firmware),
-    ] {
-        if !observed.is_empty() { stored.clone_from(observed); }
-    }
-    if (proto::Identity { mouse_mac: current.mouse_mac.clone(), ..Default::default() }).device_id().is_some() {
-        ident.mouse_mac.clone_from(&current.mouse_mac);
-    }
-    if current.wired_pid != 0 { ident.wired_pid = current.wired_pid; }
-    if current.wireless_pid != 0 { ident.wireless_pid = current.wireless_pid; }
-    if outcome.snapshot.frames.contains_key("7D:20:02") { ident.booster = current.booster; }
-    if ident.model_name.is_empty() { ident.model_name = link.iface.product.clone(); }
-    let key = crate::backends::rog::identity_key(link, &ident);
-    let name = ident.display_name();
-    let family = crate::device::family_of(&name);
-    let configuration = outcome.snapshot.configuration().ok();
-    let mut state = configuration.as_ref().map(|configuration| configuration.state().clone())
-        .or_else(|| same.and_then(|device| device.state.clone()));
-    if let (Some(state), Some(quick)) = (&mut state, Quick::from_snapshot(&outcome.snapshot)) {
-        quick.apply_to(state);
-    }
-    if link.read_only || ident.device_id().is_none() { state = None; }
-    Some(DeviceSnapshot {
-        reading: crate::device::DeviceReading {
-            key, name: if name.is_empty() { family.noun().into() } else { name }, family,
-            battery: Some(battery), connected: true, quality: crate::device::ReadingQuality::Live,
-        },
-        state, ident, link: Some(link.clone()), basic: None, basic_status: None,
-        battery_at: outcome.snapshot.taken,
-        full_at: if configuration.is_some() { std::time::Instant::now() }
-            else { same.map(|device| device.full_at).unwrap_or_else(std::time::Instant::now) },
-        detail_loaded: configuration.is_some() || same.is_some_and(|device| device.detail_loaded),
-    })
-}
-
-fn mark_rog_unread(device: &mut DeviceSnapshot, present: Option<&std::collections::BTreeSet<String>>,
-    now: std::time::Instant, lifetime: Duration) {
-    if present.is_some_and(|paths| device.link.as_ref().is_some_and(|link|
-        !paths.iter().any(|path| path.eq_ignore_ascii_case(&link.iface.path)))) {
-        device.reading.connected = false;
-    }
-    device.state = None;
-    device.reading.quality = match device.battery_at {
-        Some(measured) if device.reading.connected && now.saturating_duration_since(measured) < lifetime =>
-            crate::device::ReadingQuality::Cached,
-        Some(_) => crate::device::ReadingQuality::Stale,
-        None => crate::device::ReadingQuality::Unknown,
-    };
-}
-
-fn reconcile_rog_identity(records: &mut BTreeMap<String, DeviceSnapshot>, link: &hid::Link,
-    identity: &proto::Identity) -> Option<DeviceSnapshot> {
-    let link_key = link.device_key();
-    let same = records.values().filter(|previous| previous.ident.same_device(identity))
-        .max_by_key(|previous| previous.battery_at).cloned();
-    if same.is_some() {
-        records.retain(|_, previous| !(previous.ident.device_id().is_none()
-            && previous.link.as_ref().is_some_and(|previous| previous.device_key() == link_key)));
-    }
-    for previous in records.values_mut().filter(|previous|
-        previous.link.as_ref().is_some_and(|previous| previous.device_key() == link_key)
-            && previous.ident.conflicts_with(identity)) {
-        previous.reading.connected = false;
-        previous.reading.quality = crate::device::ReadingQuality::Stale;
-        previous.state = None;
-    }
-    same
-}
-
-
 fn merge_additional(shared: &mut Shared, backend: crate::backends::BackendId, poll: crate::backends::Poll) {
     merge_additional_at(shared, backend, poll, std::time::Instant::now());
-}
-
-fn legacy_rog_history_owner(
-    devices: &std::collections::BTreeMap<String, DeviceSnapshot>,
-) -> Option<String> {
-    let owners: Vec<_> = devices
-        .values()
-        .filter(|device| {
-            device.basic.is_none()
-                && device.link.is_some()
-                && device.reading.family == crate::device::DeviceFamily::Mouse
-        })
-        .collect();
-    (owners.len() == 1).then(|| owners[0].reading.key.clone())
-}
-
-fn coalesce_rapoo_paired_poll(shared: &mut Shared, poll: &mut crate::backends::Poll) {
-    let existing = shared.devices.keys().cloned().collect();
-    let changes = shared.rapoo_devices.coalesce(poll, &existing);
-    if !changes.retired_keys.is_empty() {
-        shared.history_epoch = shared.history_epoch.wrapping_add(1);
-        shared.key_aliases.retain(|old, _| !changes.retired_keys.contains(old));
-        let (samples, mut aliases) = shared.history_tracker.take_pending();
-        aliases.retain(|(old, _)| !changes.retired_keys.contains(old));
-        shared.history_tracker.retry(samples, aliases);
-        for key in &changes.interrupted_keys { shared.history_tracker.interrupt(key); }
-        shared.devices.retain(|key, device| !device.basic.as_ref().is_some_and(|basic|
-            shared.rapoo_devices.card_key(&basic.target).is_some_and(|owner| owner != key.as_str())));
-        if let Some(queue) = shared.source_pending.get_mut(&crate::backends::BackendId::Rapoo) {
-            queue.retain(|cmd| {
-                let changed = cmd.basic_target().is_some_and(|target|
-                    shared.rapoo_devices.card_key(target).is_some_and(|owner| owner != target.key.as_str()));
-                if changed {
-                    shared.results.push_back(CmdResult { label: cmd.label(), ok: None,
-                        err: Some("设备关联已变化，请重新选择后重试".into()), hint: "" });
-                }
-                !changed
-            });
-        }
-    }
-    for (old, new) in changes.migrations {
-        if shared.promote_device_key(&old, &new) { shared.device_keys_dirty = true; }
-        if let Some(mut device) = shared.devices.remove(&old) {
-            device.reading.key = new.clone();
-            if let Some(basic) = &mut device.basic { basic.target.key = new.clone(); }
-            shared.devices.entry(new).or_insert(device);
-        }
-    }
 }
 
 fn merge_additional_at(shared: &mut Shared, backend: crate::backends::BackendId, poll: crate::backends::Poll,
@@ -799,298 +615,43 @@ fn merge_additional_at(shared: &mut Shared, backend: crate::backends::BackendId,
     merge_additional_update(shared, backend, poll, now, Publication::Complete);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Publication { Complete, Presence, Battery, Detail }
-
-fn dpi_context_changed(live: &crate::device::Dpi, stored: &crate::device::Dpi) -> bool {
-    [(live.current, stored.current), (live.current_y, stored.current_y), (live.profile, stored.profile)]
-        .iter().any(|(new, old)| new.is_some() && new != old)
-        || live.active_stage.is_some_and(|stage| Some(stage) != stored.active_stage)
-}
-
-fn preserve_configuration(snapshot: &mut crate::backends::Snapshot, previous: &DeviceSnapshot,
-    now: std::time::Instant) {
-    let Some(stored) = &previous.basic else { return; };
-    if !snapshot.connected || !stored.connected || !snapshot.target.same_channel(&stored.target)
-        || snapshot.target.key != stored.target.key || snapshot.target.verified_identity != stored.target.verified_identity {
-        return;
-    }
-    let live = snapshot.dpi.clone();
-    // These read-only profiles arrive in the battery poll. An unconfirmed
-    // VT9 block must not present old stages as the current configuration.
-    if snapshot.target.backend == crate::backends::BackendId::RapooVt3Pro
-        || (snapshot.target.backend == crate::backends::BackendId::HjsS1V2 && live.current.is_some()) {
-        return;
-    }
-    if dpi_context_changed(&live, &stored.dpi) { return; }
-    snapshot.dpi = stored.dpi.clone();
-    for (stored, live) in [(&mut snapshot.dpi.current, live.current),
-        (&mut snapshot.dpi.current_y, live.current_y), (&mut snapshot.dpi.profile, live.profile)] {
-        if live.is_some() { *stored = live; }
-    }
-    if live.active_stage.is_some() { snapshot.dpi.active_stage = live.active_stage; }
-    snapshot.polling_rate = stored.polling_rate.clone();
-    snapshot.sensor_mode = stored.sensor_mode.clone();
-    if now.saturating_duration_since(previous.full_at) >= Duration::from_secs(30) {
-        snapshot.disable_writes();
-    }
-}
-
 fn merge_additional_update(shared: &mut Shared, backend: crate::backends::BackendId,
-    mut poll: crate::backends::Poll, now: std::time::Instant, publication: Publication) {
-    // A removed SC580SE USB path is a retired transport, not another offline mouse.
-    if backend == crate::backends::BackendId::AulaSc580Se
-        && matches!(publication, Publication::Presence | Publication::Complete) {
-        if let Some(present) = &poll.present_channels {
-            shared.devices.retain(|key, device| {
-                let removed = device.basic.as_ref().is_some_and(|s| s.target.backend == backend
-                    && !present.contains(&s.target.channel_key()));
-                if removed { shared.history_tracker.interrupt(key); }
-                !removed
-            });
-        }
-    }
-    let incoming: Vec<_> = poll.snapshots.iter().map(|snapshot| snapshot.target.clone()).collect();
-    if backend==crate::backends::BackendId::Rapoo {
-        if let Some(paths) = &poll.present_channels {
-            shared.rapoo_endpoint_snapshots.retain(|(path, _), _|
-                paths.iter().any(|present| present.eq_ignore_ascii_case(path)));
-        }
-        for snapshot in &poll.snapshots {
-            let mut endpoint = snapshot.clone();
-            endpoint.disable_writes();
-            shared.rapoo_endpoint_snapshots.insert(
-                (endpoint.target.channel_key().to_ascii_lowercase(), endpoint.target.address), endpoint);
-        }
-        if matches!(publication, Publication::Battery | Publication::Detail) {
-            let siblings: Vec<_> = shared.rapoo_endpoint_snapshots.values()
-                .filter(|snapshot| snapshot.target.backend == backend
-                    && !incoming.iter().any(|target| target.same_channel(&snapshot.target))
-                    && poll.present_channels.as_ref().is_some_and(|paths| paths.iter()
-                        .any(|path| path.eq_ignore_ascii_case(&snapshot.target.channel_key())))
-                    && crate::backends::rapoo::device_signature(&snapshot.target).is_some_and(|signature|
-                        !signature.serial.trim().is_empty() && incoming.iter().any(|target|
-                            crate::backends::rapoo::device_signature(target).is_some_and(|other|
-                                other.model == signature.model && other.serial == signature.serial))))
-                .cloned().map(|mut snapshot| {
-                    if let Some(previous) = shared.rapoo_devices.card_key(&snapshot.target)
-                        .and_then(|key| shared.devices.get(key)) {
-                        snapshot.target.key = previous.reading.key.clone();
-                        preserve_configuration(&mut snapshot, previous, now);
-                    }
-                    snapshot.target.key = snapshot.target.unverified_key();
-                    snapshot
-                }).collect();
-            poll.snapshots.extend(siblings);
-        }
-        for snapshot in &poll.snapshots {
-            let Ok(i)=snapshot.target.hid() else {continue;};
-            let old=crate::device::stable_key(&format!("{}:{:04x}:{:04x}:{}:{}",backend.name(),i.vendor_id,i.product_id,i.serial,snapshot.target.address));
-            if poll.legacy_key_migrations.get(&old) != Some(&snapshot.target.key) { continue; }
-            if old!=snapshot.target.key && (shared.cfg.device_names.contains_key(&old)
-                || shared.cfg.device_tray.contains_key(&old) || shared.cfg.dpi_presets.contains_key(&old)
-                || shared.cfg.hidden_devices.contains_key(&old)
-                || shared.cfg.home_hidden.contains(&old) || shared.cfg.panel_hidden.contains(&old)
-                || shared.cfg.taskbar_hidden.contains(&old) || shared.cfg.desktop_hidden.contains(&old)
-                || shared.cfg.device_order.contains(&old) || shared.cfg.tray_device.as_ref()==Some(&old)
-                || shared.cfg.tray_secondary_device.as_ref() == Some(&old)) {
-                if shared.promote_device_key(&old,&snapshot.target.key) {shared.device_keys_dirty=true;}
-                shared.cfg.device_names.remove(&old);
-                shared.cfg.device_tray.remove(&old);
-                shared.devices.remove(&old);
+    poll: crate::backends::Poll, now: std::time::Instant, publication: Publication) {
+    use crate::device_core::{Batch, Change};
+    let changes = Batch {
+        devices: &mut shared.devices,
+        rapoo_devices: &mut shared.rapoo_devices,
+        rapoo_endpoint_snapshots: &mut shared.rapoo_endpoint_snapshots,
+        key_aliases: &mut shared.key_aliases,
+        cfg: &mut shared.cfg,
+        scan: shared.source_discoveries.get(&backend),
+    }.publish(backend, poll, now, publication);
+    for change in changes {
+        match change {
+            Change::Interrupt(key) => shared.history_tracker.interrupt(&key),
+            Change::Promote { old, new, settings_changed } => {
+                shared.device_keys_dirty |= settings_changed;
+                shared.migrate_runtime(&old, &new);
             }
-        }
-        coalesce_rapoo_paired_poll(shared, &mut poll);
-    }
-    // A paired CompX mouse moves both endpoints onto one key; carry the per-endpoint data over once.
-    for snapshot in &poll.snapshots {
-        let Some(old) = crate::backends::compx::unpaired_key(&snapshot.target) else { continue; };
-        if shared.key_aliases.contains_key(&old) { continue; }
-        if shared.promote_device_key(&old, &snapshot.target.key) { shared.device_keys_dirty = true; }
-        shared.devices.remove(&old);
-    }
-    for device in shared.devices.values_mut() {
-        if matches!(publication, Publication::Battery | Publication::Detail) { continue; }
-        if let Some(basic) = &mut device.basic {
-            if basic.target.backend != backend { continue; }
-            let connection = poll.present_channels.as_ref().and_then(|paths| {
-                let present = if backend == crate::backends::BackendId::Rapoo {
-                    shared.rapoo_devices.is_present(&device.reading.key)
-                        .unwrap_or_else(|| paths.contains(&basic.target.channel_key()))
-                } else { paths.contains(&basic.target.channel_key()) };
-                (!present).then_some(false)
-            });
-            let status = device.basic_status.get_or_insert_with(Default::default);
-            if publication == Publication::Presence && connection.is_none()
-                && shared.source_discoveries.get(&backend).is_some_and(|scan|
-                    scan.targets.iter().any(|target| target.same_channel(&basic.target))) { continue; }
-            status.observe(connection, None, now, basic.target.sample_lifetime());
-            if backend == crate::backends::BackendId::AulaSc580Se && !status.connected {
-                basic.dpi = Default::default();
-            }
-            if backend == crate::backends::BackendId::XInput && connection == Some(false) {
-                // A slot can be reused by a different controller after disconnection.
-                status.clear_battery();
-                basic.battery = None;
-                basic.battery_at = None;
-                device.reading.battery = None;
-            }
-            basic.connected = status.connected;
-            basic.disable_writes();
-            device.reading.connected = status.connected;
-            device.reading.quality = status.quality;
-        }
-    }
-    for mut snapshot in poll.snapshots {
-        if backend == crate::backends::BackendId::Bluetooth
-            && shared.devices.values().any(|device| {
-                device.basic.as_ref().is_some_and(|other| {
-                    other.connected
-                        && other.target.backend != crate::backends::BackendId::Bluetooth
-                        && crate::backends::bluetooth::same_physical_device(
-                            &snapshot.target,
-                            &other.target,
-                        )
-                })
-            })
-        {
-            continue;
-        }
-        if backend != crate::backends::BackendId::Bluetooth {
-            let duplicates: Vec<String> = shared
-                .devices
-                .iter()
-                .filter_map(|(key, device)| {
-                    device.basic.as_ref().and_then(|other| {
-                        (other.target.backend == crate::backends::BackendId::Bluetooth
-                            && crate::backends::bluetooth::same_physical_device(
-                                &other.target,
-                                &snapshot.target,
-                            ))
-                        .then(|| key.clone())
-                    })
-                })
-                .collect();
-            for old_key in duplicates {
-                if shared.promote_device_key(&old_key, &snapshot.target.key) {
-                    shared.device_keys_dirty = true;
-                }
-                shared.devices.remove(&old_key);
-            }
-        }
-        if backend == crate::backends::BackendId::ReadonlyTable && shared.devices.values().any(|device|
-            device.basic.as_ref().is_some_and(|other| other.target.backend.precedes_readonly_table()
-                && other.connected && other.target.same_hid_path(&snapshot.target))) { continue; }
-        if backend.precedes_readonly_table() {
-            shared.devices.retain(|_, device| !device.basic.as_ref().is_some_and(|other|
-                other.target.backend == crate::backends::BackendId::ReadonlyTable && other.target.same_hid_path(&snapshot.target)));
-        }
-        if backend == crate::backends::BackendId::StandardHid && shared.devices.values().any(|device|
-            device.basic.as_ref().is_some_and(|other| other.target.backend.precedes_standard()
-                && other.connected && other.target.same_hid_path(&snapshot.target))) { continue; }
-        if backend.precedes_standard() {
-            shared.devices.retain(|_, device| !device.basic.as_ref().is_some_and(|other|
-                other.target.backend == crate::backends::BackendId::StandardHid && other.target.same_hid_path(&snapshot.target)));
-        }
-        let previous = shared.devices.values().filter(|device| device.basic.as_ref().is_some_and(|other|
-            other.target.same_channel(&snapshot.target)))
-            .max_by_key(|device| (device.reading.connected, device.full_at))
-            .and_then(|device| device.basic.as_ref()).map(|other| other.target.clone());
-        if previous.is_none() && snapshot.target.verified_identity {
-            let discovery_key = snapshot.target.unverified_key();
-            if discovery_key != snapshot.target.key && !shared.key_aliases.contains_key(&discovery_key)
-                && shared.promote_device_key(&discovery_key, &snapshot.target.key) {
-                shared.device_keys_dirty = true;
-            }
-        }
-        if previous.as_ref().is_some_and(|previous| previous.verified_identity && !snapshot.target.verified_identity) {
-            for device in shared.devices.values_mut().filter(|device| device.basic.as_ref()
-                .is_some_and(|basic| basic.target.same_channel(&snapshot.target))) {
-                if let Some(basic) = &mut device.basic { basic.disable_writes(); }
-                if let Some(status) = &mut device.basic_status {
-                    status.observe(None, None, now, backend.sample_lifetime());
-                    device.reading.quality = status.quality;
+            Change::Retire { retired_keys, interrupted_keys } => {
+                shared.history_epoch = shared.history_epoch.wrapping_add(1);
+                let (samples, mut aliases) = shared.history_tracker.take_pending();
+                aliases.retain(|(old, _)| !retired_keys.contains(old));
+                shared.history_tracker.retry(samples, aliases);
+                for key in &interrupted_keys { shared.history_tracker.interrupt(key); }
+                if let Some(queue) = shared.source_pending.get_mut(&crate::backends::BackendId::Rapoo) {
+                    queue.retain(|cmd| {
+                        let changed = cmd.basic_target().is_some_and(|target|
+                            shared.rapoo_devices.card_key(target).is_some_and(|owner| owner != target.key.as_str()));
+                        if changed {
+                            shared.results.push_back(CmdResult { label: cmd.label(), ok: None,
+                                err: Some("设备关联已变化，请重新选择后重试".into()), hint: "" });
+                        }
+                        !changed
+                    });
                 }
             }
-            continue;
         }
-        if let Some(previous) = previous.filter(|previous| previous.key != snapshot.target.key) {
-            if snapshot.target.verified_identity && !previous.verified_identity {
-                if shared.promote_device_key(&previous.key, &snapshot.target.key) { shared.device_keys_dirty = true; }
-                shared.devices.remove(&previous.key);
-            } else if let Some(device) = shared.devices.get_mut(&previous.key) {
-                if let Some(status) = &mut device.basic_status {
-                    status.observe(Some(false), None, now, backend.sample_lifetime());
-                }
-                device.reading.connected = false;
-                device.reading.quality = crate::device::ReadingQuality::Stale;
-                if let Some(basic) = &mut device.basic { basic.connected = false; }
-            }
-        }
-        let key = snapshot.target.key.clone();
-        if backend == crate::backends::BackendId::XInput && !shared.devices.contains_key(&key) {
-            // XInput identifies a slot, not a physical controller across restarts.
-            shared.history_tracker.interrupt(&key);
-        }
-        let previous = shared.devices.get(&key);
-        let battery_only = publication == Publication::Battery || (publication == Publication::Detail
-            && !incoming.iter().any(|target| target.same_channel(&snapshot.target)));
-        if battery_only && backend != crate::backends::BackendId::AulaSc580Se {
-            if let Some(previous) = previous { preserve_configuration(&mut snapshot, previous, now); }
-        }
-        let full_at = if battery_only {
-            previous.map(|previous| previous.full_at).unwrap_or(now)
-        } else { now };
-        let detail_loaded = if battery_only {
-            previous.is_some_and(|previous| previous.detail_loaded)
-        } else {
-            true
-        };
-        let mut status = previous.and_then(|device| device.basic_status.clone()).unwrap_or_default();
-        if backend == crate::backends::BackendId::Bluetooth && previous.and_then(|d| d.basic.as_ref())
-            .is_some_and(|old| old.target.battery_source != snapshot.target.battery_source) {
-            // Windows can carry an older timestamp than a protocol sample.
-            // Switch the whole sample when its source changes.
-            status.clear_battery();
-        }
-        status.observe_sample(Some(snapshot.connected), snapshot.battery.as_ref(), snapshot.battery_at,
-            now, snapshot.target.sample_lifetime());
-        if backend == crate::backends::BackendId::Bluetooth && snapshot.connected
-            && !matches!(snapshot.target.battery_source,
-                crate::backends::BatterySource::SonyMdr
-                    | crate::backends::BatterySource::Soundcore
-                    | crate::backends::BatterySource::AirPods) {
-            status.confirm_cached(now, snapshot.battery.as_ref());
-        }
-        if snapshot.battery_unavailable { status.clear_battery(); }
-        if backend != crate::backends::BackendId::AulaSc580Se && snapshot.dpi.current.is_none()
-            && !snapshot.dpi.writable && !(battery_only && snapshot.dpi.profile.is_some()) {
-            if let Some(previous) = previous.and_then(|device| device.basic.as_ref()) {
-                snapshot.dpi = previous.dpi.clone();
-                snapshot.dpi.disable_writes();
-            }
-        }
-        let reading = crate::device::DeviceReading {
-            key: key.clone(), name: snapshot.target.name.clone(), family: snapshot.target.family,
-            battery: status.battery.clone(),
-            connected: status.connected,
-            quality: status.quality,
-        };
-        let ident = proto::Identity { model_name: snapshot.target.name.clone(), ..Default::default() };
-        let link = (backend == crate::backends::BackendId::Bluetooth)
-            .then(|| snapshot.target.hid().ok().cloned())
-            .flatten()
-            .map(|iface| hid::Link {
-                mode: "Bluetooth".into(),
-                report_id: 0,
-                read_only: true,
-                battery_only_pid: None,
-                iface,
-                all_interfaces: Vec::new(),
-            });
-        shared.devices.insert(key, DeviceSnapshot { reading, ident, state: None, link,
-            battery_at: status.measured_at,
-            full_at, detail_loaded, basic: Some(snapshot), basic_status: Some(status) });
     }
     shared.rebuild_readings();
 }
@@ -1185,30 +746,16 @@ impl Shared {
 
     fn expire_readings_at(&mut self, now: std::time::Instant) {
         let mut changed = false;
-        let rog_lifetime = rog_sample_lifetime(&self.cfg);
         for device in self.devices.values_mut() {
-            if let (Some(basic), Some(status)) = (&mut device.basic, &mut device.basic_status) {
-                if status.expire(now, basic.target.sample_lifetime()) {
-                    device.reading.quality = status.quality;
-                    basic.disable_writes();
-                    if status.quality == crate::device::ReadingQuality::Stale {
-                        record_reading_diagnostic(crate::diagnostics::readings::Surface::Expired,
-                            &device.reading, Some(device), &self.cfg, true, now);
-                    }
-                    changed = true;
-                }
-            } else if device.basic.is_none()
-                && device.battery_at.is_some_and(|at| now.saturating_duration_since(at) >= rog_lifetime)
-                && device.reading.quality != crate::device::ReadingQuality::Stale {
-                device.reading.quality = crate::device::ReadingQuality::Stale;
+            if !device.expire(now, &self.cfg) { continue; }
+            changed = true;
+            if device.reading.quality == crate::device::ReadingQuality::Stale {
                 record_reading_diagnostic(crate::diagnostics::readings::Surface::Expired,
                     &device.reading, Some(device), &self.cfg, true, now);
-                device.state = None;
-                if self.primary_key.as_ref() == Some(&device.reading.key) {
+                if device.basic.is_none() && self.primary_key.as_ref() == Some(&device.reading.key) {
                     self.full = None;
                     self.quick = None;
                 }
-                changed = true;
             }
         }
         if changed { self.rebuild_readings(); }
@@ -1283,20 +830,11 @@ impl Shared {
 
     fn rebuild_readings(&mut self) {
         let now = std::time::Instant::now();
-        let redundant_slot = crate::backends::flydigi::redundant_slot(
-            self.devices.values().filter_map(|device| device.basic.as_ref()), now);
-        for device in self.devices.values() {
+        let pending = device_workers::pending_readings(self).into_iter().chain(rog_refresh::pending_readings(self));
+        self.readings = crate::device_core::readings::published(&self.devices, pending, &self.cfg, now, |device, visible| {
             record_reading_diagnostic(crate::diagnostics::readings::Surface::Published,
-                &device.reading, Some(device), &self.cfg, redundant_slot != Some(device.reading.key.as_str()), now);
-        }
-        self.readings = self.devices.values().filter(|device| redundant_slot != Some(device.reading.key.as_str()))
-            .map(|device| device.reading.clone()).collect();
-        self.readings.extend(device_workers::pending_readings(self));
-        self.readings.extend(rog_refresh::pending_readings(self));
-        // All UI surfaces and battery alerts use this list. Keep the underlying
-        // device records intact for polling, identity promotion and history.
-        self.readings.retain(|r| !self.cfg.hidden_devices.contains_key(&r.key));
-        self.sort_readings();
+                &device.reading, Some(device), &self.cfg, visible, now);
+        });
         self.observe_history();
     }
 
@@ -1310,8 +848,7 @@ impl Shared {
             let mode = match device.link.as_ref().map(|link| link.mode.as_str()) {
                 Some("Wired") => 1, Some("Wireless24G") => 2, Some("Bluetooth") => 3, _ => 0,
             };
-            let lifetime = device.basic.as_ref().map(|basic| basic.target.sample_lifetime())
-                .unwrap_or_else(|| rog_sample_lifetime(&self.cfg));
+            let lifetime = device.lifetime(&self.cfg);
             self.history_tracker.observe(&device.reading, device.battery_at, mode, now, unix, lifetime);
             if !device.reading.connected || device.reading.display_percent().is_none() {
                 if let Some(view) = self.histories.get_mut(key) { view.estimate = Default::default(); }
@@ -1348,21 +885,7 @@ impl Shared {
         true
     }
     fn sort_readings(&mut self) {
-        let cfg = &self.cfg;
-        self.readings.sort_by(|a, b| {
-            (
-                cfg.device_order_index(&a.key).unwrap_or(usize::MAX),
-                cfg.device_kind(a).order(),
-                cfg.device_name(a),
-                &a.key,
-            )
-                .cmp(&(
-                    cfg.device_order_index(&b.key).unwrap_or(usize::MAX),
-                    cfg.device_kind(b).order(),
-                    cfg.device_name(b),
-                    &b.key,
-                ))
-        });
+        crate::device_core::readings::sort(&mut self.readings, &self.cfg);
     }
 
     fn new(cfg: Settings) -> Shared {
@@ -1425,17 +948,17 @@ impl Shared {
 
     // 完整身份晚于首次电量返回时，保留选择和托盘偏好。
     fn promote_device_key(&mut self, old: &str, new: &str) -> bool {
+        if old == new { return false; }
+        self.migrate_runtime(old, new);
+        crate::device_core::promote_key(&mut self.cfg, &mut self.key_aliases, old, new)
+    }
+
+    fn migrate_runtime(&mut self, old: &str, new: &str) {
         self.history_epoch = self.history_epoch.wrapping_add(1);
         self.history_tracker.promote(old, new);
         if let Some(view) = self.histories.remove(old) {
             self.histories.entry(new.into()).or_insert(view);
         }
-        for key in self.key_aliases.values_mut() {
-            if key == old {
-                *key = new.to_string();
-            }
-        }
-        self.key_aliases.insert(old.to_string(), new.to_string());
         if let Some(low_state) = self.low_alert_state.remove(old) {
             self.low_alert_state.entry(new.into()).or_insert(low_state);
         }
@@ -1447,47 +970,6 @@ impl Shared {
                 *selected = Some(new.to_string());
             }
         }
-        let mut changed = self.cfg.migrate_tray_key(old, new);
-        if let Some(name) = self.cfg.hidden_devices.remove(old) {
-            self.cfg.hidden_devices.entry(new.to_owned()).or_insert(name);
-            changed = true;
-        }
-        for set in [&mut self.cfg.taskbar_hidden, &mut self.cfg.home_hidden,
-            &mut self.cfg.panel_hidden, &mut self.cfg.desktop_hidden] {
-            if set.remove(&old.to_ascii_lowercase()) {
-                set.insert(new.to_ascii_lowercase());
-                changed = true;
-            }
-        }
-        let old_low_key = old.to_ascii_lowercase();
-        let new_low_key = new.to_ascii_lowercase();
-        if let Some(threshold) = self.cfg.device_low_threshold.remove(&old_low_key) {
-            self.cfg.device_low_threshold.entry(new_low_key).or_insert(threshold);
-            changed = true;
-        }
-        let mut order = self.cfg.device_order.clone();
-        for key in &mut order {
-            if key == old { *key = new.to_string(); changed = true; }
-        }
-        self.cfg.set_device_order(order);
-        if !self.cfg.device_names.contains_key(new) {
-            if let Some(name) = self.cfg.device_names.remove(old) {
-                self.cfg.device_names.insert(new.to_string(), name);
-                changed = true;
-            }
-        }
-        if let Some(presets) = self.cfg.dpi_presets.remove(old) {
-            self.cfg.dpi_presets.entry(new.to_string()).or_insert(presets);
-            changed = true;
-        }
-        if self.cfg.device_tray.contains_key(new) {
-            return changed;
-        }
-        if let Some(pref) = self.cfg.device_tray.get(old).copied() {
-            self.cfg.device_tray.insert(new.to_string(), pref);
-            return true;
-        }
-        changed
     }
 
     /// 界面要显示的状态：全量快照 + 活电量。
@@ -2658,6 +2140,8 @@ pub fn run(
             let audio = audio_p.snapshot();
             let data = crate::ui::viewdata::Data {
                 discovery_pending: snapshot.discovery_pending,
+                reading_info: selected.map(|reading| crate::device_core::readings::ReadingInfo::new(
+                    reading, snapshot.record.as_ref(), &snapshot.cfg, std::time::Instant::now())),
                 selected,
                 state: snapshot.state.as_ref(),
                 ident: snapshot.ident.as_ref(),

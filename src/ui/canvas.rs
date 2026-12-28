@@ -1628,6 +1628,7 @@ mod animation_tests {
             self.canvas.set_painter(Box::new(move |inner, fonts, ui, args| {
                 let data = Data {
                     discovery_pending: false,
+                    reading_info: None,
                     selected: Some(&readings[0]), state: None, ident: None, link_mode: "",
                     status: String::new(), plot: None, estimate: &estimate, rows: 0,
                     cfg: &cfg, autostart_text: "", autostart_on: false, autostart_state: crate::autostart::AutoStartState::Unknown,
@@ -2066,6 +2067,7 @@ mod animation_tests {
             };
             let data = Data {
                 discovery_pending: false,
+                reading_info: None,
                 selected: Some(&readings[1]), state: None, ident: None, link_mode: "",
                 status: String::new(), plot: None, estimate: &estimate, rows: 0,
                 cfg: &cfg, autostart_text: "", autostart_on: false, autostart_state: crate::autostart::AutoStartState::Unknown,
@@ -2160,6 +2162,7 @@ mod animation_tests {
             let cfg = crate::settings::Settings::default();
             let data = Data {
                 discovery_pending: false,
+                reading_info: None,
                 selected: Some(&readings[0]), state: None, ident: None, link_mode: "",
                 status: String::new(), plot: None, estimate: &estimate, rows: 0,
                 cfg: &cfg, autostart_text: "", autostart_on: false,

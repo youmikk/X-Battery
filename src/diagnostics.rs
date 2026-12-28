@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 pub mod readings;
+pub(crate) mod device;
 
 const LOG_BYTES: u64 = 512 * 1024;
 pub(crate) const LOG_BACKUPS: usize = 2;

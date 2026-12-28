@@ -23,6 +23,7 @@ mod gui;
 mod hid;
 mod i18n;
 mod device;
+mod device_core;
 mod diagnostics;
 mod history;
 mod linkstate;
@@ -183,7 +184,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if cmd == "device-report" {
-        return match if args.iter().any(|arg| arg == "--probe") { feedback::collect_probe() } else { feedback::collect() } {
+        return match if args.iter().any(|arg| arg == "--probe") { diagnostics::device::collect_probe() } else { diagnostics::device::collect() } {
             Ok(report) => { print!("{report}"); ExitCode::SUCCESS }
             Err(error) => { eprintln!("{error}"); ExitCode::FAILURE }
         };

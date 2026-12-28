@@ -1,5 +1,6 @@
 //! Optional console build. Do not dispatch normal UI, settings, update or raw commands.
 use std::process::ExitCode;
+mod mcp;
 
 #[derive(Debug, PartialEq)]
 enum Operation {
@@ -7,12 +8,14 @@ enum Operation {
     Version,
     Inventory,
     Probe,
+    Mcp,
 }
 
 fn parse(args: &[String]) -> Option<Operation> {
     match args {
         [] => Some(Operation::Interactive),
         [cmd] if cmd == "version" => Some(Operation::Version),
+        [cmd] if cmd == "mcp" => Some(Operation::Mcp),
         [cmd] if cmd == "device-report" => Some(Operation::Inventory),
         [cmd, flag] if cmd == "device-report" && flag == "--probe" => Some(Operation::Probe),
         _ => None,
@@ -21,9 +24,9 @@ fn parse(args: &[String]) -> Option<Operation> {
 
 fn report(probe: bool) -> ExitCode {
     let output = if probe {
-        crate::feedback::collect_probe()
+        crate::diagnostics::device::collect_probe()
     } else {
-        crate::feedback::collect()
+        crate::diagnostics::device::collect()
     };
     match output {
         Ok(text) => {
@@ -39,6 +42,10 @@ fn report(probe: bool) -> ExitCode {
 
 pub(super) fn run(args: Vec<String>) -> ExitCode {
     match parse(&args) {
+        Some(Operation::Mcp) => match mcp::serve() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
         Some(Operation::Version) => {
             println!("X-Battery adaptation {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -67,7 +74,7 @@ pub(super) fn run(args: Vec<String>) -> ExitCode {
             }
         }
         None => {
-            eprintln!("Usage: x-battery-adapt.exe [version | device-report [--probe]]");
+            eprintln!("Usage: x-battery-adapt.exe [version | device-report [--probe] | mcp]");
             ExitCode::FAILURE
         }
     }

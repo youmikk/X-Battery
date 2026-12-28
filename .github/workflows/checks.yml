@@ -43,8 +43,8 @@ jobs:
         run: cargo test --release --locked -- --test-threads=1
       - name: Build application
         run: cargo build --release --locked
-      - name: Check adaptation build
-        run: cargo check --locked --features adaptation --bin x-battery
+      - name: Test read-only adaptation commands and MCP
+        run: cargo test --locked --features adaptation --bin x-battery adaptation:: -- --test-threads=1
       - name: Build isolated adaptation probe
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/adapt/'))
         shell: pwsh

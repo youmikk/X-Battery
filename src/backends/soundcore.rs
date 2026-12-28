@@ -111,7 +111,21 @@ fn read(request: &Request) -> Option<Reading> {
 
 #[derive(Clone)]
 pub(super) struct Sample { reading: Reading, pub measured_at: Instant }
-impl Sample { pub fn battery(&self) -> Battery { self.reading.battery() } }
+impl Sample {
+    pub fn battery(&self) -> Battery { self.reading.battery() }
+    pub fn parts(&self) -> crate::device::HeadsetParts {
+        let part = |v: &Level| crate::device::PartLevel {
+            percent: v.percent, charging: v.charging, measured_at: self.measured_at,
+        };
+        crate::device::HeadsetParts {
+            left: self.reading.left.as_ref().map(part),
+            right: self.reading.right.as_ref().map(part),
+            case: self.reading.case.map(|percent| crate::device::PartLevel {
+                percent, charging: None, measured_at: self.measured_at,
+            }),
+        }
+    }
+}
 #[derive(Clone, Default)]
 pub(super) struct Outcome { pub sample: Option<Sample>, pub status: &'static str }
 impl Outcome {

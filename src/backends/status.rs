@@ -4,6 +4,10 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Default)]
 pub struct Status {
+    pub headset_parts: Option<Box<crate::device::HeadsetParts>>,
+    // A fallback OS value may predate the protocol sample. It cannot rearm alerts
+    // until Windows reports a new measurement.
+    pub fallback_at: Option<Instant>,
     pub battery: Option<Battery>,
     pub measured_at: Option<Instant>,
     /// 最近一次在已连接状态下由系统缓存确认电量的时刻（如 Windows 蓝牙 PnP 电量属性）。
@@ -36,6 +40,8 @@ impl Status {
     }
 
     pub fn clear_battery(&mut self) {
+        self.headset_parts = None;
+        self.fallback_at = None;
         self.battery = None;
         self.measured_at = None;
         self.confirmed_at = None;
@@ -85,6 +91,8 @@ impl Status {
         if let Some(connected) = connected {
             self.connected = connected;
             if !connected {
+                self.headset_parts = None;
+                self.fallback_at = None;
                 self.confirmed_at = None;
             }
         }
@@ -97,6 +105,7 @@ impl Status {
                     || battery.estimated_percent.is_some() || battery.charging.is_some() {
                     let measured = measured.unwrap_or(now).min(now);
                     if self.measured_at.is_none_or(|previous| measured > previous) {
+                        self.headset_parts = None;
                         self.measured_at = Some(measured);
                         self.confirmed_at = None;
                         self.battery = Some(battery.clone());

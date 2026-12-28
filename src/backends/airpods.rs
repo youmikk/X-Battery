@@ -85,6 +85,7 @@ impl Reading {
 #[derive(Clone)]
 pub(super) struct Sample {
     reading: Reading,
+    pub parts: Option<crate::device::HeadsetParts>,
     pub measured_at: Instant,
 }
 
@@ -260,6 +261,7 @@ fn combine(adverts: &[Advert], now: Instant) -> Option<Sample> {
         };
         return reading.battery().is_some().then_some(Sample {
             reading,
+            parts: None,
             measured_at: best.at,
         });
     }
@@ -289,7 +291,18 @@ fn combine(adverts: &[Advert], now: Instant) -> Option<Sample> {
     .flatten()
     .min_by_key(|&(percent, _)| percent)
     .map(|(_, at)| at)?;
-    Some(Sample { reading, measured_at })
+    let part = |level: Option<Level>, advert: Option<&Advert>| {
+        let value = level?;
+        Some(crate::device::PartLevel {
+            percent: value.percent, charging: Some(value.charging), measured_at: advert?.at,
+        })
+    };
+    let parts = crate::device::HeadsetParts {
+        left: part(reading.left, left_adv),
+        right: part(reading.right, right_adv),
+        case: part(reading.case, case_adv),
+    };
+    Some(Sample { reading, measured_at, parts: Some(parts) })
 }
 
 /// 当本机同时连接两台同 PID（或含未知 PID）的 Apple 音频设备时，无法将轮换 MAC 的广播安全归属到具体设备。
@@ -482,7 +495,13 @@ pub(super) fn poll(requests: &[Request]) -> HashMap<u64, Outcome> {
 
 #[cfg(test)]
 pub(super) fn sample_for_test(measured_at: Instant) -> Sample {
+    let part = |percent, charging| Some(crate::device::PartLevel {
+        percent, charging: Some(charging), measured_at,
+    });
     Sample {
+        parts: Some(crate::device::HeadsetParts {
+            left: part(80, false), right: part(70, true), case: part(90, false),
+        }),
         reading: Reading {
             model: 0x2014,
             single: false,
@@ -563,6 +582,13 @@ mod tests {
         let neighbor = parse_manufacturer_data(&proximity(0x2014, 0x20, 0x11, 0x01), -85, now).unwrap();
 
         let sample = combine(&[left_only, right_case, neighbor], now).unwrap();
+        let parts = sample.parts.unwrap();
+        assert_eq!(parts.left.unwrap().measured_at, older);
+        assert_eq!(parts.case.unwrap().measured_at, newer);
+        let later = parts.fresh(older + SAMPLE_LIFETIME, SAMPLE_LIFETIME).unwrap();
+        assert!(later.left.is_none());
+        assert_eq!(later.right.unwrap().percent, 80);
+        assert!(parts.fresh(newer + SAMPLE_LIFETIME, SAMPLE_LIFETIME).is_none());
         assert_eq!(sample.measured_at, older);
         let bat = sample.battery().unwrap();
         assert_eq!((bat.percent, bat.charging, bat.approximate), (Some(60), Some(false), true));

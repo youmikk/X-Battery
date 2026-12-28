@@ -91,6 +91,33 @@ pub enum ReadingQuality {
     Unavailable,
 }
 
+/// Component levels share the headset's identity, history and alert state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartLevel {
+    pub percent: u8,
+    pub charging: Option<bool>,
+    pub measured_at: std::time::Instant,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeadsetParts {
+    pub left: Option<PartLevel>,
+    pub right: Option<PartLevel>,
+    pub case: Option<PartLevel>,
+}
+
+impl HeadsetParts {
+    pub fn fresh(mut self, now: std::time::Instant, ttl: std::time::Duration) -> Option<Self> {
+        for part in [&mut self.left, &mut self.right, &mut self.case] {
+            if part.is_some_and(|v| v.percent > 100 || v.measured_at > now
+                || now.saturating_duration_since(v.measured_at) >= ttl) {
+                *part = None;
+            }
+        }
+        (self.left.is_some() || self.right.is_some()).then_some(self)
+    }
+}
+
 impl DeviceReading {
     pub fn is_discovering(&self) -> bool {
         self.quality == ReadingQuality::Discovering

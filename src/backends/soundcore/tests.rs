@@ -18,6 +18,10 @@ fn upstream_a3947_capture_reads_both_buds_and_case_as_five_step_estimates() {
     assert_eq!(reading.case, Some(40));
     assert_eq!(reading.battery().percent, Some(40));
     assert!(reading.battery().approximate);
+    let parts = Sample { reading, measured_at: Instant::now() }.parts();
+    assert_eq!(parts.left.unwrap().percent, 40);
+    assert_eq!(parts.right.unwrap().percent, 80);
+    assert_eq!(parts.case.unwrap().charging, None);
     assert_eq!(request(), [8, 0xee, 0, 0, 0, 1, 1, 10, 0, 2]);
     assert!(matches("soundcore liberty 4 NC"));
     assert!(matches("Liberty 4 NC"));
@@ -42,6 +46,9 @@ fn absent_buds_zero_charge_and_extended_layout_do_not_invent_readings() {
     assert_eq!(parse(&body).unwrap().battery().charging, None);
     body.push(0);
     assert_eq!(parse(&body).unwrap().case, None);
+    let parts = Sample { reading: parse(&body).unwrap(), measured_at: Instant::now() }.parts();
+    assert!(parts.left.is_none() && parts.case.is_none());
+    assert_eq!(parts.right.unwrap().percent, 80);
 }
 
 #[test]

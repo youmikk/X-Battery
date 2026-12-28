@@ -7,7 +7,7 @@ try {
     $options = @('--release', '--locked', '--features', 'adaptation', '--bin', 'x-battery',
                  '--target-dir', 'target/adaptation')
     if ($Offline) { $options += '--offline' }
-    foreach ($filter in 'compatibility::', 'adaptation::tests::') {
+    foreach ($filter in 'compatibility::', 'adaptation::') {
         & cargo test @options $filter -- --test-threads=1
         if ($LASTEXITCODE) { throw "Test failed: $filter" }
     }

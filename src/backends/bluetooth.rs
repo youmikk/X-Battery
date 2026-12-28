@@ -1567,6 +1567,7 @@ fn poll_with_all_protocols(
     let connected_addresses: BTreeSet<String> =
         connected.iter().map(|device| device.address.clone()).collect();
     let battery_times = cached_battery_times(&connected_addresses, &batteries, now);
+    let mut headset_parts = std::collections::BTreeMap::new();
     let mut present = BTreeSet::new();
     let mut snapshots = Vec::new();
     for device in connected {
@@ -1581,16 +1582,19 @@ fn poll_with_all_protocols(
         let fresh_airpods = parse_address_u64(&device.address).and_then(|address| airpods.get(&address))
             .and_then(|outcome| outcome.sample.as_ref())
             .filter(|sample| now.saturating_duration_since(sample.measured_at) < airpods::SAMPLE_LIFETIME)
-            .and_then(|sample| sample.battery().map(|battery| (battery, sample.measured_at)));
+            .and_then(|sample| sample.battery().map(|battery| (battery, sample)));
         let (battery, battery_at) = if let Some(sample) = fresh_soundcore {
             target.battery_source = BatterySource::Soundcore;
+            headset_parts.insert(target.key.clone(), sample.parts());
             (Some(sample.battery()), Some(sample.measured_at))
         } else if let Some(sample) = fresh_mdr {
             target.battery_source = BatterySource::SonyMdr;
+            if let Some(parts) = sample.parts() { headset_parts.insert(target.key.clone(), parts); }
             (Some(sample.battery()), Some(sample.measured_at))
-        } else if let Some((battery, measured_at)) = fresh_airpods {
+        } else if let Some((battery, sample)) = fresh_airpods {
             target.battery_source = BatterySource::AirPods;
-            (Some(battery), Some(measured_at))
+            if let Some(parts) = sample.parts { headset_parts.insert(target.key.clone(), parts); }
+            (Some(battery), Some(sample.measured_at))
         } else if let Some(level) = batteries.get(&device.address).copied() {
             (Some(Battery {
                 percent: Some(level),
@@ -1635,6 +1639,7 @@ fn poll_with_all_protocols(
     save_diagnostic_report(report);
     Ok(Poll {
         snapshots,
+        headset_parts,
         present_channels: Some(present),
         ..Default::default()
     })
@@ -1696,6 +1701,10 @@ mod tests {
         let s = &result.snapshots[0];
         assert_eq!(s.target.family, DeviceFamily::Headset);
         assert_eq!(s.target.battery_source, BatterySource::AirPods);
+        let parts = result.headset_parts[&s.target.key];
+        assert_eq!(parts.left.unwrap().percent, 80);
+        assert_eq!(parts.right.unwrap().charging, Some(true));
+        assert_eq!(parts.case.unwrap().percent, 90);
         assert_eq!(s.target.sample_lifetime(), airpods::SAMPLE_LIFETIME);
         assert_eq!(s.battery.as_ref().unwrap().percent, Some(70));
         assert_eq!(s.battery.as_ref().unwrap().charging, Some(true));
@@ -1715,6 +1724,7 @@ mod tests {
                     status: "sample" })])
             }).unwrap();
         assert_eq!(fallback.snapshots[0].target.battery_source, BatterySource::Windows);
+        assert!(fallback.headset_parts.is_empty());
         assert_eq!(fallback.snapshots[0].battery.as_ref().unwrap().percent, Some(65));
 
         let mut cleared = false;

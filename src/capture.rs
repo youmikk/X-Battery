@@ -69,9 +69,7 @@ pub struct Status {
 fn cell() -> &'static Mutex<Option<Session>> { SESSION.get_or_init(Default::default) }
 
 pub fn eligible(interface: &HidInterface) -> bool {
-    interface.usage_page >= 0xff00
-        && [interface.input_len, interface.output_len, interface.feature_len]
-            .into_iter().any(|length| (2..=4096).contains(&length))
+    crate::diagnostics::device::InterfaceInfo::from(interface).capture_eligible
 }
 
 impl Session {

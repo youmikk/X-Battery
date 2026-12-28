@@ -1625,6 +1625,67 @@ use super::store_updates::StorePreparation;
     }
 
     #[test]
+    fn headset_components_and_windows_fallback_share_one_alert_and_history_identity() {
+        use crate::backends::{BatterySource, Poll};
+        use crate::device::{HeadsetParts, PartLevel, ReadingQuality};
+        use crate::device_core::readings::{ReadingInfo, Reason};
+        let start = std::time::Instant::now();
+        let mut shared = Shared::new(Settings::default());
+        let mut alert = LowAlertState::default();
+        let sample = |source, percent, measured_at, case: bool| {
+            let mut s = snapshot(BackendId::Bluetooth, "buds", percent);
+            s.target.family = DeviceFamily::Headset;
+            s.target.battery_source = source;
+            s.battery_at = Some(measured_at);
+            let mut poll = Poll::from_snapshots(vec![s]);
+            if source == BatterySource::SonyMdr {
+                let level = |percent| PartLevel { percent, charging: Some(false), measured_at };
+                poll.headset_parts.insert("buds".into(), HeadsetParts {
+                    left: Some(level(percent)), right: None, case: case.then(|| level(80)),
+                });
+            }
+            poll
+        };
+        let mut publish = |at, poll| {
+            merge_additional_at(&mut shared, BackendId::Bluetooth, poll, at);
+            assert_eq!((shared.devices.len(), shared.readings.len()), (1, 1));
+            let reading = &shared.readings[0];
+            let record = &shared.devices["buds"];
+            let info = ReadingInfo::new(reading, Some(record), &shared.cfg, at);
+            let notification = low_battery_reading_with_state(reading, 20, record.battery_at, &mut alert);
+            (info, notification, reading.quality)
+        };
+        let (info, low, _) = publish(start, sample(BatterySource::SonyMdr, 15, start, true));
+        assert_eq!(low, Some(15));
+        assert_eq!(info.parts.unwrap().case.unwrap().percent, 80);
+        assert!(info.parts.unwrap().right.is_none());
+        let later = start + Duration::from_secs(1);
+        let (info, low, _) = publish(later, sample(BatterySource::SonyMdr, 14, later, false));
+        assert!(low.is_none() && info.parts.unwrap().case.is_none());
+        let (info, _, _) = publish(later, sample(BatterySource::SonyMdr, 15, start, true));
+        assert!(info.parts.unwrap().case.is_none());
+        assert_eq!(info.parts.unwrap().left.unwrap().percent, 14);
+        let cached_at = start + Duration::from_secs(2);
+        let (info, low, quality) = publish(cached_at, sample(BatterySource::Windows, 90, start, false));
+        assert_eq!(quality, ReadingQuality::Cached);
+        assert!(info.parts.is_none() && low.is_none());
+        assert_eq!(info.source, Some("Windows Bluetooth"));
+        assert_eq!(info.reason, Reason::Cached);
+        assert_eq!(info.age, Some(Duration::from_secs(2)));
+        assert_eq!(info.valid_for, Some(BackendId::Bluetooth.sample_lifetime()));
+        let back = start + Duration::from_secs(3);
+        let (info, low, _) = publish(back, sample(BatterySource::SonyMdr, 13, back, false));
+        assert!(low.is_none());
+        assert_eq!(info.parts.unwrap().left.unwrap().percent, 13);
+        let expired = back + info.lifetime.unwrap();
+        shared.expire_readings_at(expired);
+        let info = ReadingInfo::new(&shared.readings[0], shared.devices.get("buds"), &shared.cfg, expired);
+        assert_eq!(info.reason, Reason::Expired);
+        assert!(info.parts.is_none() && info.valid_for.is_none());
+        assert!(!feedback_candidates(&shared)[0].diagnostics.contains("Headset left:"));
+    }
+
+    #[test]
     fn airpods_cached_samples_expire_and_switch_to_windows_without_duplicate_cards() {
         use crate::backends::BatterySource;
         let now = std::time::Instant::now();
@@ -2179,6 +2240,25 @@ use super::store_updates::StorePreparation;
                 }
             }
         }
+    }
+
+    #[test]
+    fn reused_interface_with_a_different_serial_cannot_inherit_dpi_or_writes() {
+        let mut shared = Shared::new(Settings::default());
+        let mut sample = snapshot(BackendId::Logitech, "receiver", 75);
+        sample.target.hid_mut().serial = "first".into();
+        sample.dpi.current = Some(1600);
+        sample.dpi.writable = true;
+        sample.polling_rate.writable = true;
+        merge_additional(&mut shared, BackendId::Logitech, vec![sample.clone()].into());
+        sample.target.hid_mut().serial = "replacement".into();
+        sample.dpi = Dpi::default();
+        sample.polling_rate = Default::default();
+        merge_additional_update(&mut shared, BackendId::Logitech, vec![sample].into(),
+            std::time::Instant::now(), Publication::Battery);
+        let latest = shared.devices["receiver"].basic.as_ref().unwrap();
+        assert_eq!(latest.dpi.current, None);
+        assert!(!latest.dpi.writable && !latest.polling_rate.writable);
     }
 
     #[test]
@@ -3264,6 +3344,30 @@ use super::store_updates::StorePreparation;
         assert!(!popup_dpi_states(&lock_shared(&shared))[key].writable);
         assert_eq!(lock_shared(&shared).readings[0].percent(),Some(70));
         }
+    }
+
+    #[test]
+    fn rapoo_threshold_alone_migrates_only_for_one_receiver() {
+        let mut first = snapshot(BackendId::Rapoo, "a", 70);
+        let hid = first.target.hid_mut();
+        hid.serial = "same".into();
+        hid.vendor_id = 0x24ae;
+        hid.product_id = 0x1415;
+        let old = crate::device::stable_key("Rapoo nRF54L:24ae:1415:same:1");
+        let mut cfg = Settings::default();
+        cfg.set_device_low_threshold(&old, Some(30));
+        let mut second = first.clone();
+        second.target.key = "b".into();
+        second.target.hid_mut().path = "b".into();
+        let mut ambiguous = Shared::new(cfg.clone());
+        ambiguous.publish_additional(BackendId::Rapoo, vec![first.clone(), second], 0, 1);
+        assert_eq!(ambiguous.cfg.device_low_threshold(&old), Some(30));
+        assert_eq!(ambiguous.cfg.device_low_threshold("a"), None);
+        let mut single = Shared::new(cfg);
+        single.publish_additional(BackendId::Rapoo, vec![first], 0, 1);
+        assert_eq!(single.cfg.device_low_threshold(&old), None);
+        assert_eq!(single.cfg.device_low_threshold("a"), Some(30));
+        assert!(single.device_keys_dirty);
     }
 
     #[test]

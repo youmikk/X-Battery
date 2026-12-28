@@ -58,6 +58,11 @@ fn levels_preserve_zero_and_unknown_charge_without_inventing_full() {
 #[test]
 fn earbuds_use_weaker_connected_side_and_validate_threshold_layout() {
     let r = parse(&[0x23, 1, 94, 0, 97, 1], 0x23, 1).unwrap();
+    let parts = Sample { reading: r.clone(), measured_at: Instant::now() }.parts().unwrap();
+    assert_eq!(parts.left.unwrap().percent, 94);
+    assert_eq!(parts.right.unwrap().charging, Some(true));
+    assert!(parts.case.is_none());
+    assert!(sample_for_test(50, Instant::now()).parts().is_none());
     assert_eq!(r.main.percent, 94); assert_eq!(r.main.charging, Some(false));
     assert_eq!(r.right.unwrap().percent, 97);
     assert_eq!(parse(&[0x11, 1, 0, 0, 35, 1], 0x11, 1).unwrap().main.percent, 35);

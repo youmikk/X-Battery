@@ -590,6 +590,50 @@ pub(super) fn home(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mut C
     c.y += d.readings.len().div_ceil(columns) as f32 * (height + gap);
 }
 
+fn reading_line(info: crate::device_core::readings::ReadingInfo, link: &str) -> String {
+    use crate::device_core::readings::Reason;
+    use crate::ui::feedback::text;
+    let reason = match info.reason {
+        Reason::Discovering => text("正在查询设备", "Checking device"),
+        Reason::NoResponse => text("设备暂未回应电量查询", "No battery response"),
+        Reason::Disconnected => text("设备已断开", "Disconnected"),
+        Reason::Expired => text("读数已过期", "Reading expired"),
+        Reason::NoSystemValue => text("Windows 未提供电量", "No Windows battery value"),
+        Reason::ChargingOnly => text("仅有充电状态", "Charge status only"),
+        Reason::CoarseOnly => text("仅有电量等级", "Battery level only"),
+        Reason::NoValue => text("暂未收到有效电量", "No valid battery reading"),
+        Reason::Cached => text("缓存", "Cached"),
+        Reason::Current => "",
+    };
+    let mut labels = Vec::new();
+    if let Some(source) = info.source {
+        labels.push(source.to_owned());
+    }
+    // The ROG protocol can run over multiple transports.
+    if !link.is_empty() && matches!(info.source, None | Some("ROG")) {
+        labels.push(link.to_owned());
+    }
+    if !reason.is_empty() { labels.push(reason.to_owned()); }
+    if let Some(age) = info.age {
+        let secs = age.as_secs();
+        labels.push(if crate::i18n::english() { format!("{secs}s ago") } else { format!("{secs} 秒前") });
+    }
+    if let Some(valid) = info.valid_for {
+        let secs = valid.as_secs() + u64::from(valid.subsec_nanos() != 0);
+        labels.push(if crate::i18n::english() { format!("Valid for {secs}s") } else { format!("有效期剩余 {secs} 秒") });
+    }
+    labels.join("  ·  ")
+}
+
+fn part_label(level: Option<crate::device::PartLevel>, approximate: bool, live: bool) -> String {
+    let Some(value) = level else { return "—".into() };
+    let mut label = crate::device::BatteryPercent { value: value.percent, approximate }.label(true);
+    if live && value.charging == Some(true) {
+        label.push_str(crate::ui::feedback::text(" 充电中", " charging"));
+    }
+    label
+}
+
 pub(super) fn battery(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mut Cursor) {
     let t = p.t;
     let selected = d.selected;
@@ -686,15 +730,28 @@ pub(super) fn battery(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mu
     } else {
         crate::tr!("连接后更新读数")
     };
+    let source_line = d.reading_info.map(|info| reading_line(info, if connected { link } else { "" }));
     p.text(
-        link,
+        source_line.as_deref().unwrap_or(link),
         R::new(x, hero.y + 84.0, hero.right() - x - 20.0, 22.0),
         12.0,
         false,
         t.text2,
         Align::Left,
     );
-    if let Some(st) = d.state.filter(|_| !discovering) {
+    if let Some(parts) = d.reading_info.and_then(|info| info.parts) {
+        use crate::ui::feedback::text;
+        let live = selected.is_some_and(|r| r.quality == crate::device::ReadingQuality::Live);
+        let width = (hero.right() - x - 20.0) / 3.0;
+        for (i, (name, value)) in [
+            (text("左耳", "Left"), parts.left), (text("右耳", "Right"), parts.right),
+            (text("充电仓", "Case"), parts.case),
+        ].into_iter().enumerate() {
+            let label = part_label(value, displayed.is_some_and(|p| p.approximate), live);
+            p.text(&format!("{name}  {label}"), R::new(x + width * i as f32, hero.y + 116.0, width, 20.0),
+                12.0, false, if value.is_some() { t.text } else { t.text3 }, Align::Left);
+        }
+    } else if let Some(st) = d.state.filter(|_| !discovering) {
         if selected.is_some_and(|r| d.cfg.device_kind(r) == crate::tray_prefs::TrayKind::Mouse) {
             p.text(
                 &format!(
@@ -1302,6 +1359,17 @@ fn draw_chart(p: &mut Painter, card: R, d: &Data, ui: &mut crate::ui::widget::Ui
 mod device_label_tests {
     use super::{home_device_labels, home_empty_message};
     use crate::device::{Battery, DeviceReading, ReadingQuality};
+
+    #[test]
+    fn detail_parts_distinguish_missing_zero_and_cached_charging() {
+        use super::part_label;
+        let value = Some(crate::device::PartLevel {
+            percent: 0, charging: Some(true), measured_at: std::time::Instant::now(),
+        });
+        assert_eq!(part_label(None, true, true), "—");
+        assert_eq!(part_label(value, true, false), "≈0%");
+        assert!(part_label(value, false, true).starts_with("0% "));
+    }
 
     #[test]
     fn discovering_empty_home_only_asks_for_a_connection_after_scanning() {

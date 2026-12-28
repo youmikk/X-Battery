@@ -41,7 +41,20 @@ impl Reading {
 
 #[derive(Clone)]
 pub(super) struct Sample { reading: Reading, pub measured_at: Instant }
-impl Sample { pub fn battery(&self) -> Battery { self.reading.battery() } }
+impl Sample {
+    pub fn battery(&self) -> Battery { self.reading.battery() }
+    pub fn parts(&self) -> Option<crate::device::HeadsetParts> {
+        let part = |v: &Level| crate::device::PartLevel {
+            percent: v.percent, charging: v.charging, measured_at: self.measured_at,
+        };
+        let reading = &self.reading;
+        (reading.left.is_some() || reading.right.is_some()).then(|| crate::device::HeadsetParts {
+            left: reading.left.as_ref().map(part),
+            right: reading.right.as_ref().map(part),
+            case: reading.case.as_ref().map(part),
+        })
+    }
+}
 
 #[cfg(test)]
 pub(super) fn sample_for_test(percent: u8, measured_at: Instant) -> Sample {

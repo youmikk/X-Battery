@@ -218,8 +218,9 @@ fn known_source(path: &str) -> bool {
         ],
         "src/ui/feedback" => &["capture", "history", "layout", "state"],
         "src/gui" => &["device_workers", "rog_refresh", "rapoo_devices"],
+        "src/device_core" => &["mod", "merge", "rapoo_devices", "readings"],
         "src/feedback" => &["capture", "client", "export", "inventory", "local_files", "software"],
-        "src/diagnostics" => &["readings"],
+        "src/diagnostics" => &["readings", "device"],
         "src/history" => &["devices", "format", "predict", "store", "tracker"],
         "src/store" => &["api", "mod", "portable", "restart", "state"],
         "src/autostart" => &["startup"],
@@ -697,7 +698,8 @@ mod tests {
     fn every_current_event_call_has_an_explicit_operation() {
         for source in [include_str!("../gui.rs"), include_str!("../settings.rs"),
             include_str!("../gui/device_workers.rs"), include_str!("../gui/rog_refresh.rs"),
-            include_str!("../gui/rapoo_devices.rs"), include_str!("../capture.rs"),
+            include_str!("../device_core/rapoo_devices.rs"), include_str!("../device_core/merge.rs"),
+            include_str!("../device_core/mod.rs"), include_str!("../capture.rs"),
             include_str!("capture.rs"), include_str!("export.rs"),
             include_str!("client.rs"), include_str!("../taskbar_widget.rs"),
             include_str!("../taskbar_widget/desktop.rs"),
@@ -787,6 +789,7 @@ mod tests {
             ("src/gui/device_workers.rs:1:2", "src/gui/device_workers.rs:1:2"),
             ("src/gui/rog_refresh.rs:1:2", "src/gui/rog_refresh.rs:1:2"),
             ("src/gui/rapoo_devices.rs:1:2", "src/gui/rapoo_devices.rs:1:2"),
+            ("src/device_core/merge.rs:1:2", "src/device_core/merge.rs:1:2"),
             ("src/backends/rapoo.rs:150:1", "src/backends/rapoo.rs:150:1")] {
             let log = format!("--- 1 ---\nX-Battery 崩溃信息\n版本: 1.4.8\n位置: {location}\n消息: private-payload\n线程: private-thread\n回溯:\nC:\\private\\file.rs\n");
             let summary = rendered(&log);

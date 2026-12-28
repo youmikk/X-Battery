@@ -15,7 +15,7 @@ struct Endpoint {
 }
 
 #[derive(Default)]
-pub(super) struct Devices {
+pub(crate) struct Devices {
     endpoints: Vec<Endpoint>,
     ambiguous: BTreeSet<Identity>,
     used_keys: BTreeSet<String>,
@@ -23,19 +23,19 @@ pub(super) struct Devices {
 }
 
 #[derive(Default)]
-pub(super) struct Changes {
+pub(crate) struct Changes {
     pub migrations: Vec<(String, String)>,
     pub retired_keys: BTreeSet<String>,
     pub interrupted_keys: BTreeSet<String>,
 }
 
 impl Devices {
-    pub(super) fn is_present(&self, key: &str) -> Option<bool> {
+    pub(crate) fn is_present(&self, key: &str) -> Option<bool> {
         self.endpoints.iter().any(|endpoint| endpoint.card_key == key).then(||
             self.endpoints.iter().any(|endpoint| endpoint.card_key == key && endpoint.present))
     }
 
-    pub(super) fn card_key(&self, target: &Target) -> Option<&str> {
+    pub(crate) fn card_key(&self, target: &Target) -> Option<&str> {
         let signature = device_signature(target)?;
         self.endpoints.iter().find(|endpoint|
             endpoint.target.same_channel(target) && endpoint.signature == signature)
@@ -119,7 +119,7 @@ impl Devices {
         poll.legacy_key_migrations.get(&legacy) == Some(&endpoint.target.key)
     }
 
-    pub(super) fn coalesce(&mut self, poll: &mut Poll, existing: &BTreeSet<String>) -> Changes {
+    pub(crate) fn coalesce(&mut self, poll: &mut Poll, existing: &BTreeSet<String>) -> Changes {
         if let Some(paths) = &poll.present_channels {
             for endpoint in &mut self.endpoints {
                 endpoint.present = endpoint.current

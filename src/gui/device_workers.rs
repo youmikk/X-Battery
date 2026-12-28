@@ -60,13 +60,7 @@ fn groups(targets: &[Target]) -> BTreeMap<String, Vec<Target>> {
     groups
 }
 
-fn same_descriptor(first: &Target, second: &Target) -> bool {
-    match (first.hid(), second.hid()) {
-        (Ok(first), Ok(second)) => first.vendor_id == second.vendor_id && first.product_id == second.product_id
-            && first.serial == second.serial,
-        _ => first.same_channel(second),
-    }
-}
+use crate::device_core::{configuration_changed, same_descriptor};
 
 impl Workers {
     pub(super) fn update(&mut self, backend: BackendId, scan: &BackendScan, sequence: u64,
@@ -195,10 +189,7 @@ fn run_with(backend: BackendId, group: &str, mailbox: &Mailbox, shared: &Arc<Mut
             if result.is_ok() { sampled.push(target.clone()); }
             if result.as_ref().is_ok_and(|snapshot| lock_shared(shared).devices.values()
                 .filter_map(|device| device.basic.as_ref()).any(|stored|
-                    stored.target.same_channel(target) && (dpi_context_changed(&snapshot.dpi, &stored.dpi)
-                        || !same_descriptor(&snapshot.target, &stored.target)
-                        || snapshot.target.verified_identity != stored.target.verified_identity
-                        || (snapshot.target.verified_identity && snapshot.target.key != stored.target.key)))) {
+                    stored.target.same_channel(target) && configuration_changed(snapshot, stored))) {
                 configured.remove(&target.unverified_key());
             }
             if result.as_ref().is_ok_and(|snapshot| snapshot.connected) {

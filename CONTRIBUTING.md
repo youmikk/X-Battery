@@ -23,6 +23,14 @@
 
 获得该次许可后，在贡献者自己的 Fork 启用 Actions，推送 `adapt/` 分支触发 **Regression checks**。检查运行的提交 SHA，下载同一 SHA 的 `x-battery-adapt-<SHA>` 构建产物。已存在该分支时核对它是否属于本次工作，禁止强推。不要为了构建提前开 PR。已上传的分支不会因为之后拒绝 PR 自动消失。
 
+## 可选的本地 MCP 接口检查
+
+用支持本地 stdio 的 MCP 客户端启动 `dist/adaptation/x-battery-adapt.exe`，命令参数为 `mcp`。客户端的命令路径应填本机 EXE 的绝对路径。此入口只在独立适配版提供，普通版不会自动开启服务。协议参考 [MCP 2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle)。
+
+1. 先和设备持有者确认要检查的 VID/PID 及客户端能看到的信息。客户端可能会将工具返回值发送给模型。
+2. 调用 `inspect_hid`，例如传入 `{"vid":"24AE","pid":"187B"}`。两个参数都必须是四位十六进制字符串。工具在本机枚举 HID，仅返回匹配的数字标识、Usage、报告长度和是否具备引导采集条件。最多返回 64 条，超出时 `truncated` 为 true。同一型号的多台设备可能共用 VID/PID。
+3. 该工具不返回设备名称、路径、序列号和原始帧，不启动电量查询、采集或设备设置写入。需要实际读数时由设备持有者选择下方的测试步骤。
+
 ## 用户实测
 
 只运行自己审查并信任的构建。核对 EXE 的 SHA-256 与随附校验文件，确认提交与本次适配一致。校验和不能代替源码审查。
@@ -58,6 +66,7 @@ node tools/adaptation-report.mjs target/verification.json
 
 ```powershell
 cargo test --locked --bin x-battery compatibility:: -- --test-threads=1
+cargo test --locked --features adaptation --bin x-battery adaptation:: -- --test-threads=1
 cargo test --release --locked -- --test-threads=1
 node --test tools/upstream-review.test.mjs tools/adaptation-report.test.mjs
 ./tools/check-upstreams.ps1 -Repository s0ng1v/Octans

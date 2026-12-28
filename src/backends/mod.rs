@@ -587,6 +587,8 @@ impl Snapshot {
 #[derive(Clone, Default)]
 pub struct Poll {
     pub snapshots: Vec<Snapshot>,
+    /// One entry per headset, indexed by the snapshot's device key. Never extra devices.
+    pub headset_parts: std::collections::BTreeMap<String, crate::device::HeadsetParts>,
     /// None 表示枚举失败，不提供拔出设备的证据。
     pub present_channels: Option<std::collections::BTreeSet<String>>,
     pub legacy_key_migrations: std::collections::BTreeMap<String, String>,
@@ -598,7 +600,7 @@ impl Poll {
         let present_channels = Some(snapshots.iter().map(|s| s.target.channel_key()).collect());
         let targets: Vec<_> = snapshots.iter().map(|snapshot| snapshot.target.clone()).collect();
         let legacy_key_migrations = legacy_key_migrations(&targets, &[]);
-        Self { snapshots, present_channels, legacy_key_migrations }
+        Self { snapshots, present_channels, legacy_key_migrations, ..Default::default() }
     }
 }
 
