@@ -26,7 +26,7 @@ struct Model<'a> {
     input_len: Option<u16>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Protocol {
     Vt9,
@@ -64,7 +64,8 @@ fn parse(source: &str) -> Result<Pack<'_>, String> {
     if pack.schema != 1
         || pack.revision == 0
         || hex(pack.vid)? != VID
-        || !(1..=64).contains(&pack.devices.len())
+        || pack.devices.len() > 64
+        || (pack.devices.is_empty() && pack.revision != 1)
     {
         return Err("不支持的模板版本、厂商或条目数量".into());
     }
@@ -93,9 +94,13 @@ fn parse(source: &str) -> Result<Pack<'_>, String> {
     Ok(pack)
 }
 
-fn compile(source: &'static str) -> Result<Vec<ProtoEntry>, String> {
+fn compile(source: &'static str) -> Result<Vec<ProtoEntry<'static>>, String> {
     let mut entries = Vec::new();
-    for row in parse(source)?.devices {
+    let pack = parse(source)?;
+    if pack.devices.is_empty() {
+        return Err("内置设备库不能为空".into());
+    }
+    for row in pack.devices {
         if row.input_len.is_some() {
             return Err("内置条目由协议限定长度".into());
         }
@@ -117,12 +122,116 @@ fn compile(source: &'static str) -> Result<Vec<ProtoEntry>, String> {
     Ok(entries)
 }
 
-pub(super) fn entries(vid: u16) -> &'static [ProtoEntry] {
+pub(super) fn entries(vid: u16) -> &'static [ProtoEntry<'static>] {
     static CACHE: OnceLock<Vec<ProtoEntry>> = OnceLock::new();
     if vid != VID {
         return &[];
     }
     CACHE.get_or_init(|| compile(SOURCE).unwrap_or_default())
+}
+
+fn reserved(pid: u16) -> bool {
+    TABLE
+        .iter()
+        .chain(entries(VID))
+        .any(|e| e.vid == VID && e.pid == pid)
+        || crate::backends::rapoo::model(pid).is_some()
+        || matches!(
+            pid,
+            0x1851 | 0x185a | 0x1244 | 0x1205 | 0x187b | 0x1872 | 0x1870 | 0x407b
+        )
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Rule {
+    name: String,
+    pid: u16,
+    usage: u16,
+    len: u16,
+    protocol: Protocol,
+}
+
+#[derive(Default, Debug)]
+pub(crate) struct Rules(Vec<Rule>);
+
+impl Rules {
+    pub(crate) fn load(source: &str, revision: u32) -> Result<Self, String> {
+        let pack = parse(source)?;
+        if pack.revision != revision {
+            return Err("设备库版本不一致".into());
+        }
+        Self::from_pack(pack)
+    }
+
+    fn from_pack(pack: Pack<'_>) -> Result<Self, String> {
+        let mut out = Vec::new();
+        for row in pack.devices {
+            let pid = hex(row.pid)?;
+            if reserved(pid) {
+                return Err("PID 已有内置适配，禁止覆盖".into());
+            }
+            let [usage] = row.usages.as_slice() else {
+                return Err("必须指定唯一 Usage".into());
+            };
+            out.push(Rule {
+                name: row.name.into(),
+                pid,
+                usage: hex(usage)?,
+                len: row.input_len.ok_or("缺少 Input 长度")?,
+                protocol: row.protocol,
+            });
+        }
+        Ok(Self(out))
+    }
+
+    pub(crate) fn extends(&self, old: &Self) -> bool {
+        old.0.iter().all(|r| self.0.contains(r))
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.0.len()
+    }
+
+    fn find(&self, i: &HidInterface) -> Option<&Rule> {
+        if i.vendor_id != VID || i.usage_page != 0xff00 {
+            return None;
+        }
+        self.0
+            .iter()
+            .find(|r| (r.pid, r.usage, r.len) == (i.product_id, i.usage, i.input_len))
+    }
+
+    pub(super) fn lookup(&self, i: &HidInterface) -> Option<ProtoEntry<'_>> {
+        let rule = self.find(i)?;
+        let (proto, family) = rule.protocol.kind();
+        Some(ProtoEntry {
+            name: &rule.name,
+            vid: VID,
+            pid: rule.pid,
+            usage_page: 0xff00,
+            usage: rule.usage,
+            mi: None,
+            family,
+            proto,
+        })
+    }
+
+    pub(super) fn listen(&self, i: &HidInterface) -> Result<Parsed, String> {
+        let rule = self.find(i).ok_or(UNAVAILABLE)?;
+        read_passive(i, |frame| rule.decode(frame))
+    }
+}
+
+impl Rule {
+    fn decode(&self, frame: &[u8]) -> Option<Parsed> {
+        if frame.len() != usize::from(self.len) {
+            return None;
+        }
+        match self.protocol {
+            Protocol::Vt9 => parse_rapoo_vt9_passive(frame),
+            Protocol::V700 => parse_rapoo_v700_passive(frame),
+        }
+    }
 }
 
 #[cfg(any(test, feature = "adaptation"))]

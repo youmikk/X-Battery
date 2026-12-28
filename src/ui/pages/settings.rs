@@ -690,8 +690,18 @@ fn settings_data(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
 
     use crate::ui::feedback::text;
     c.h2(p, text("设备适配", "Device support"), false);
-    let card = c.card(p, layout::ROW_H);
-    let ctl = row_label(p, row_area(card, card.y),
+    let card = c.card(p, layout::ROW_H * 2.0);
+    let first = row_area(card, card.y);
+    let (description, label, action) = ui.device_pack.view();
+    let ctl = row_label(p, first, text("设备适配库", "Device library"), Some(&description), 110.0);
+    let check = R::new(ctl.x, ctl.cy() - 15.0, 110.0, 30.0);
+    if let Some(install) = action {
+        button(p, ui, check, label, install, Act::DevicePack(install));
+    } else {
+        p.text(label, check, font::BODY, false, p.t.text3, Align::Center);
+    }
+    row_rule(p, card, first);
+    let ctl = row_label(p, row_area(card, card.y + layout::ROW_H),
         text("允许本地 MCP 访问", "Allow local MCP access"),
         Some(text("仅在客户端调用适配工具时检查 HID 接口，不随软件启动",
             "Inspect HID interfaces on client request. No automatic startup.")), 44.0);

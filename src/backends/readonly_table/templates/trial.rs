@@ -24,42 +24,18 @@ pub(crate) fn table() -> Result<String, String> {
     Ok(out)
 }
 
-struct Trial {
-    pid: u16,
-    usage: u16,
-    len: u16,
-    protocol: Protocol,
-}
+type Trial = Rule;
 
-impl Trial {
+impl Rule {
     fn new(source: &str) -> Result<Self, String> {
         let pack = parse(source)?;
-        let [row] = pack.devices.as_slice() else {
+        if pack.devices.len() != 1 {
             return Err("试配只允许单个型号".into());
-        };
-        let [usage] = row.usages.as_slice() else {
-            return Err("试配必须指定唯一 Usage".into());
-        };
-        let len = row.input_len.ok_or("试配必须指定 input_len")?;
-        let pid = hex(row.pid)?;
-        if TABLE
-            .iter()
-            .chain(entries(VID))
-            .any(|e| e.vid == VID && e.pid == pid)
-            || crate::backends::rapoo::model(pid).is_some()
-            || matches!(
-                pid,
-                0x1851 | 0x185a | 0x1244 | 0x1205 | 0x187b | 0x1872 | 0x1870 | 0x407b
-            )
-        {
-            return Err("PID 已有内置适配，禁止覆盖".into());
         }
-        Ok(Self {
-            pid,
-            usage: hex(usage)?,
-            len,
-            protocol: row.protocol,
-        })
+        Rules::from_pack(pack)?
+            .0
+            .pop()
+            .ok_or_else(|| "无试配型号".into())
     }
 
     fn select<'a>(&self, all: &'a [HidInterface]) -> Result<&'a HidInterface, String> {
@@ -77,16 +53,6 @@ impl Trial {
             return Err("存在多个匹配接口，请仅保留目标设备".into());
         }
         Ok(one)
-    }
-
-    fn decode(&self, frame: &[u8]) -> Option<Parsed> {
-        if frame.len() != usize::from(self.len) {
-            return None;
-        }
-        match self.protocol {
-            Protocol::Vt9 => parse_rapoo_vt9_passive(frame),
-            Protocol::V700 => parse_rapoo_v700_passive(frame),
-        }
     }
 
     fn replay(&self, raw: &str) -> Result<Parsed, String> {
@@ -235,6 +201,31 @@ mod tests {
         }
         assert!(parse(&SOURCE.replace("1214", "1211")).is_err());
         assert!(parse(&format!("{SAMPLE}{}", " ".repeat(LIMIT))).is_err());
+    }
+
+    #[test]
+    fn external_rules_use_the_exact_input_interface_and_keep_passive_decoders() {
+        let rules = Rules::load(SAMPLE, 1).unwrap();
+        let i = iface(VID, 0xf001, 0xff00, 2, 1, (7, 0, 0));
+        let hit = rules.lookup(&i).unwrap();
+        assert_eq!(hit.proto, ProtoKind::RapooVt9Passive);
+        assert_eq!(target(&i, &hit).name, "Example only");
+        assert_eq!(
+            rules
+                .find(&i)
+                .unwrap()
+                .decode(&[0xbb, 0xb0, 0, 0, 0, 1, 47]),
+            Some(exact_battery(47, None, None))
+        );
+        for wrong in [
+            iface(VID, 0xf001, 0xff00, 14, 1, (7, 0, 0)),
+            iface(VID, 0xf001, 0xff00, 2, 1, (8, 0, 0)),
+            iface(VID, 0xf001, 1, 2, 1, (7, 0, 0)),
+            iface(1, 0xf001, 0xff00, 2, 1, (7, 0, 0)),
+        ] {
+            assert!(rules.lookup(&wrong).is_none());
+        }
+        assert!(Rules::load(SAMPLE, 2).is_err());
     }
 
     #[test]

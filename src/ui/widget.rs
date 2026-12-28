@@ -279,6 +279,7 @@ pub enum Act {
     OpenRepo,
     /// 设置页「关于」：检查更新入口。
     CheckUpdate,
+    DevicePack(bool),
     UpdateNow,
     RestartUpdatedApp,
     CloseUpdateDialog,
@@ -476,6 +477,7 @@ pub struct Ui {
     settings_origin: Page,
     pub settings_section: SettingsSection,
     pub mcp_access: bool,
+    pub device_pack: crate::device_pack::Controller,
     settings_scroll: [f32; SettingsSection::COUNT],
     settings_content_h: [f32; SettingsSection::COUNT],
     pub home_excluded: bool,
@@ -618,6 +620,7 @@ impl Default for Ui {
             settings_origin: Page::Home,
             settings_section: SettingsSection::General,
             mcp_access: false,
+            device_pack: Default::default(),
             settings_scroll: [0.0; SettingsSection::COUNT],
             settings_content_h: [0.0; SettingsSection::COUNT],
             home_excluded: false,

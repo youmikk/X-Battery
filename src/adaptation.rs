@@ -11,6 +11,7 @@ enum Operation {
     Probe,
     Mcp,
     Table,
+    VerifyPack(String),
     Trial(String, TrialMode),
 }
 
@@ -20,6 +21,7 @@ fn parse(args: &[String]) -> Option<Operation> {
         [cmd] if cmd == "version" => Some(Operation::Version),
         [cmd] if cmd == "mcp" => Some(Operation::Mcp),
         [cmd] if cmd == "template-table" => Some(Operation::Table),
+        [cmd, path] if cmd == "pack-verify" => Some(Operation::VerifyPack(path.clone())),
         [cmd, path] if cmd == "template-check" => {
             Some(Operation::Trial(path.clone(), TrialMode::Check))
         }
@@ -60,6 +62,7 @@ fn display(output: Result<String, String>) -> ExitCode {
 pub(super) fn run(args: Vec<String>) -> ExitCode {
     match parse(&args) {
         Some(Operation::Table) => display(templates::table()),
+        Some(Operation::VerifyPack(path)) => display(crate::device_pack::verify_file(&path)),
         Some(Operation::Trial(path, mode)) => display(templates::run(&path, mode)),
         Some(Operation::Mcp) => match mcp::serve() {
             Ok(()) => ExitCode::SUCCESS,
@@ -93,7 +96,7 @@ pub(super) fn run(args: Vec<String>) -> ExitCode {
             }
         }
         None => {
-            eprintln!("Usage: x-battery-adapt.exe [version | device-report [--probe] | mcp | template-table | template-check FILE | template-replay FILE HEX | template-try FILE --listen]");
+            eprintln!("Usage: x-battery-adapt.exe [version | device-report [--probe] | mcp | pack-verify FILE | template-table | template-check FILE | template-replay FILE HEX | template-try FILE --listen]");
             ExitCode::FAILURE
         }
     }

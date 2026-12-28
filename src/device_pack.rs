@@ -1,0 +1,229 @@
+//! Optional, signed additions to existing passive decoders. Never starts a timer or
+//! a downloader at startup. Only a manual check contacts the distribution channel.
+mod storage;
+#[cfg(test)]
+mod tests;
+mod verify;
+
+use crate::backends::readonly_table::templates::Rules;
+use serde::Deserialize;
+use std::sync::{mpsc, Arc, OnceLock, RwLock};
+use storage::Repository;
+
+const BASE: u32 = 1;
+const URL: &str =
+    "https://raw.githubusercontent.com/youmikk/X-Battery/device-packs/rapoo-passive-v1.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Error {
+    Network,
+    Unpublished,
+    Invalid,
+    Signature,
+    Incompatible,
+    Conflict,
+    Older,
+    Disk,
+}
+impl Error {
+    fn label(self) -> &'static str {
+        use crate::ui::feedback::text;
+        match self {
+            Self::Network => text("无法连接，稍后重试", "Connection failed. Try again later"),
+            Self::Unpublished => text("暂未发布设备包", "No pack published yet"),
+            Self::Invalid => text("设备包校验失败", "Invalid device pack"),
+            Self::Signature => text("签名无效，已拒绝", "Invalid signature"),
+            Self::Incompatible => text("与当前软件版本不兼容", "Incompatible app version"),
+            Self::Conflict => text("型号或协议冲突", "Conflicting device rules"),
+            Self::Older => text("已拒绝旧版本", "Older revision rejected"),
+            Self::Disk => text("无法读写本地设备库", "Cannot access local library"),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Catalog {
+    revision: u32,
+    rules: Arc<Rules>,
+    fallback: bool,
+}
+impl Catalog {
+    fn builtin(fallback: bool) -> Self {
+        Self {
+            revision: BASE,
+            rules: Arc::default(),
+            fallback,
+        }
+    }
+}
+
+fn repository() -> Repository<'static> {
+    Repository {
+        dir: crate::paths::cache_dir().join("device-packs-v1"),
+        key: verify::PUBLIC,
+        app: crate::gui::APP_VERSION,
+    }
+}
+fn active() -> &'static RwLock<Catalog> {
+    static CURRENT: OnceLock<RwLock<Catalog>> = OnceLock::new();
+    CURRENT.get_or_init(|| {
+        RwLock::new(if cfg!(test) || crate::paths::PROBE_BUILD {
+            Catalog::builtin(false)
+        } else {
+            repository().startup()
+        })
+    })
+}
+
+fn snapshot() -> Catalog {
+    active().read().unwrap_or_else(|p| p.into_inner()).clone()
+}
+pub(crate) fn rules() -> Arc<Rules> {
+    snapshot().rules
+}
+
+#[cfg(feature = "adaptation")]
+pub(crate) fn verify_file(path: &str) -> Result<String, String> {
+    let bytes = storage::read_file(path.as_ref(), verify::LIMIT).map_err(|e| e.label())?;
+    let cat =
+        verify::verify(&bytes, verify::PUBLIC, crate::gui::APP_VERSION).map_err(|e| e.label())?;
+    Ok(format!(
+        "Verified revision {} ({} devices)",
+        cat.revision,
+        cat.rules.count()
+    ))
+}
+
+struct Candidate {
+    bytes: Vec<u8>,
+    revision: u32,
+    count: usize,
+}
+enum Outcome {
+    Current,
+    Ready(Candidate),
+    Installed,
+}
+type Response = Result<Outcome, Error>;
+
+fn check(bytes: Vec<u8>, repo: &Repository, live: &Catalog) -> Response {
+    match repo.check(&bytes, live)? {
+        Some(new) => Ok(Outcome::Ready(Candidate {
+            bytes,
+            revision: new.revision,
+            count: new.rules.count(),
+        })),
+        None => Ok(Outcome::Current),
+    }
+}
+
+fn run(candidate: Option<Candidate>) -> Response {
+    let repo = repository();
+    if let Some(candidate) = candidate {
+        let installed = repo.install(&candidate.bytes, &snapshot())?;
+        *active().write().unwrap_or_else(|p| p.into_inner()) = installed;
+        Ok(Outcome::Installed)
+    } else {
+        let bytes = crate::store::portable::download_device_pack(URL, verify::LIMIT).map_err(
+            |e| match e {
+                crate::store::Failure::Windows(404) => Error::Unpublished,
+                _ => Error::Network,
+            },
+        )?;
+        check(bytes, &repo, &snapshot())
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Controller {
+    pending: Option<mpsc::Receiver<Response>>,
+    candidate: Option<Candidate>,
+    installing: bool,
+    result: Option<Result<bool, Error>>,
+}
+impl Controller {
+    pub(crate) fn start(&mut self, install: bool) {
+        if self.pending.is_some() || self.candidate.is_some() != install {
+            return;
+        }
+        let candidate = self.candidate.take();
+        let (tx, rx) = mpsc::channel();
+        self.installing = install;
+        self.result = None;
+        if std::thread::Builder::new()
+            .name("device-pack".into())
+            .spawn(move || {
+                let _ = tx.send(run(candidate));
+            })
+            .is_ok()
+        {
+            self.pending = Some(rx);
+        } else {
+            self.result = Some(Err(Error::Disk));
+        }
+    }
+
+    // None means no repaint. Some(true) additionally requests a fresh discovery.
+    pub(crate) fn poll(&mut self) -> Option<bool> {
+        let reply = match self.pending.as_ref()?.try_recv() {
+            Ok(value) => value,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Err(Error::Disk),
+        };
+        self.pending = None;
+        let installed = matches!(reply, Ok(Outcome::Installed));
+        self.result = match reply {
+            Ok(Outcome::Ready(candidate)) => {
+                self.candidate = Some(candidate);
+                None
+            }
+            Ok(_) => Some(Ok(installed)),
+            Err(err) => Some(Err(err)),
+        };
+        Some(installed)
+    }
+
+    pub(crate) fn view(&self) -> (String, &'static str, Option<bool>) {
+        use crate::ui::feedback::text;
+        let cat = snapshot();
+        let status = if cat.fallback {
+            text("已回退", "Fallback")
+        } else if cat.revision == BASE {
+            text("内置", "Built-in")
+        } else {
+            text("当前", "Active")
+        };
+        let current = format!("{status} r{}", cat.revision);
+        if self.pending.is_some() {
+            return (
+                current,
+                if self.installing {
+                    text("安装中…", "Installing…")
+                } else {
+                    text("检查中…", "Checking…")
+                },
+                None,
+            );
+        }
+        if let Some(c) = &self.candidate {
+            let info = if crate::i18n::english() {
+                format!("{current} → r{} · {} devices", c.revision, c.count)
+            } else {
+                format!("{current} → r{} · 包含 {} 条适配", c.revision, c.count)
+            };
+            return (info, text("安装更新", "Install"), Some(true));
+        }
+        let note = match self.result {
+            Some(Ok(true)) => text("已更新", "Updated"),
+            Some(Ok(false)) => text("已是最新版本", "Up to date"),
+            Some(Err(e)) => e.label(),
+            None if cat.fallback => text("本地包异常或不兼容", "Pack unavailable or incompatible"),
+            None => text("雷柏只读电量适配", "Rapoo battery support"),
+        };
+        (
+            format!("{current} · {note}"),
+            text("检查更新", "Check now"),
+            Some(false),
+        )
+    }
+}

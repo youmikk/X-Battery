@@ -220,6 +220,10 @@ fn map_winhttp_error(code: u32) -> Failure {
     }
 }
 
+pub(crate) fn download_device_pack(url: &str, limit: usize) -> Result<Vec<u8>, Failure> {
+    http_get(url, "application/json", limit, Duration::from_secs(25), &AtomicBool::new(false), None)
+}
+
 fn http_get(
     initial_url: &str,
     accept: &str,

@@ -24,6 +24,7 @@ mod hid;
 mod i18n;
 mod device;
 mod device_core;
+mod device_pack;
 mod diagnostics;
 mod history;
 mod linkstate;

@@ -323,8 +323,8 @@ enum ProtoKind {
 }
 
 #[derive(Clone, Copy)]
-struct ProtoEntry {
-    name: &'static str,
+struct ProtoEntry<'a> {
+    name: &'a str,
     vid: u16,
     pid: u16,
     /// `0` 表示忽略该字段匹配。
@@ -3110,7 +3110,7 @@ fn capacities_match(proto: ProtoKind, i: &HidInterface) -> bool {
     }
 }
 
-fn match_entry(i: &HidInterface) -> Option<&'static ProtoEntry> {
+fn match_entry(i: &HidInterface) -> Option<&'static ProtoEntry<'static>> {
     if reserved_by_rog(i) {
         return None;
     }
@@ -8404,8 +8404,10 @@ impl DeviceBackend for ReadonlyTable {
         } else { Vec::new() };
         let mut seen_groups = std::collections::BTreeSet::new();
         let mut out = Vec::new();
+        // A single immutable snapshot for the entire scan. Updates are additive only.
+        let extra = crate::device_pack::rules();
         for i in interfaces {
-            let Some(entry) = match_entry(i) else { continue; };
+            let Some(entry) = match_entry(i).copied().or_else(|| extra.lookup(i)) else { continue; };
             if nano.iter().any(|t| t.hid().is_ok_and(|n| n.path.eq_ignore_ascii_case(&i.path))) {
                 continue;
             }
@@ -8413,7 +8415,7 @@ impl DeviceBackend for ReadonlyTable {
             if !seen_groups.insert(group) {
                 continue;
             }
-            out.push(target(i, entry));
+            out.push(target(i, &entry));
         }
         Ok(out)
     }
@@ -8423,14 +8425,20 @@ impl DeviceBackend for ReadonlyTable {
         if t.backend != BackendId::ReadonlyTable || t.address != 0 {
             return Err(UNAVAILABLE.into());
         }
-        let entry = match_entry(i).ok_or(UNAVAILABLE)?;
+        let extra = crate::device_pack::rules();
+        let builtin = match_entry(i);
+        let entry = &builtin.copied().or_else(|| extra.lookup(i)).ok_or(UNAVAILABLE)?;
         if matches!(entry.proto, ProtoKind::HecateMax { .. }) {
             return read_hecate(api, t, entry, i);
         }
         let lock = channel::lock(&channel::collection_group(i));
         let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
         let started = Instant::now();
-        let result = query_entry(api, i, entry);
+        let result = if builtin.is_some() {
+            query_entry(api, i, entry)
+        } else {
+            extra.listen(i)
+        };
         trace::record(
             i,
             BackendId::ReadonlyTable,

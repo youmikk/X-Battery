@@ -7,7 +7,7 @@ try {
     $options = @('--release', '--locked', '--features', 'adaptation', '--bin', 'x-battery',
                  '--target-dir', 'target/adaptation')
     if ($Offline) { $options += '--offline' }
-    foreach ($filter in 'compatibility::', 'adaptation::', 'mcp_access::', 'readonly_table::templates::') {
+    foreach ($filter in 'compatibility::', 'adaptation::', 'mcp_access::', 'readonly_table::templates::', 'device_pack::') {
         & cargo test @options $filter -- --test-threads=1
         if ($LASTEXITCODE) { throw "Test failed: $filter" }
     }

@@ -1,0 +1,162 @@
+use super::*;
+use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
+const TEST_KEY: &str = include_str!("../../protocols/fixtures/public.txt");
+const FIRST: &[u8] = include_bytes!("../../protocols/fixtures/1.json");
+const SECOND: &[u8] = include_bytes!("../../protocols/fixtures/2.json");
+const THIRD: &[u8] = include_bytes!("../../protocols/fixtures/3.json");
+const CONFLICT: &[u8] = include_bytes!("../../protocols/fixtures/4.json");
+const FUTURE: &[u8] = include_bytes!("../../protocols/fixtures/5.json");
+const EXPIRED: &[u8] = include_bytes!("../../protocols/fixtures/6.json");
+const CHANGED: &[u8] = include_bytes!("../../protocols/fixtures/7.json");
+const APP: &str = "1.6.0";
+
+fn with_repo(f: impl FnOnce(&Repository)) {
+    static ID: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "xb-pack-{}-{}-{}",
+        std::process::id(),
+        ID.fetch_add(1, Ordering::Relaxed),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let repo = Repository {
+        dir: dir.clone(),
+        key: TEST_KEY,
+        app: APP,
+    };
+    f(&repo);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn signed_baseline_never_installs_or_replaces_newer_data() {
+    with_repo(|repo| {
+        let live = repo.startup();
+        assert!(repo.check(FIRST, &live).unwrap().is_none());
+        assert_eq!(fs::read_dir(&repo.dir).unwrap().count(), 0);
+        let second = repo.install(SECOND, &live).unwrap();
+        assert_eq!(repo.check(FIRST, &second).unwrap_err(), Error::Older);
+    });
+}
+
+#[test]
+fn signed_fixtures_use_an_independent_key_and_enforce_app_bounds() {
+    assert_ne!(verify::PUBLIC.trim(), TEST_KEY.trim());
+    assert_eq!(
+        verify::verify(SECOND, verify::PUBLIC, APP).unwrap_err(),
+        Error::Signature
+    );
+    let verified = verify::verify(THIRD, TEST_KEY, APP).unwrap();
+    assert_eq!(verified.revision, 3);
+    assert_eq!(verified.rules.count(), 2);
+    for (sample, reason) in [
+        (CONFLICT, Error::Conflict),
+        (EXPIRED, Error::Incompatible),
+        (FUTURE, Error::Incompatible),
+    ] {
+        assert_eq!(verify::verify(sample, TEST_KEY, APP).unwrap_err(), reason);
+    }
+    assert!(verify::verify(&vec![0; verify::LIMIT + 1], TEST_KEY, APP).is_err());
+}
+
+#[test]
+fn manifest_signature_and_payload_are_bound_together() {
+    let other: serde_json::Value = serde_json::from_slice(THIRD).unwrap();
+    for field in ["manifest", "signature", "data"] {
+        let mut sample: serde_json::Value = serde_json::from_slice(SECOND).unwrap();
+        sample[field] = other[field].clone();
+        let raw = serde_json::to_vec(&sample).unwrap();
+        assert!(verify::verify(&raw, TEST_KEY, APP).is_err());
+    }
+}
+
+#[test]
+fn signed_check_waits_for_explicit_install_and_survives_offline_restart() {
+    with_repo(|repo| {
+        let before = repo.startup();
+        let (tx, rx) = mpsc::channel();
+        let mut controller = Controller {
+            pending: Some(rx),
+            ..Default::default()
+        };
+        assert_eq!(controller.view().2, None);
+        tx.send(check(SECOND.to_vec(), repo, &before)).unwrap();
+        assert_eq!(controller.poll(), Some(false));
+        assert_eq!(controller.view().2, Some(true));
+        assert_eq!(fs::read_dir(&repo.dir).unwrap().count(), 0);
+        let pending = controller.candidate.unwrap();
+        let second = repo.install(&pending.bytes, &before).unwrap();
+        assert_eq!(repo.startup().revision, 2);
+        assert!(repo.check(SECOND, &second).unwrap().is_none());
+        assert_eq!(repo.install(CHANGED, &second).unwrap_err(), Error::Conflict);
+        let third = repo.install(THIRD, &second).unwrap();
+        assert_eq!(repo.startup().revision, 3);
+        assert_eq!(second.rules.count(), 1);
+        assert_eq!(third.rules.count(), 2);
+        assert_eq!(repo.install(SECOND, &third).unwrap_err(), Error::Older);
+        assert_eq!(repo.install(CONFLICT, &third).unwrap_err(), Error::Conflict);
+        assert_eq!(repo.startup().revision, 3);
+    });
+}
+
+#[test]
+fn broken_package_recovers_previous_or_builtin_and_retains_high_water_mark() {
+    with_repo(|repo| {
+        let second = repo.install(SECOND, &repo.startup()).unwrap();
+        repo.install(THIRD, &second).unwrap();
+        let corrupt = |bytes| {
+            fs::write(
+                repo.dir
+                    .join(format!("{}.json", verify::hash(bytes).unwrap())),
+                b"broken",
+            )
+            .unwrap()
+        };
+        corrupt(THIRD);
+        let fallback = repo.startup();
+        assert!(fallback.fallback);
+        assert_eq!(fallback.revision, 2);
+        assert_eq!(repo.install(SECOND, &fallback).unwrap_err(), Error::Older);
+        // The identical, signed latest artifact can repair damage.
+        repo.install(THIRD, &fallback).unwrap();
+        assert_eq!(repo.startup().revision, 3);
+        corrupt(THIRD);
+        corrupt(SECOND);
+        let builtin = repo.startup();
+        assert!(builtin.fallback);
+        assert_eq!(builtin.revision, BASE);
+        assert_eq!(repo.install(SECOND, &builtin).unwrap_err(), Error::Older);
+        fs::write(repo.dir.join("active.json"), b"invalid").unwrap();
+        assert_eq!(repo.startup().revision, BASE);
+        assert_eq!(repo.install(THIRD, &builtin).unwrap_err(), Error::Disk);
+    });
+}
+
+#[test]
+fn failed_commit_or_interrupted_staging_keeps_previous_pointer() {
+    use std::os::windows::fs::OpenOptionsExt;
+    with_repo(|repo| {
+        let live = repo.install(SECOND, &repo.startup()).unwrap();
+        let concurrent = fs::OpenOptions::new()
+            .write(true)
+            .share_mode(0)
+            .open(repo.dir.join("install.lock"))
+            .unwrap();
+        assert_eq!(repo.install(THIRD, &live).unwrap_err(), Error::Disk);
+        drop(concurrent);
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(repo.dir.join("active.json"))
+            .unwrap();
+        assert_eq!(repo.install(THIRD, &live).unwrap_err(), Error::Disk);
+        drop(lock);
+        assert_eq!(repo.startup().revision, 2);
+        repo.install(THIRD, &live).unwrap();
+        assert_eq!(repo.startup().revision, 3);
+    });
+}

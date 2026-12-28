@@ -2682,6 +2682,10 @@ pub fn run(
             }
             if msg == 0x0113 && wp == STORE_TIMER {
                 if !session_ending_min.get() {
+                    if let Some(installed) = canvas_min.with_ui_mut(|ui| ui.device_pack.poll()) {
+                        if installed { signal_min.request_refresh(); }
+                        canvas_min.invalidate();
+                    }
                     // 按需低频检查未关闭反馈的新开发者回复：启动后 30 秒首查，此后每 45 分钟查一次；
                     // 本地无未关闭反馈时 poll_unread_replies 直接零流量返回。
                     let now = std::time::Instant::now();

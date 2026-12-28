@@ -712,6 +712,10 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
         }
 
         Act::OpenRepo => open_url(env, "https://github.com/youmikk/X-Battery"),
+        Act::DevicePack(install) => {
+            env.canvas.with_ui_mut(|ui| ui.device_pack.start(install));
+            env.canvas.repaint_now();
+        }
         Act::CheckUpdate => {
             env.store.controller.check();
             env.canvas.repaint_now();
