@@ -23,7 +23,9 @@
 
 ## 第三阶段 · 设备数据库与扩展
 
-- [x] 将雷柏两组被动电量协议、8 条型号记录迁入[内置模板](protocols/rapoo-passive.json)，从同一份数据生成[兼容表](docs/rapoo-passive.md)，提供[免编译本地试配](CONTRIBUTING.md#免编译试配)。旧接口匹配和解析已做离线回归，实机待验证。
+- [x] 将雷柏两组被动电量协议、8 条型号记录迁入[内置模板](protocols/passive.json)，从同一份数据生成[兼容表](docs/passive.md)，提供[免编译本地试配](CONTRIBUTING.md#免编译试配)。旧接口匹配和解析已做离线回归，实机待验证。
+- [x] 第四批迁入 LEOBOG GM5 SE 和杜伽 K330W。支持多厂商型号数据与旧版雷柏包，按 VID/PID 查重。兼容表共 10 个型号、12 个接口。仅迁移现有被动读取，未新增写入功能。
+- [ ] 用两台对应实机复核识别、读数、休眠唤醒与重连。发布多厂商包前限定最低客户端版本或分离渠道。
 - [x] 评估[独立设备包、ROG 调度与耳机控制](docs/phase3.md)。明确独立更新和写入的边界。
 - [x] 普通程序支持[独立更新设备包](docs/phase3.md#独立更新设备包)，包含手动检查和安装、签名、版本与冲突检查、离线读取、原子切换及回退。首批只允许追加雷柏被动电量条目，外部数据不能授予硬件写权限。
 - [x] [GitHub Packages 设备库](https://github.com/youmikk/X-Battery/pkgs/container/x-battery-device-pack)的 `r1` 基线已由 `v2` 工作流签名发布。适配工具已匿名下载并验证 `stable-v1`，基线不含新增型号。

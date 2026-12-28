@@ -2,8 +2,8 @@
 use super::*;
 use serde::Deserialize;
 
-const SOURCE: &str = include_str!("../../../protocols/rapoo-passive.json");
-const VID: u16 = 0x24ae;
+const SOURCE: &str = include_str!("../../../protocols/passive.json");
+const RAPOO: u16 = 0x24ae;
 const LIMIT: usize = 16 * 1024;
 
 #[derive(Deserialize)]
@@ -11,7 +11,7 @@ const LIMIT: usize = 16 * 1024;
 struct Pack<'a> {
     schema: u16,
     revision: u32,
-    vid: &'a str,
+    vid: Option<&'a str>,
     #[serde(borrow)]
     devices: Vec<Model<'a>>,
 }
@@ -19,6 +19,7 @@ struct Pack<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Model<'a> {
+    vid: Option<&'a str>,
     name: &'a str,
     pid: &'a str,
     protocol: Protocol,
@@ -31,19 +32,81 @@ struct Model<'a> {
 enum Protocol {
     Vt9,
     V700,
+    Gm5se,
+    K330w,
+}
+
+// Only compiled-in decoders can grant access to a passive input collection.
+// Neither the pack nor the trial file chooses the page, MI or device family.
+struct Profile {
+    vid: u16,
+    page: u16,
+    usages: &'static [&'static str],
+    mi: Option<u8>,
+    lengths: std::ops::RangeInclusive<u16>,
+    family: DeviceFamily,
+    kind: ProtoKind,
+    decode: fn(&[u8]) -> Option<Parsed>,
 }
 
 impl Protocol {
-    fn kind(self) -> (ProtoKind, DeviceFamily) {
+    fn profile(self) -> Profile {
         match self {
-            Self::Vt9 => (ProtoKind::RapooVt9Passive, DeviceFamily::Mouse),
-            Self::V700 => (ProtoKind::RapooV700Passive, DeviceFamily::Keyboard),
+            Self::Vt9 => Profile {
+                vid: RAPOO,
+                page: 0xff00,
+                usages: &["0002", "000E"],
+                mi: None,
+                lengths: 7..=4096,
+                family: DeviceFamily::Mouse,
+                kind: ProtoKind::RapooVt9Passive,
+                decode: parse_rapoo_vt9_passive,
+            },
+            Self::V700 => Profile {
+                vid: RAPOO,
+                page: 0xff00,
+                usages: &["0002", "000E"],
+                mi: None,
+                lengths: 9..=4096,
+                family: DeviceFamily::Keyboard,
+                kind: ProtoKind::RapooV700Passive,
+                decode: parse_rapoo_v700_passive,
+            },
+            Self::Gm5se => Profile {
+                vid: 0x248a,
+                page: 0xff05,
+                usages: &["0001"],
+                mi: Some(2),
+                lengths: 9..=9,
+                family: DeviceFamily::Mouse,
+                kind: ProtoKind::LeobogGm5Se,
+                decode: parse_leobog_gm5_se,
+            },
+            Self::K330w => Profile {
+                vid: 0x2f68,
+                page: 0xffc2,
+                usages: &["0002"],
+                mi: None,
+                lengths: 65..=65,
+                family: DeviceFamily::Keyboard,
+                kind: ProtoKind::DurgodK330w,
+                decode: parse_durgod_k330w,
+            },
         }
     }
-    fn min_len(self) -> u16 {
-        match self {
-            Self::Vt9 => 7,
-            Self::V700 => 9,
+}
+
+impl Profile {
+    fn entry<'a>(&self, name: &'a str, pid: u16, usage: u16) -> ProtoEntry<'a> {
+        ProtoEntry {
+            name,
+            vid: self.vid,
+            pid,
+            usage_page: self.page,
+            usage,
+            mi: self.mi,
+            family: self.family,
+            proto: self.kind,
         }
     }
 }
@@ -61,9 +124,13 @@ fn parse(source: &str) -> Result<Pack<'_>, String> {
     }
     let pack: Pack =
         serde_json::from_str(source.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
-    if pack.schema != 1
-        || pack.revision == 0
-        || hex(pack.vid)? != VID
+    // The signed r1 baseline and legacy trial files have one top-level VID.
+    match (pack.schema, pack.vid) {
+        (1, Some(vid)) if hex(vid)? == RAPOO => (),
+        (2, None) if !pack.devices.is_empty() => (),
+        _ => return Err("模板版本与厂商字段不匹配".into()),
+    }
+    if pack.revision == 0
         || pack.devices.len() > 64
         || (pack.devices.is_empty() && pack.revision != 1)
     {
@@ -71,22 +138,28 @@ fn parse(source: &str) -> Result<Pack<'_>, String> {
     }
     let mut seen = std::collections::HashSet::new();
     for row in &pack.devices {
+        let profile = row.protocol.profile();
+        let vid = match (pack.vid, row.vid) {
+            (Some(v), None) | (None, Some(v)) => hex(v)?,
+            _ => return Err("每个型号必须指定唯一厂商".into()),
+        };
+        if vid != profile.vid {
+            return Err("协议不适用于此厂商".into());
+        }
         let pid = hex(row.pid)?;
         if pid == 0
             || pid == 0xffff
-            || !seen.insert(pid)
+            || !seen.insert((vid, pid))
             || row.name.trim().is_empty()
             || row.name.len() > 96
             || row.name.chars().any(|c| c.is_control() || c == '|')
         {
-            return Err("无效的型号或重复 PID".into());
+            return Err("无效的型号或重复 VID/PID".into());
         }
         if !(1..=2).contains(&row.usages.len())
-            || !row.usages.iter().all(|u| matches!(*u, "0002" | "000E"))
+            || !row.usages.iter().all(|u| profile.usages.contains(u))
             || (row.usages.len() == 2 && row.usages[0] == row.usages[1])
-            || row
-                .input_len
-                .is_some_and(|n| !(row.protocol.min_len()..=4096).contains(&n))
+            || row.input_len.is_some_and(|n| !profile.lengths.contains(&n))
         {
             return Err("不支持的 Usage 或 Input 长度".into());
         }
@@ -104,19 +177,10 @@ fn compile(source: &'static str) -> Result<Vec<ProtoEntry<'static>>, String> {
         if row.input_len.is_some() {
             return Err("内置条目由协议限定长度".into());
         }
-        let (proto, family) = row.protocol.kind();
+        let profile = row.protocol.profile();
         let pid = hex(row.pid)?;
         for usage in row.usages {
-            entries.push(ProtoEntry {
-                name: row.name,
-                vid: VID,
-                pid,
-                usage_page: 0xff00,
-                usage: hex(usage)?,
-                mi: None,
-                family,
-                proto,
-            });
+            entries.push(profile.entry(row.name, pid, hex(usage)?));
         }
     }
     Ok(entries)
@@ -124,22 +188,29 @@ fn compile(source: &'static str) -> Result<Vec<ProtoEntry<'static>>, String> {
 
 pub(super) fn entries(vid: u16) -> &'static [ProtoEntry<'static>] {
     static CACHE: OnceLock<Vec<ProtoEntry>> = OnceLock::new();
-    if vid != VID {
+    if !matches!(vid, RAPOO | 0x248a | 0x2f68) {
         return &[];
     }
     CACHE.get_or_init(|| compile(SOURCE).unwrap_or_default())
 }
 
-fn reserved(pid: u16) -> bool {
+fn reserved(vid: u16, pid: u16) -> bool {
     TABLE
         .iter()
-        .chain(entries(VID))
-        .any(|e| e.vid == VID && e.pid == pid)
-        || crate::backends::rapoo::model(pid).is_some()
-        || matches!(
-            pid,
-            0x1851 | 0x185a | 0x1244 | 0x1205 | 0x187b | 0x1872 | 0x1870 | 0x407b
-        )
+        .chain(entries(vid))
+        .any(|e| e.vid == vid && e.pid == pid)
+        || match vid {
+            RAPOO => {
+                crate::backends::rapoo::model(pid).is_some()
+                    || matches!(
+                        pid,
+                        0x1851 | 0x185a | 0x1244 | 0x1205 | 0x187b | 0x1872 | 0x1870 | 0x407b
+                    )
+            }
+            0x248a => pid == 0x5b2f, // INPHIC IN9, dedicated backend
+            0x2f68 => false,
+            _ => true,
+        }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -167,8 +238,8 @@ impl Rules {
         let mut out = Vec::new();
         for row in pack.devices {
             let pid = hex(row.pid)?;
-            if reserved(pid) {
-                return Err("PID 已有内置适配，禁止覆盖".into());
+            if reserved(row.protocol.profile().vid, pid) {
+                return Err("VID/PID 已有内置适配，禁止覆盖".into());
             }
             let [usage] = row.usages.as_slice() else {
                 return Err("必须指定唯一 Usage".into());
@@ -193,27 +264,16 @@ impl Rules {
     }
 
     fn find(&self, i: &HidInterface) -> Option<&Rule> {
-        if i.vendor_id != VID || i.usage_page != 0xff00 {
-            return None;
-        }
-        self.0
-            .iter()
-            .find(|r| (r.pid, r.usage, r.len) == (i.product_id, i.usage, i.input_len))
+        self.0.iter().find(|r| r.matches(i))
     }
 
     pub(super) fn lookup(&self, i: &HidInterface) -> Option<ProtoEntry<'_>> {
         let rule = self.find(i)?;
-        let (proto, family) = rule.protocol.kind();
-        Some(ProtoEntry {
-            name: &rule.name,
-            vid: VID,
-            pid: rule.pid,
-            usage_page: 0xff00,
-            usage: rule.usage,
-            mi: None,
-            family,
-            proto,
-        })
+        Some(
+            rule.protocol
+                .profile()
+                .entry(&rule.name, rule.pid, rule.usage),
+        )
     }
 
     pub(super) fn listen(&self, i: &HidInterface) -> Result<Parsed, String> {
@@ -223,14 +283,24 @@ impl Rules {
 }
 
 impl Rule {
+    fn matches(&self, i: &HidInterface) -> bool {
+        let profile = self.protocol.profile();
+        (
+            i.vendor_id,
+            i.product_id,
+            i.usage_page,
+            i.usage,
+            i.input_len,
+        ) == (profile.vid, self.pid, profile.page, self.usage, self.len)
+            && profile.mi.is_none_or(|mi| path_has_mi(&i.path, mi))
+            && capacities_match(profile.kind, i)
+    }
+
     fn decode(&self, frame: &[u8]) -> Option<Parsed> {
         if frame.len() != usize::from(self.len) {
             return None;
         }
-        match self.protocol {
-            Protocol::Vt9 => parse_rapoo_vt9_passive(frame),
-            Protocol::V700 => parse_rapoo_v700_passive(frame),
-        }
+        (self.protocol.profile().decode)(frame)
     }
 }
 

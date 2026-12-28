@@ -2363,8 +2363,6 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "Royal Kludge MG6 Pro", vid: 0x2e3c, pid: 0x00e5, usage_page: 0xfff2, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RkMg6Mouse },
     ProtoEntry { name: "Royal Kludge MG6 Pro", vid: 0x2e3c, pid: 0x00a6, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RkMg6Mouse },
     ProtoEntry { name: "Royal Kludge MG6 Pro", vid: 0x2e3c, pid: 0x00e6, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RkMg6Mouse },
-    // ── LEOBOG GM5 SE 鼠标（248A:5B4A，零写入被动监听）──
-    ProtoEntry { name: "LEOBOG GM5 SE", vid: 0x248a, pid: 0x5b4a, usage_page: 0xff05, usage: 0x0001, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::LeobogGm5Se },
     // ── CHERRY XTRFY M50 Wireless 鼠标（046A:01D3）──
     ProtoEntry { name: "CHERRY XTRFY M50 Wireless", vid: 0x046a, pid: 0x01d3, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CherryM50 },
     // ── ASUS ROG 无线键盘（避开 src/devices.rs 与 rog_keyboard 独占型号，仅收录其余 6 款）──
@@ -2452,7 +2450,6 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "Inphic 2.4G Mouse", vid: 0x32c2, pid: 0x0064, usage_page: 0xffb5, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RaigorB5 },
     ProtoEntry { name: "2.4G 无线鼠标（32C2）", vid: 0x32c2, pid: 0x0066, usage_page: 0xffb5, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RaigorB5 },
     ProtoEntry { name: "2.4G 无线鼠标（HS6219）", vid: 0x32c2, pid: 0x0027, usage_page: 0xff0f, usage: 0x0001, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::Hs6219 },
-    ProtoEntry { name: "DURGOD K330W", vid: 0x2f68, pid: 0x8041, usage_page: 0xffc2, usage: 0x0002, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::DurgodK330w },
     ProtoEntry { name: "VGN N75 V2", vid: 0x391d, pid: 0x2003, usage_page: 0xff02, usage: 0x0002, mi: Some(1), family: DeviceFamily::Keyboard, proto: ProtoKind::Bytech916Feature { has_charging: true } },
     ProtoEntry { name: "银雕 YD-Y95", vid: 0x258a, pid: 0x019d, usage_page: 0xff02, usage: 0x0002, mi: Some(1), family: DeviceFamily::Keyboard, proto: ProtoKind::Bytech916Feature { has_charging: false } },
     ProtoEntry { name: "MCHOSE G98 Pro", vid: 0x258a, pid: 0x01b9, usage_page: 0xff02, usage: 0x0001, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::Bytech916Feature { has_charging: true } },
@@ -2723,7 +2720,7 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "SteelSeries Rival 650 Wireless", vid: 0x1038, pid: 0x1726, usage_page: 0xffc0, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::SteelSeriesRivalMouse { cmd: 0xaa } },
     ProtoEntry { name: "SteelSeries Rival 650 Wireless", vid: 0x1038, pid: 0x172b, usage_page: 0xffc0, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::SteelSeriesRivalMouse { cmd: 0xaa } },
     ProtoEntry { name: "SteelSeries Sensei Pro / Rival Pro", vid: 0x1038, pid: 0x1880, usage_page: 0xffc0, usage: 0x0001, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::SteelSeriesRivalMouse { cmd: 0x92 } },
-    // VT9 主动 Feature 接口。被动 Input 表项见 protocols/rapoo-passive.json。
+    // VT9 主动 Feature 接口。被动 Input 表项见 protocols/passive.json。
     ProtoEntry { name: "Rapoo VT9 PRO Dual 8K", vid: 0x24ae, pid: 0x1221, usage_page: 0xff0b, usage: 0x0104, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Feature2A },
     // 联想拯救者 Legion M7 / M5 / M5 Pro（依据官方 Legion Edge DLL 520B Feature 0x09 协议）
     ProtoEntry { name: "Lenovo Legion M7", vid: 0x17ef, pid: 0x6166, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LenovoLegion520 { wireless: true } },

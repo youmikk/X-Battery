@@ -33,6 +33,39 @@ fn with_repo(f: impl FnOnce(&Repository)) {
 }
 
 #[test]
+fn signed_multi_vendor_update_survives_restart_and_falls_back_to_legacy() {
+    // Both synthetic revisions share one disposable test key.
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../protocols/fixtures/mixed.json")).unwrap();
+    let legacy = serde_json::to_vec(&fixture["r2"]).unwrap();
+    let mixed = serde_json::to_vec(&fixture["r3"]).unwrap();
+    assert_eq!(
+        verify::verify(&mixed, verify::PUBLIC, APP).unwrap_err(),
+        Error::Signature
+    );
+    with_repo(|temp| {
+        let repo = Repository {
+            dir: temp.dir.clone(),
+            key: fixture["public"].as_str().unwrap(),
+            app: APP,
+        };
+        let old = repo.install(&legacy, &repo.startup()).unwrap();
+        assert_eq!(old.rules.count(), 1);
+        repo.install(&mixed, &old).unwrap();
+        let live = repo.startup();
+        assert_eq!((live.revision, live.rules.count()), (3, 3));
+        assert!(live.rules.extends(&old.rules));
+        let file = repo
+            .dir
+            .join(format!("{}.json", verify::hash(&mixed).unwrap()));
+        fs::write(file, b"broken").unwrap();
+        let fallback = repo.startup();
+        assert!(fallback.fallback);
+        assert_eq!((fallback.revision, fallback.rules.count()), (2, 1));
+    });
+}
+
+#[test]
 fn signed_baseline_never_installs_or_replaces_newer_data() {
     with_repo(|repo| {
         let live = repo.startup();

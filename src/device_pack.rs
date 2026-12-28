@@ -233,7 +233,7 @@ impl Controller {
             Some(Ok(false)) => text("已是最新版本", "Up to date"),
             Some(Err(e)) => e.label(),
             None if cat.fallback => text("本地包异常或不兼容", "Pack unavailable or incompatible"),
-            None => text("雷柏只读电量适配", "Rapoo battery support"),
+            None => text("只读电量适配", "Read-only battery support"),
         };
         (
             format!("{current} · {note}"),

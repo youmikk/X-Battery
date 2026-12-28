@@ -1,0 +1,7 @@
+{
+  "schema": 2,
+  "revision": 1,
+  "devices": [
+    {"vid":"248A","name":"Example only","pid":"F001","protocol":"gm5se","usages":["0001"],"input_len":9}
+  ]
+}

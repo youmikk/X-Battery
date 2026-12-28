@@ -2,7 +2,7 @@
 
 [English](COMPATIBILITY.en.md)
 
-[雷柏被动电量模板](rapoo-passive.md)列出首批从内置型号数据生成的接口和协议范围。[本地试配指南](../CONTRIBUTING.md#免编译试配)适用于尚未登记的新 PID。
+[被动电量模板](passive.md)列出雷柏、LEOBOG 和杜伽已登记的被动接口与协议范围。[本地试配指南](../CONTRIBUTING.md#免编译试配)适用于同协议下尚未登记的新型号。
 
 ## 待实机验证的接收器
 

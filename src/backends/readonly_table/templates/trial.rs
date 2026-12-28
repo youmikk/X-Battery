@@ -3,21 +3,31 @@ use super::*;
 pub(crate) fn table() -> Result<String, String> {
     use std::fmt::Write;
     let pack = parse(SOURCE)?;
-    let mut out = format!("# 雷柏被动电量模板 · 修订 {}\n\n由 `x-battery-adapt.exe template-table` 生成。仅表示已登记，不代表逐型号实测。\n\n| 型号 | VID:PID | FF00 Usage | 协议 | Input 字节 |\n| --- | --- | --- | --- | --- |\n",pack.revision);
+    let mut out = format!("# 被动电量模板 · 修订 {}\n\n由 `x-battery-adapt.exe template-table` 生成。仅表示已登记，不代表逐型号实测。MI 为任意时仍须匹配其余条件。\n\n| 型号 | VID:PID | Usage Page | Usage | MI | 协议 | Input 字节 |\n| --- | --- | --- | --- | --- | --- | --- |\n",pack.revision);
     for row in pack.devices {
+        let p = row.protocol.profile();
         let protocol = match row.protocol {
             Protocol::Vt9 => "vt9",
             Protocol::V700 => "v700",
+            Protocol::Gm5se => "gm5se",
+            Protocol::K330w => "k330w",
+        };
+        let mi =
+            p.mi.map_or_else(|| "任意".to_string(), |n| format!("{n:02X}"));
+        let (min, max) = p.lengths.into_inner();
+        let length = if min == max {
+            min.to_string()
+        } else {
+            format!("{min}–{max}")
         };
         writeln!(
             out,
-            "| {} | {}:{} | {} | {} | {}–4096 |",
+            "| {} | {:04X}:{} | {:04X} | {} | {mi} | {protocol} | {length} |",
             row.name,
-            pack.vid,
+            p.vid,
             row.pid,
-            row.usages.join(" / "),
-            protocol,
-            row.protocol.min_len()
+            p.page,
+            row.usages.join(" / ")
         )
         .unwrap();
     }
@@ -39,15 +49,7 @@ impl Rule {
     }
 
     fn select<'a>(&self, all: &'a [HidInterface]) -> Result<&'a HidInterface, String> {
-        let mut matches = all.iter().filter(|i| {
-            (
-                i.vendor_id,
-                i.product_id,
-                i.usage_page,
-                i.usage,
-                i.input_len,
-            ) == (VID, self.pid, 0xff00, self.usage, self.len)
-        });
+        let mut matches = all.iter().filter(|i| self.matches(i));
         let one = matches.next().ok_or("未找到匹配接口")?;
         if matches.next().is_some() {
             return Err("存在多个匹配接口，请仅保留目标设备".into());
@@ -87,10 +89,14 @@ pub(crate) fn run(path: &str, mode: TrialMode) -> Result<String, String> {
     let trial = Trial::new(&data)?;
     let parsed = match mode {
         TrialMode::Check => {
+            let profile = trial.protocol.profile();
+            let mi = profile
+                .mi
+                .map_or_else(String::new, |m| format!(" MI_{m:02X}"));
             return Ok(format!(
-                "模板有效 24AE:{:04X} FF00:{:04X} Input {}，未访问设备",
-                trial.pid, trial.usage, trial.len
-            ))
+                "模板有效 {:04X}:{:04X} {:04X}:{:04X}{mi} Input {}，未访问设备",
+                profile.vid, trial.pid, profile.page, trial.usage, trial.len
+            ));
         }
         TrialMode::Replay(raw) => trial.replay(&raw)?,
         TrialMode::Listen => {
@@ -112,14 +118,179 @@ mod tests {
     use super::*;
     use crate::backends::readonly_table::tests::iface;
     const SAMPLE: &str = include_str!("../../../../protocols/example-trial.json");
+    const GM5: &str = include_str!("../../../../protocols/example-gm5-trial.json");
+    const MULTI: &str = r#"{"schema":2,"revision":2,"devices":[
+        {"vid":"24AE","name":"Example only","pid":"F001","protocol":"vt9","usages":["0002"],"input_len":7},
+        {"vid":"248A","name":"Mouse","pid":"F001","protocol":"gm5se","usages":["0001"],"input_len":9},
+        {"vid":"2F68","name":"Keyboard","pid":"F001","protocol":"k330w","usages":["0002"],"input_len":65}
+    ]}"#;
+
+    #[test]
+    fn mixed_pack_extends_legacy_and_separates_same_pid_across_vendors() {
+        let old = Rules::load(SAMPLE, 1).unwrap();
+        let mixed = Rules::load(MULTI, 2).unwrap();
+        assert!(mixed.extends(&old));
+        assert!(!old.extends(&mixed));
+        assert!(Trial::new(MULTI).is_err());
+        let api = HidApi::load().unwrap();
+        for (vid, page, usage, len, name) in [
+            (0x24ae, 0xff00, 2, 7, "Example only"),
+            (0x248a, 0xff05, 1, 9, "Mouse"),
+            (0x2f68, 0xffc2, 2, 65, "Keyboard"),
+        ] {
+            let i = iface(vid, 0xf001, page, usage, 2, (len, 0, 0));
+            let e = mixed.lookup(&i).unwrap();
+            let t = target(&i, &e);
+            assert_eq!(t.name, name);
+            assert!(ReadonlyTable.set_dpi(&api, &t, 800).is_err());
+            assert!(ReadonlyTable.set_polling_rate(&api, &t, 1000).is_err());
+            let mut wrong = i.clone();
+            wrong.input_len += 1;
+            assert!(mixed.lookup(&wrong).is_none());
+            wrong = i.clone();
+            wrong.usage_page += 1;
+            assert!(mixed.lookup(&wrong).is_none());
+        }
+        assert!(Rules::load(
+            &MULTI.replace("F001\",\"protocol\":\"k330w", "8041\",\"protocol\":\"k330w"),
+            2
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn fixed_profiles_reject_overrides_and_foreign_interfaces() {
+        for (from, to) in [
+            ("248A", "2F68"),
+            ("248A", "24AE"),
+            ("0001", "0002"),
+            ("gm5se", "vt9"),
+            ("F001", "5B4A"),
+            ("F001", "5B2F"),
+            ("F001", "5B2E"),
+            ("F001", "FF4C"),
+            (":9", ":8"),
+            (":9", ":10"),
+            ("\"vid\"", "\"mi\":1,\"vid\""),
+            ("\"vid\"", "\"usage_page\":\"FF00\",\"vid\""),
+            ("\"vid\"", "\"output\":[0],\"vid\""),
+            ("\"vid\":\"248A\",", ""),
+            ("\"schema\": 2", "\"schema\": 1"),
+            ("\"schema\": 2", "\"schema\": 2,\"vid\":\"24AE\""),
+        ] {
+            assert!(Trial::new(&GM5.replace(from, to)).is_err(), "{to}");
+        }
+        let trial = Trial::new(GM5).unwrap();
+        let rules = Rules::load(GM5, 1).unwrap();
+        let i = iface(0x248a, 0xf001, 0xff05, 1, 2, (9, 0, 0));
+        let mut wrong = i.clone();
+        wrong.path.clear();
+        let mut all = vec![wrong, iface(0x248a, 0xf001, 0xff05, 1, 1, (9, 0, 0))];
+        assert!(trial.select(&all).is_err());
+        assert!(all.iter().all(|i| rules.lookup(i).is_none()));
+        all.push(i.clone());
+        assert_eq!(trial.select(&all).unwrap().path, i.path);
+        assert_eq!(rules.lookup(&i).unwrap().mi, Some(2));
+        all.push(i);
+        assert!(trial.select(&all).is_err());
+    }
+
+    #[test]
+    fn fixed_frame_decoders_keep_offline_and_percentage_semantics() {
+        let mouse = Trial::new(GM5).unwrap();
+        assert_eq!(
+            mouse.replay("09 43 00 00 00 00 00 00 00").unwrap(),
+            exact_battery(67, None, None)
+        );
+        assert_eq!(
+            mouse.replay("09 00 00 00 00 00 00 00 00").unwrap(),
+            Parsed::Offline
+        );
+        for frame in [
+            "09 41",
+            "09 65 00 00 00 00 00 00 00",
+            "08 41 00 00 00 00 00 00 00",
+        ] {
+            assert!(mouse.replay(frame).is_err());
+        }
+        let rules = Rules::load(MULTI, 2).unwrap();
+        let key = rules
+            .find(&iface(0x2f68, 0xf001, 0xffc2, 2, 1, (65, 0, 0)))
+            .unwrap();
+        let mut frame = [0u8; 65];
+        frame[..10].copy_from_slice(&[0, 0x83, 7, 0xe3, 0x10, 0xc1, 1, 0, 1, 100]);
+        assert_eq!(key.decode(&frame), Some(exact_battery(100, None, None)));
+        assert!(key.decode(&frame[1..]).is_none());
+        for (idx, value) in [(0, 1), (1, 0x82), (4, 1), (9, 0), (9, 101)] {
+            let mut bad = frame;
+            bad[idx] = value;
+            assert!(key.decode(&bad).is_none());
+        }
+    }
+
+    #[test]
+    fn fixed_passive_models_keep_original_interface_and_identity() {
+        for (vid, pid, page, usage, len, mi, name, proto, family) in [
+            (
+                0x248a,
+                0x5b4a,
+                0xff05,
+                1,
+                9,
+                Some(2),
+                "LEOBOG GM5 SE",
+                ProtoKind::LeobogGm5Se,
+                DeviceFamily::Mouse,
+            ),
+            (
+                0x2f68,
+                0x8041,
+                0xffc2,
+                2,
+                65,
+                None,
+                "DURGOD K330W",
+                ProtoKind::DurgodK330w,
+                DeviceFamily::Keyboard,
+            ),
+        ] {
+            for actual in [None, Some(1), Some(2), Some(3)] {
+                for n in [len - 1, len, len + 1] {
+                    let mut i = iface(vid, pid, page, usage, actual.unwrap_or_default(), (n, 0, 0));
+                    if actual.is_none() {
+                        i.path.clear();
+                    }
+                    let hit = match_entry(&i);
+                    assert_eq!(hit.is_some(), n == len && (mi.is_none() || mi == actual));
+                    if let Some(e) = hit {
+                        assert_eq!((e.proto, e.family, e.mi), (proto, family, mi));
+                        let t = target(&i, e);
+                        assert_eq!(t.name, name);
+                        assert_eq!(t.backend, BackendId::ReadonlyTable);
+                        assert_eq!(t.address, 0);
+                        i.product = "Specific model".into();
+                        assert_eq!(target(&i, e).name, "Specific model");
+                    }
+                }
+            }
+            for wrong in [
+                iface(vid, pid, page, usage + 1, 2, (len, 0, 0)),
+                iface(vid, pid, page + 1, usage, 2, (len, 0, 0)),
+                iface(vid, pid + 1, page, usage, 2, (len, 0, 0)),
+                iface(vid + 1, pid, page, usage, 2, (len, 0, 0)),
+            ] {
+                assert!(match_entry(&wrong).is_none());
+            }
+        }
+    }
 
     #[test]
     fn compatibility_doc_is_generated_from_the_builtin_pack() {
         assert_eq!(
             table().unwrap(),
-            include_str!("../../../../docs/rapoo-passive.md").replace("\r\n", "\n")
+            include_str!("../../../../docs/passive.md").replace("\r\n", "\n")
         );
-        assert_eq!(compile(SOURCE).unwrap().len(), 10);
+        assert_eq!(compile(SOURCE).unwrap().len(), 12);
     }
 
     #[test]
@@ -146,7 +317,7 @@ mod tests {
         ] {
             for usage in [0, 2, 3, 14] {
                 for len in [min - 1, min, 32, 4096, 4097] {
-                    let i = iface(VID, pid, 0xff00, usage, 1, (len, 0, 0));
+                    let i = iface(RAPOO, pid, 0xff00, usage, 1, (len, 0, 0));
                     let entry = match_entry(&i);
                     assert_eq!(
                         entry.is_some(),
@@ -163,11 +334,13 @@ mod tests {
                             }
                         );
                     }
-                    assert!(match_entry(&iface(VID, pid, 0xff01, usage, 1, (len, 0, 0))).is_none());
+                    assert!(
+                        match_entry(&iface(RAPOO, pid, 0xff01, usage, 1, (len, 0, 0))).is_none()
+                    );
                 }
             }
         }
-        let feature = iface(VID, 0x1221, 0xff0b, 0x104, 1, (0, 0, 10));
+        let feature = iface(RAPOO, 0x1221, 0xff0b, 0x104, 1, (0, 0, 10));
         assert_eq!(
             match_entry(&feature).unwrap().proto,
             ProtoKind::RapooVt9Feature2A
@@ -206,7 +379,7 @@ mod tests {
     #[test]
     fn external_rules_use_the_exact_input_interface_and_keep_passive_decoders() {
         let rules = Rules::load(SAMPLE, 1).unwrap();
-        let i = iface(VID, 0xf001, 0xff00, 2, 1, (7, 0, 0));
+        let i = iface(RAPOO, 0xf001, 0xff00, 2, 1, (7, 0, 0));
         let hit = rules.lookup(&i).unwrap();
         assert_eq!(hit.proto, ProtoKind::RapooVt9Passive);
         assert_eq!(target(&i, &hit).name, "Example only");
@@ -218,9 +391,9 @@ mod tests {
             Some(exact_battery(47, None, None))
         );
         for wrong in [
-            iface(VID, 0xf001, 0xff00, 14, 1, (7, 0, 0)),
-            iface(VID, 0xf001, 0xff00, 2, 1, (8, 0, 0)),
-            iface(VID, 0xf001, 1, 2, 1, (7, 0, 0)),
+            iface(RAPOO, 0xf001, 0xff00, 14, 1, (7, 0, 0)),
+            iface(RAPOO, 0xf001, 0xff00, 2, 1, (8, 0, 0)),
+            iface(RAPOO, 0xf001, 1, 2, 1, (7, 0, 0)),
             iface(1, 0xf001, 0xff00, 2, 1, (7, 0, 0)),
         ] {
             assert!(rules.lookup(&wrong).is_none());
@@ -231,14 +404,14 @@ mod tests {
     #[test]
     fn listen_requires_one_exact_collection() {
         let trial = Trial::new(SAMPLE).unwrap();
-        let i = iface(VID, 0xf001, 0xff00, 2, 1, (7, 0, 0));
+        let i = iface(RAPOO, 0xf001, 0xff00, 2, 1, (7, 0, 0));
         assert!(trial.select(&[]).is_err());
         assert!(trial.select(&[i.clone(), i.clone()]).is_err());
         let mut all = vec![
-            iface(VID, 0xf001, 0xff00, 2, 1, (32, 0, 0)),
-            iface(VID, 0xf001, 0xff00, 14, 1, (7, 0, 0)),
-            iface(VID, 0xf001, 1, 2, 1, (7, 0, 0)),
-            iface(VID, 0xf002, 0xff00, 2, 1, (7, 0, 0)),
+            iface(RAPOO, 0xf001, 0xff00, 2, 1, (32, 0, 0)),
+            iface(RAPOO, 0xf001, 0xff00, 14, 1, (7, 0, 0)),
+            iface(RAPOO, 0xf001, 1, 2, 1, (7, 0, 0)),
+            iface(RAPOO, 0xf002, 0xff00, 2, 1, (7, 0, 0)),
             iface(1, 0xf001, 0xff00, 2, 1, (7, 0, 0)),
         ];
         assert!(trial.select(&all).is_err());
