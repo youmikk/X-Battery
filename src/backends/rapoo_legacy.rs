@@ -1,6 +1,8 @@
 //! Rapoo 24AE:1851 and 185A battery queries over Output BA and GET_REPORT(Input).
 //! Only the 185A sibling also supports two read-only DPI block requests.
 mod vt9;
+#[cfg(test)]
+pub(crate) use vt9::tests::replay_dpi;
 use super::*;
 use crate::win32::*;
 use std::time::{Duration, Instant};

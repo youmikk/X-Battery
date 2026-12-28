@@ -1,0 +1,4 @@
+interface:
+  display_name: "X-Battery · 核查上游变更"
+  short_description: "按固定版本核对上游协议变化、许可来源、证据和受影响的议题"
+  default_prompt: "使用 $x-battery-upstream 检查跟踪项目有哪些适配值得引入。"

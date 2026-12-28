@@ -1,0 +1,311 @@
+{
+  "G98Pro/identity": {
+    "matches": 1,
+    "requests": [
+      5,
+      74,
+      5
+    ],
+    "result": {
+      "charging": false,
+      "connected": true,
+      "dpi": null,
+      "name": "MCHOSE G98 Pro",
+      "percent": 83,
+      "rate": null,
+      "stage": null,
+      "verified": true,
+      "writes": {
+        "dpi": false,
+        "edit": false,
+        "rate": false,
+        "sensor": false,
+        "switch": false
+      }
+    }
+  },
+  "G98Pro/pairing-changed": {
+    "matches": 1,
+    "requests": [
+      5,
+      74,
+      5
+    ],
+    "result": null
+  },
+  "GANSS/FF60-vs-FFB5": {
+    "accepted_ffb5": false,
+    "matches": 1,
+    "requests": [
+      [
+        0,
+        32,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        33
+      ]
+    ],
+    "result": {
+      "charging": null,
+      "connected": true,
+      "dpi": null,
+      "name": "GANSS GS3104T-Pro",
+      "percent": 97,
+      "rate": null,
+      "stage": null,
+      "verified": true,
+      "writes": {
+        "dpi": false,
+        "edit": false,
+        "rate": false,
+        "sensor": false,
+        "switch": false
+      }
+    }
+  },
+  "K99/identity": {
+    "matches": 1,
+    "requests": [
+      5,
+      74
+    ],
+    "result": {
+      "charging": false,
+      "connected": true,
+      "dpi": null,
+      "name": "MCHOSE K99",
+      "percent": 82,
+      "rate": null,
+      "stage": null,
+      "verified": true,
+      "writes": {
+        "dpi": false,
+        "edit": false,
+        "rate": false,
+        "sensor": false,
+        "switch": false
+      }
+    }
+  },
+  "K99/unknown-model": {
+    "matches": 1,
+    "requests": [
+      5
+    ],
+    "result": null
+  },
+  "M350/passive": {
+    "matches": 1,
+    "remaining": 0,
+    "result": {
+      "charging": true,
+      "connected": true,
+      "dpi": null,
+      "name": "Rapoo M350",
+      "percent": 67,
+      "rate": null,
+      "stage": null,
+      "verified": false,
+      "writes": {
+        "dpi": false,
+        "edit": false,
+        "rate": false,
+        "sensor": false,
+        "switch": false
+      }
+    }
+  },
+  "OMNI/pairing-changed": {
+    "matches": 1,
+    "mouse_report": 3,
+    "requests": [
+      "pairing",
+      "keyboard",
+      "pairing"
+    ],
+    "result": null
+  },
+  "OMNI/two-slots": {
+    "matches": 1,
+    "mouse_report": 3,
+    "requests": [
+      "pairing",
+      "keyboard",
+      "pairing"
+    ],
+    "result": {
+      "charging": true,
+      "connected": true,
+      "dpi": null,
+      "name": "ROG Azoth (OMNI)",
+      "percent": 73,
+      "rate": null,
+      "stage": null,
+      "verified": false,
+      "writes": {
+        "dpi": false,
+        "edit": false,
+        "rate": false,
+        "sensor": false,
+        "switch": false
+      }
+    }
+  },
+  "Status/sleep-wake-late": [
+    {
+      "at": 0,
+      "connected": true,
+      "measured": 0,
+      "quality": "Live",
+      "stored": 83
+    },
+    {
+      "at": 4,
+      "connected": true,
+      "measured": 0,
+      "quality": "Cached",
+      "stored": 83
+    },
+    {
+      "at": 10,
+      "connected": true,
+      "measured": 0,
+      "quality": "Stale",
+      "stored": 83
+    },
+    {
+      "at": 11,
+      "connected": true,
+      "measured": 11,
+      "quality": "Live",
+      "stored": 75
+    },
+    {
+      "at": 12,
+      "connected": true,
+      "measured": 11,
+      "quality": "Cached",
+      "stored": 75
+    }
+  ],
+  "VT9Pro/late-then-busy": {
+    "accepted_late_reply": false,
+    "matches": 1,
+    "remaining": 0,
+    "requests": [
+      [
+        186,
+        165,
+        164,
+        16,
+        136,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        186,
+        165,
+        164,
+        4,
+        152,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    ],
+    "result": {
+      "charging": false,
+      "connected": true,
+      "dpi": 800,
+      "name": "Rapoo VT9Pro",
+      "percent": 67,
+      "rate": null,
+      "stage": 1,
+      "verified": false,
+      "writes": {
+        "dpi": false,
+        "edit": false,
+        "rate": false,
+        "sensor": false,
+        "switch": false
+      }
+    }
+  }
+}

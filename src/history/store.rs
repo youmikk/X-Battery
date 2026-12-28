@@ -93,6 +93,7 @@ impl HistoryRow {
 ///
 /// 这是**首选**路径，纯函数、不做 IO。真正用哪个由 [`history_path`] 决定。
 pub fn primary_history_path() -> PathBuf {
+    if crate::paths::PROBE_BUILD { return crate::paths::cache_dir().join("history.tsv"); }
     if let Some(base) = std::env::var_os("LOCALAPPDATA") {
         let base = PathBuf::from(base);
         if !base.as_os_str().is_empty() {
@@ -112,6 +113,7 @@ pub fn primary_history_path() -> PathBuf {
 /// 顺序：`%LOCALAPPDATA%\rog-battery\` → 程序所在目录 → 缓存目录。
 /// 只有前一个**真的写不进去**才往后掉，正常机器上永远是第一个。
 pub fn history_path() -> PathBuf {
+    if crate::paths::PROBE_BUILD { return primary_history_path(); }
     let mut guard = resolved_cell().lock().unwrap_or_else(|error| error.into_inner());
     if let Some(r) = guard.as_ref() {
         return r.path.clone();
@@ -198,6 +200,7 @@ fn read_custom_history_path() -> Option<PathBuf> {
 /// 文件操作已持有历史互斥体。重新检查指针，使其它实例切换路径后，
 /// 当前实例的后续采样也会采用合并完成的新文件；UI查询仍使用内存缓存。
 fn active_history_path_locked() -> Result<PathBuf, String> {
+    if crate::paths::PROBE_BUILD { return Ok(primary_history_path()); }
     let custom = match std::fs::read_to_string(custom_history_pointer()) {
         Ok(text) => {
             let value = text.trim();

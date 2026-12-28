@@ -2,7 +2,7 @@ name: Regression checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, v2, 'adapt/**']
   pull_request:
   workflow_dispatch:
 
@@ -21,6 +21,8 @@ jobs:
       RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
@@ -41,6 +43,32 @@ jobs:
         run: cargo test --release --locked -- --test-threads=1
       - name: Build application
         run: cargo build --release --locked
+      - name: Check adaptation build
+        run: cargo check --locked --features adaptation --bin x-battery
+      - name: Build isolated adaptation probe
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/adapt/'))
+        shell: pwsh
+        run: ./tools/build-adaptation.ps1
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/adapt/'))
+        with:
+          name: x-battery-adapt-${{ github.sha }}
+          path: |
+            dist/adaptation/x-battery-adapt.exe
+            dist/adaptation/x-battery-adapt.exe.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  contribution-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tools/*.test.mjs
 
   feedback:
     runs-on: ubuntu-latest

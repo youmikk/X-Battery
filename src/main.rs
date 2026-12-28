@@ -1,6 +1,9 @@
 //! X-Battery：多品牌外设电量监控与 ROG 鼠标参数控制。
 
-#![cfg_attr(not(test), windows_subsystem = "windows")]
+#![cfg_attr(not(any(test, feature = "adaptation")), windows_subsystem = "windows")]
+
+#[cfg(feature = "adaptation")]
+mod adaptation;
 
 mod autostart;
 mod audio;
@@ -10,6 +13,8 @@ mod chart;
 mod capture;
 mod cli;
 mod commands;
+#[cfg(test)]
+mod compatibility;
 mod devices;
 mod dwm;
 mod dynlight;
@@ -97,6 +102,10 @@ const USAGE: &str = r#"x-battery.exe —— X-Battery 外设电量与 ROG 鼠标
 "#;
 
 fn main() -> ExitCode {
+    #[cfg(feature = "adaptation")]
+    if !cfg!(test) {
+        return adaptation::run(std::env::args().skip(1).collect());
+    }
     // CLI 复用父控制台或重定向句柄，双击启动无需控制台。
     win32::attach_console();
 

@@ -80,7 +80,7 @@ pub(super) fn read(io: &mut impl Transport) -> Option<Dpi> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::VecDeque;
     #[derive(Default)]
@@ -123,6 +123,13 @@ mod tests {
             ]),
         }
     }
+    pub(crate) fn replay_dpi() -> (Dpi, Vec<Vec<u8>>, bool) {
+        let mut stale = fixture(2, 1);
+        stale.replies.truncate(1);
+        let mut io = fixture(2, 1);
+        (read(&mut io).unwrap(), io.requests, read(&mut stale).is_some())
+    }
+
     #[test]
     fn active_stage_uses_a_fresh_reply_and_never_offers_writes() {
         let mut io = fixture(2, 1);

@@ -35,7 +35,17 @@ msix/store-credentials.psd1
 # Development tools and private notes
 /HANDOFF.md
 /AGENTS.md
-/.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/x-battery-adapt/
+!/.agents/skills/x-battery-review/
+!/.agents/skills/x-battery-upstream/
+/.agents/skills/*/*
+!/.agents/skills/*/SKILL.md
+!/.agents/skills/*/agents/
+/.agents/skills/*/agents/*
+!/.agents/skills/*/agents/openai.yaml
 /AUDIT_REPORT.md
 /DEVICE_DETECTION_AUDIT.md
 /DEVICE_DETECTION_REGRESSION_REVIEW.md

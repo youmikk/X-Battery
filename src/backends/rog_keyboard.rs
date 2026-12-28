@@ -147,8 +147,27 @@ impl DeviceBackend for RogKeyboard {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn replay(replace: bool) -> serde_json::Value {
+        let kb = interface("one", true);
+        let slots = pairs(&[kb.clone(), interface("one", false), interface("two", true)]).len();
+        let mut queries = Vec::new();
+        let sample = read_with(&target(&kb, AZOTH), |keyboard| {
+            queries.push(if keyboard { "keyboard" } else { "pairing" });
+            let mut packet = pairing();
+            if replace && queries.len() == 3 {
+                packet[9..11].copy_from_slice(&SCOPE_II_96.to_le_bytes());
+            }
+            Some(if keyboard { reading() } else { packet })
+        });
+        serde_json::json!({
+            "matches": slots, "requests": queries,
+            "mouse_report": hid::parse_pairing_table(&pairing(), &[hid::PID_MOUSE_WIRELESS]),
+            "result": crate::compatibility::reading(sample.ok()),
+        })
+    }
 
     fn interface(instance: &str, keyboard: bool) -> HidInterface {
         let col = if keyboard { 2 } else { 1 };

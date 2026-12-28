@@ -52,6 +52,7 @@ enum Action {
     DeleteLocal(String),
     ClearHistory,
     Export(Option<String>),
+    CopyAdaptation,
     RetryEntry(String),
     Devices,
     Device(usize),
@@ -838,6 +839,10 @@ impl Controls {
                 if !s.software { y = self.capture_form_layout(&s, y); }
                 self.button(Action::Export(None), text("导出完整反馈文件", "Export feedback files"), "",
                     R::new(25.0, y, 280.0, 34.0), Style::Card, false);
+                if !s.software {
+                    self.button(Action::CopyAdaptation, text("复制适配提示词", "Copy adaptation prompt"), "",
+                        R::new(321.0, y, 314.0, 34.0), Style::Card, false);
+                }
                 y += 44.0;
                 if !s.error.is_empty() {
                     self.button(
@@ -1749,6 +1754,17 @@ impl Controls {
                 self.delete_local(ids);
             }
             Action::Export(id) => self.export_feedback(id),
+            Action::CopyAdaptation => {
+                let prompt = adaptation_prompt(&self.state.borrow());
+                if copy_report(self.window.handle, &prompt) {
+                    nwg::modal_info_message(&self.window, "X-Battery",
+                        text("已复制提示词。请在 X-Battery 项目中粘贴给编程助手，并补充型号和连接方式。",
+                            "Prompt copied. Paste it into your coding assistant in the X-Battery repository and add the model and connection type."));
+                } else {
+                    nwg::modal_error_message(&self.window, "X-Battery",
+                        text("无法复制提示词，请重试。", "Could not copy the prompt. Please retry."));
+                }
+            }
             Action::RetryEntry(id) => {
                 self.work(Task::RetryEntry, move || ResultMessage::Retried(client::retry(&id)));
             }
@@ -2644,6 +2660,22 @@ fn category_label(value: &str) -> &'static str {
     }
 }
 
+// Only include numeric interface metadata. Device strings and diagnostics can contain private data.
+fn adaptation_prompt(model: &Model) -> String {
+    let mut prompt = String::from("$x-battery-adapt https://github.com/youmikk/X-Battery\n");
+    if let Some(hid) = model.selected.and_then(|i| model.devices.get(i)).and_then(|d| d.interface.as_ref()) {
+        prompt.push_str(&format!("VID/PID {:04X}:{:04X}, Usage {:04X}:{:04X}, IN/OUT/FEATURE {}/{}/{}\n",
+            hid.vendor_id, hid.product_id, hid.usage_page, hid.usage, hid.input_len, hid.output_len, hid.feature_len));
+    } else if let Some((vid, pid)) = model.selected_unknown.and_then(|i| model.unknown_devices.get(i))
+        .and_then(|d| d.vendor_id.zip(d.product_id)) {
+        prompt.push_str(&format!("VID/PID {vid:04X}:{pid:04X}\n"));
+    }
+    prompt.push_str(text(
+        "请按 CONTRIBUTING.md 帮我适配电量读取。先确认设备型号和连接方式，查询设备前征得我同意。上传云端构建需单独确认。等我确认实机测试通过后，先展示改动和未验证项，再询问是否提交 GitHub PR。未经同意不要上传。",
+        "Follow CONTRIBUTING.md to add battery support. Confirm my model and connection first. Ask before probing. Get separate approval for cloud builds. After I confirm hardware tests pass, show the changes and untested items, then ask whether to submit a GitHub PR. Do not upload without permission."));
+    prompt
+}
+
 fn copy_report(owner: nwg::ControlHandle, content: &str) -> bool {
     use winapi::um::winbase::{GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
     let wide: Vec<u16> = content.encode_utf16().chain(Some(0)).collect();
@@ -3113,7 +3145,7 @@ fn draw_button(p: &mut Painter, item: &Item, pressed: bool, focus: bool, enabled
         Action::History => Some(Icon::History),
         Action::Back if item.root && item.rect.y < 60.0 => Some(Icon::Arrow),
         Action::AddImage => Some(Icon::Image),
-        Action::Fallback => Some(Icon::Copy),
+        Action::Fallback | Action::CopyAdaptation => Some(Icon::Copy),
         _ => None,
     };
     if let Some(icon) = icon {
@@ -4546,6 +4578,27 @@ mod tests {
         assert_eq!(draft.diagnostics.as_deref(), Some(preview.as_str()));
         assert!(preview.contains("VID/PID: 258A:024E"));
         assert!(preview.contains("VID/PID=1234:5678"));
+    }
+
+    #[test]
+    fn adaptation_prompt_only_adds_selected_numeric_metadata() {
+        let mut model = Model::default();
+        let generic = adaptation_prompt(&model);
+        assert!(generic.starts_with("$x-battery-adapt "));
+        assert!(!generic.contains("VID/PID"));
+        let mut device = snapshot_candidate("private-key", 1, 92);
+        device.interface.as_mut().unwrap().serial = "private-serial".into();
+        device.diagnostics = "private-diagnostics".into();
+        model.devices.push(device);
+        model.unknown_devices.push(unknown_device("private-name", 0xabcd, 0x123));
+        model.selected = Some(0);
+        assert_eq!(adaptation_prompt(&model), generic.replacen('\n',
+            "\nVID/PID 1234:5678, Usage FF00:0001, IN/OUT/FEATURE 64/64/0\n", 1));
+        model.selected = None;
+        model.selected_unknown = Some(0);
+        assert_eq!(adaptation_prompt(&model), generic.replacen('\n', "\nVID/PID ABCD:0123\n", 1));
+        model.unknown_devices[0].vendor_id = None;
+        assert_eq!(adaptation_prompt(&model), generic);
     }
 
     #[test]

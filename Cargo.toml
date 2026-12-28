@@ -6,6 +6,9 @@ default-run = "x-battery"
 license = "GPL-3.0-only"
 description = "Peripheral battery monitor and ROG mouse settings utility for Windows"
 
+[features]
+adaptation = []
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

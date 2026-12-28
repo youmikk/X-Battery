@@ -563,8 +563,38 @@ impl DeviceBackend for Keyboard20 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn replay(k99: bool, changed: bool) -> serde_json::Value {
+        let mut i = interface();
+        let (vid, pid) = if k99 { (0x05ac, 0x024f) } else { (0x41e4, 0x2004) };
+        i.vendor_id = vid;
+        i.product_id = pid;
+        let t = Target::new(BackendId::Keyboard20, &i, 0);
+        let mut commands = Vec::new();
+        let result = read_with(&t, |cmd, _| {
+            commands.push(cmd);
+            Some(match (k99, cmd) {
+                (true, 5) if changed => response(5, &[3, 0, 0, 0, 0, 9]),
+                (true, 5) => response(5, &[3, 0, 0, 0, 0, 0x77, 1, 0, 0, 0]),
+                (true, 0x4a) => response(0x4a, &[82, 1]),
+                (false, 5) if changed && commands.len() == 3 => response(5, &[10, 0, 0, 0, 0, 0x18]),
+                (false, 5) => response(5, &[10, 0, 0, 0, 0, 3]),
+                (false, 0x4a) => response(0x4a, &[83, 0]),
+                _ => panic!("unexpected command {cmd}"),
+            })
+        });
+        let mut wrong = i.clone();
+        wrong.usage_page = 0xffb5;
+        wrong.usage = 1;
+        wrong.input_len = 8;
+        wrong.output_len = 8;
+        serde_json::json!({
+            "matches": candidates(&[i, wrong]).len(), "requests": commands,
+            "result": crate::compatibility::reading(result.ok()),
+        })
+    }
 
     fn interface() -> HidInterface {
         HidInterface { path: "keyboard-a".into(), vendor_id: 0x3554, product_id: 0xfa09,

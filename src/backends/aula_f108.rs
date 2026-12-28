@@ -150,8 +150,31 @@ impl DeviceBackend for AulaF108 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn replay() -> serde_json::Value {
+        let i = ganss_interface("one");
+        let mut other = i.clone();
+        other.product = "USB Dongle".into();
+        other.usage_page = 0xffb5;
+        other.usage = 1;
+        other.input_len = 8;
+        other.output_len = 8;
+        let mut requests = Vec::new();
+        let sample = read_with(&target(&i), |packet| {
+            requests.push(packet.to_vec());
+            let mut reply = vec![0; 32];
+            reply[..4].copy_from_slice(&[0x20, 1, 0, 0x61]);
+            reply[31] = 0x82;
+            Some(reply)
+        });
+        serde_json::json!({
+            "matches": candidates(&[i, other.clone()]).len(),
+            "accepted_ffb5": control(&other),
+            "requests": requests, "result": crate::compatibility::reading(sample.ok()),
+        })
+    }
 
     fn interface(instance: &str) -> HidInterface {
         HidInterface {

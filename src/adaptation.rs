@@ -1,0 +1,100 @@
+//! Optional console build. Do not dispatch normal UI, settings, update or raw commands.
+use std::process::ExitCode;
+
+#[derive(Debug, PartialEq)]
+enum Operation {
+    Interactive,
+    Version,
+    Inventory,
+    Probe,
+}
+
+fn parse(args: &[String]) -> Option<Operation> {
+    match args {
+        [] => Some(Operation::Interactive),
+        [cmd] if cmd == "version" => Some(Operation::Version),
+        [cmd] if cmd == "device-report" => Some(Operation::Inventory),
+        [cmd, flag] if cmd == "device-report" && flag == "--probe" => Some(Operation::Probe),
+        _ => None,
+    }
+}
+
+fn report(probe: bool) -> ExitCode {
+    let output = if probe {
+        crate::feedback::collect_probe()
+    } else {
+        crate::feedback::collect()
+    };
+    match output {
+        Ok(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+pub(super) fn run(args: Vec<String>) -> ExitCode {
+    match parse(&args) {
+        Some(Operation::Version) => {
+            println!("X-Battery adaptation {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        Some(Operation::Inventory) => report(false),
+        Some(Operation::Probe) => report(true),
+        Some(Operation::Interactive) => {
+            println!("X-Battery 设备适配测试版 · 仅在本机显示结果");
+            println!("请先退出正式版。查询会访问所有已支持的设备，可能唤醒休眠设备。");
+            loop {
+                println!("输入 i 列出接口，p 查询电量和 DPI，回车退出。");
+                let mut line = String::new();
+                if std::io::stdin().read_line(&mut line).is_err() {
+                    return ExitCode::FAILURE;
+                }
+                match line.trim() {
+                    "p" => {
+                        let _ = report(true);
+                    }
+                    "i" => {
+                        let _ = report(false);
+                    }
+                    "" => return ExitCode::SUCCESS,
+                    _ => continue,
+                }
+            }
+        }
+        None => {
+            eprintln!("Usage: x-battery-adapt.exe [version | device-report [--probe]]");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn probe_requires_an_explicit_request_and_rejects_regular_commands() {
+        for cmd in [
+            "setdpi 1 800",
+            "save",
+            "raw A5 01",
+            "device-report --probe --save",
+            "--probe",
+        ] {
+            assert_eq!(
+                parse(&cmd.split_whitespace().map(String::from).collect::<Vec<_>>()),
+                None
+            );
+        }
+        assert_eq!(parse(&[]), Some(Operation::Interactive));
+        assert_eq!(parse(&["device-report".into()]), Some(Operation::Inventory));
+        assert_eq!(
+            parse(&["device-report".into(), "--probe".into()]),
+            Some(Operation::Probe)
+        );
+    }
+}

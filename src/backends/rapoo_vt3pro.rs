@@ -113,8 +113,34 @@ impl DeviceBackend for RapooVt3Pro {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn replay(m350: bool) -> serde_json::Value {
+        let mut i = interface("receiver");
+        i.product_id = if m350 { 0x187b } else { 0x185a };
+        if m350 {
+            i.usage = 0xe;
+            i.input_len = 32;
+            i.output_len = 32;
+        }
+        let mut wrong = i.clone();
+        wrong.usage_page = 0xffef;
+        let targets = discover_with(&[i, wrong], |_| true);
+        let mut frame = vec![0xbb, 0xb0, 0, 0, 0, if m350 { 2 } else { 1 }, 67];
+        if m350 { frame.resize(32, 0); }
+        let mut frames = [vec![0xbb; 6], frame].into_iter();
+        let mut sample = targets.first().and_then(|t| read_with(t, |_| frames.next()).ok());
+        let mut trace = serde_json::json!({"matches": targets.len(), "remaining": frames.len()});
+        if !m350 {
+            let (dpi, requests, stale) = crate::backends::rapoo_legacy::replay_dpi();
+            trace["requests"] = serde_json::json!(requests);
+            trace["accepted_late_reply"] = stale.into();
+            if let Some(s) = &mut sample { s.dpi = dpi; }
+        }
+        trace["result"] = crate::compatibility::reading(sample);
+        trace
+    }
 
     fn interface(path: &str) -> HidInterface {
         HidInterface { path: path.into(), vendor_id: 0x24ae, product_id: 0x1244,

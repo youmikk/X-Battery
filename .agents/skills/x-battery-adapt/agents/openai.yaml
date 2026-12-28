@@ -1,0 +1,4 @@
+interface:
+  display_name: "X-Battery · 适配我的设备"
+  short_description: "识别设备，构建独立测试版，实机验证后询问是否向项目提交贡献"
+  default_prompt: "使用 $x-battery-adapt 帮我适配设备并在验证后询问是否贡献给项目。"

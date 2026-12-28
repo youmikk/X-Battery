@@ -804,7 +804,7 @@ pub fn has_configuration(backend: BackendId) -> bool {
         | BackendId::ValkyrieM3 | BackendId::RogSpeedNova)
 }
 
-fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
+pub(crate) fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
     match backend {
         BackendId::BarracudaX => &barracuda_x::BarracudaX,
         BackendId::AppleTrackpad => &apple_trackpad::AppleTrackpad,

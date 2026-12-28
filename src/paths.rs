@@ -7,8 +7,12 @@ fn env_dir(var: &str) -> Option<PathBuf> {
         .filter(|p| !p.as_os_str().is_empty())
 }
 
+// Probe builds never follow the regular application's custom settings pointers.
+pub(crate) const PROBE_BUILD: bool = cfg!(all(feature = "adaptation", not(test)));
+
 /// 配置目录：`%APPDATA%\rog-mouse-ctl\`
 pub fn config_dir() -> PathBuf {
+    if PROBE_BUILD { return cache_dir(); }
     if let Some(base) = env_dir("APPDATA") {
         return base.join("rog-mouse-ctl");
     }
@@ -20,6 +24,7 @@ pub fn config_dir() -> PathBuf {
 
 /// 缓存目录：`%LOCALAPPDATA%\rog-mouse-ctl\`
 pub fn cache_dir() -> PathBuf {
+    if PROBE_BUILD { return std::env::temp_dir().join("x-battery-adapt"); }
     if let Some(base) = env_dir("LOCALAPPDATA") {
         return base.join("rog-mouse-ctl");
     }
@@ -28,6 +33,7 @@ pub fn cache_dir() -> PathBuf {
 
 /// 备份目录：`%USERPROFILE%\Documents\rog-mouse-ctl\backups\`
 pub fn backup_dir() -> PathBuf {
+    if PROBE_BUILD { return cache_dir().join("backups"); }
     if let Some(home) = env_dir("USERPROFILE") {
         return home
             .join("Documents")
@@ -62,6 +68,7 @@ fn custom_settings_cell() -> &'static std::sync::Mutex<Option<Option<PathBuf>>> 
 }
 
 fn read_custom_settings_pointer() -> Option<PathBuf> {
+    if PROBE_BUILD { return None; }
     if let Ok(text) = std::fs::read_to_string(custom_settings_pointer()) {
         let t = text.trim();
         if !t.is_empty() {

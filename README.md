@@ -229,6 +229,8 @@
 
 ## 开发者
 
+想适配自己的外设？查看[设备适配贡献指南](CONTRIBUTING.md)，或在 Codex 中输入 `$x-battery-adapt`。支持本地测试和经确认的 Fork 构建。另见 [2.0 修改清单](ROADMAP-2.0.md)。
+
 <details>
 <summary>从源码构建、回归测试与发版流程</summary>
 

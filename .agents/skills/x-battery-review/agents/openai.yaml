@@ -1,0 +1,4 @@
+interface:
+  display_name: "X-Battery · 审查设备适配"
+  short_description: "检查设备适配的身份冲突、读数变化、写入权限和测试证据"
+  default_prompt: "使用 $x-battery-review 审查当前分支涉及的设备适配和兼容性。"
