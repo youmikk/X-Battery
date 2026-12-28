@@ -103,7 +103,6 @@ pub(crate) enum Reason {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReadingInfo {
     pub source: Option<&'static str>,
-    pub age: Option<Duration>,
     pub lifetime: Option<Duration>,
     pub valid_for: Option<Duration>,
     pub reason: Reason,
@@ -192,7 +191,6 @@ impl ReadingInfo {
             .and_then(|parts| parts.fresh(now, lifetime?));
         Self {
             source,
-            age,
             lifetime,
             valid_for,
             reason,

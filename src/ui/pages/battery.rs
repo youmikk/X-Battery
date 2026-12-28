@@ -607,21 +607,13 @@ fn reading_line(info: crate::device_core::readings::ReadingInfo, link: &str) -> 
     };
     let mut labels = Vec::new();
     if let Some(source) = info.source {
-        labels.push(source.to_owned());
+        labels.push(source);
     }
     // The ROG protocol can run over multiple transports.
     if !link.is_empty() && matches!(info.source, None | Some("ROG")) {
-        labels.push(link.to_owned());
+        labels.push(link);
     }
-    if !reason.is_empty() { labels.push(reason.to_owned()); }
-    if let Some(age) = info.age {
-        let secs = age.as_secs();
-        labels.push(if crate::i18n::english() { format!("{secs}s ago") } else { format!("{secs} 秒前") });
-    }
-    if let Some(valid) = info.valid_for {
-        let secs = valid.as_secs() + u64::from(valid.subsec_nanos() != 0);
-        labels.push(if crate::i18n::english() { format!("Valid for {secs}s") } else { format!("有效期剩余 {secs} 秒") });
-    }
+    if !reason.is_empty() { labels.push(reason); }
     labels.join("  ·  ")
 }
 
@@ -732,7 +724,7 @@ pub(super) fn battery(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mu
     };
     let source_line = d.reading_info.map(|info| reading_line(info, if connected { link } else { "" }));
     p.text(
-        source_line.as_deref().unwrap_or(link),
+        source_line.as_deref().filter(|line| !line.is_empty()).unwrap_or(link),
         R::new(x, hero.y + 84.0, hero.right() - x - 20.0, 22.0),
         12.0,
         false,
@@ -1359,6 +1351,24 @@ fn draw_chart(p: &mut Painter, card: R, d: &Data, ui: &mut crate::ui::widget::Ui
 mod device_label_tests {
     use super::{home_device_labels, home_empty_message};
     use crate::device::{Battery, DeviceReading, ReadingQuality};
+
+    #[test]
+    fn detail_shows_source_and_status_without_timing_labels() {
+        use crate::device_core::readings::{ReadingInfo, Reason};
+        use std::time::Duration;
+        let mut info = ReadingInfo {
+            source: Some("ROG"),
+            lifetime: Some(Duration::from_secs(180)),
+            valid_for: Some(Duration::from_secs(177)),
+            reason: Reason::Current,
+            parts: None,
+        };
+        assert_eq!(super::reading_line(info, "USB"), "ROG  ·  USB");
+        info.source = Some("Windows Bluetooth");
+        info.reason = Reason::Cached;
+        let cached = crate::ui::feedback::text("缓存", "Cached");
+        assert_eq!(super::reading_line(info, ""), format!("Windows Bluetooth  ·  {cached}"));
+    }
 
     #[test]
     fn detail_parts_distinguish_missing_zero_and_cached_charging() {

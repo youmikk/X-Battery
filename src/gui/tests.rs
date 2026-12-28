@@ -1653,7 +1653,7 @@ use super::store_updates::StorePreparation;
             let record = &shared.devices["buds"];
             let info = ReadingInfo::new(reading, Some(record), &shared.cfg, at);
             let notification = low_battery_reading_with_state(reading, 20, record.battery_at, &mut alert);
-            (info, notification, reading.quality)
+            (info, notification, (reading.quality, record.battery_at))
         };
         let (info, low, _) = publish(start, sample(BatterySource::SonyMdr, 15, start, true));
         assert_eq!(low, Some(15));
@@ -1666,12 +1666,12 @@ use super::store_updates::StorePreparation;
         assert!(info.parts.unwrap().case.is_none());
         assert_eq!(info.parts.unwrap().left.unwrap().percent, 14);
         let cached_at = start + Duration::from_secs(2);
-        let (info, low, quality) = publish(cached_at, sample(BatterySource::Windows, 90, start, false));
+        let (info, low, (quality, measured_at)) = publish(cached_at, sample(BatterySource::Windows, 90, start, false));
         assert_eq!(quality, ReadingQuality::Cached);
         assert!(info.parts.is_none() && low.is_none());
         assert_eq!(info.source, Some("Windows Bluetooth"));
         assert_eq!(info.reason, Reason::Cached);
-        assert_eq!(info.age, Some(Duration::from_secs(2)));
+        assert_eq!(measured_at, Some(start));
         assert_eq!(info.valid_for, Some(BackendId::Bluetooth.sample_lifetime()));
         let back = start + Duration::from_secs(3);
         let (info, low, _) = publish(back, sample(BatterySource::SonyMdr, 13, back, false));
