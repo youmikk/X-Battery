@@ -1,0 +1,66 @@
+name: Publish signed device pack
+
+on:
+  push:
+    branches: [v2]
+    paths:
+      - protocols/channel-v1.json
+      - .github/workflows/device-pack.yml
+      - tools/device-pack.ps1
+      - tools/publish-device-pack.ps1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x-battery-device-pack-v1
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'youmikk/X-Battery' && github.ref == 'refs/heads/v2'
+    environment: device-pack
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+      - name: Install GNU toolchain
+        run: |
+          'C:\msys64\mingw64\bin' >> $env:GITHUB_PATH
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+      - name: Test device pack and build offline verifier
+        run: |
+          cargo test --locked --features adaptation --bin x-battery device_pack:: -- --test-threads=1
+          if ($LASTEXITCODE) { throw 'Device pack tests failed' }
+          cargo test --locked --features adaptation --bin x-battery readonly_table::templates:: -- --test-threads=1
+          if ($LASTEXITCODE) { throw 'Template tests failed' }
+          cargo build --locked --features adaptation --bin x-battery
+          if ($LASTEXITCODE) { throw 'Verifier build failed' }
+          New-Item -ItemType Directory -Force dist/adaptation | Out-Null
+          Copy-Item -LiteralPath target/debug/x-battery.exe -Destination dist/adaptation/x-battery-adapt.exe
+      - name: Sign and verify
+        env:
+          DEVICE_PACK_PKCS8: ${{ secrets.DEVICE_PACK_PKCS8 }}
+        run: ./tools/device-pack.ps1 -ActionsKey -Source ./protocols/channel-v1.json -Minimum 1.6.0 -Before 3.0.0
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
+        with:
+          version: 1.3.0
+      - name: Publish revision and promote verified layer
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: ./tools/publish-device-pack.ps1

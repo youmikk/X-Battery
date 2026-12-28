@@ -220,8 +220,34 @@ fn map_winhttp_error(code: u32) -> Failure {
     }
 }
 
-pub(crate) fn download_device_pack(url: &str, limit: usize) -> Result<Vec<u8>, Failure> {
-    http_get(url, "application/json", limit, Duration::from_secs(25), &AtomicBool::new(false), None)
+pub(crate) fn registry_get(url: &str, accept: &str, limit: usize, bearer: Option<&str>) -> Result<Vec<u8>, Failure> {
+    http_get(url, accept, limit, Duration::from_secs(25), &AtomicBool::new(false), None, Origin::Registry(bearer))
+}
+
+#[derive(Clone, Copy)]
+enum Origin<'a> {
+    Releases,
+    Registry(Option<&'a str>),
+}
+
+fn request_headers(origin: Origin<'_>, host: &str, hop: usize, accept: &str) -> Result<String, Failure> {
+    let mut headers = format!("Accept: {accept}\r\n");
+    if let Origin::Registry(token) = origin {
+        match (hop, host) {
+            (0, "ghcr.io") => {
+                if let Some(token) = token {
+                    if token.is_empty() || token.len() > 8192 || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~+/=".contains(&b)) {
+                        return Err(Failure::Unexpected);
+                    }
+                    headers.push_str(&format!("Authorization: Bearer {token}\r\n"));
+                }
+            }
+            // Signed CDN URLs never receive the anonymous registry credential.
+            (1.., "pkg-containers.githubusercontent.com" | "ghcr.io") => {}
+            _ => return Err(Failure::Unexpected),
+        }
+    }
+    Ok(headers)
 }
 
 fn http_get(
@@ -231,6 +257,7 @@ fn http_get(
     timeout: Duration,
     cancel: &AtomicBool,
     progress: Option<&AtomicU8>,
+    origin: Origin<'_>,
 ) -> Result<Vec<u8>, Failure> {
     let mut url = initial_url.to_string();
     let started = Instant::now();
@@ -268,16 +295,17 @@ fn http_get(
         let _ = WinHttpSetTimeouts(session.0, 8000, 10_000, 15_000, 30_000);
     }
 
-    for _hop in 0..=MAX_REDIRECTS {
+    for hop in 0..=MAX_REDIRECTS {
         if cancel.load(Ordering::Acquire) {
             return Err(Failure::Unexpected);
         }
-        if !is_trusted_download_url(&url) {
+        if matches!(origin, Origin::Releases) && !is_trusted_download_url(&url) {
             return Err(Failure::Unexpected);
         }
         let Some((host, port, path)) = parse_https_url(&url) else {
             return Err(Failure::Unexpected);
         };
+        let headers = wide(&request_headers(origin, &host, hop, accept)?);
         let host_w = wide(&host);
         let conn = unsafe {
             let h = WinHttpConnect(session.0, host_w.as_ptr(), port, 0);
@@ -306,21 +334,23 @@ fn http_get(
         unsafe {
             // 禁用自动重定向与 Cookie，由我们逐跳校验受信任 HTTPS 域名。
             let mut zero: u32 = 0;
-            let _ = WinHttpSetOption(
+            let policy_ok = WinHttpSetOption(
                 req.0,
                 WINHTTP_OPTION_REDIRECT_POLICY,
                 (&mut zero as *mut u32).cast(),
                 4,
             );
             let mut disable: u32 = 1 | 2; // WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS
-            let _ = WinHttpSetOption(
+            let disable_ok = WinHttpSetOption(
                 req.0,
                 WINHTTP_OPTION_DISABLE_FEATURE,
                 (&mut disable as *mut u32).cast(),
                 4,
             );
+            if matches!(origin, Origin::Registry(_)) && (policy_ok == 0 || disable_ok == 0) {
+                return Err(Failure::Unexpected);
+            }
         }
-        let headers = wide(&format!("Accept: {accept}\r\n"));
         if unsafe {
             WinHttpSendRequest(
                 req.0,
@@ -532,6 +562,7 @@ pub fn start_check() -> PortablePending {
             Duration::from_secs(20),
             &cancel_bg,
             None,
+            Origin::Releases,
         )
         .and_then(|bytes| parse_release_json(&bytes, crate::gui::APP_VERSION))
         .map(PortableCompletion::Checked);
@@ -568,6 +599,7 @@ pub fn start_install(release: PortableRelease, hidden: bool) -> PortablePending 
                 Duration::from_secs(20),
                 &cancel_bg,
                 None,
+                Origin::Releases,
             )?;
             let sha_text = std::str::from_utf8(&sha_bytes).map_err(|_| Failure::Unexpected)?;
             let expected_sha = parse_sha256_file(sha_text).ok_or(Failure::Unexpected)?;
@@ -579,6 +611,7 @@ pub fn start_install(release: PortableRelease, hidden: bool) -> PortablePending 
                 Duration::from_secs(180),
                 &cancel_bg,
                 Some(&percent_bg),
+                Origin::Releases,
             )?;
             if cancel_bg.load(Ordering::Acquire) {
                 return Ok(PortableCompletion::Canceled);
@@ -709,6 +742,20 @@ mod tests {
         assert!(is_newer_version("v1.6.0", "1.5.99"));
         assert!(!is_newer_version("v1.5.14", "1.5.14"));
         assert!(!is_newer_version("v1.5.13", "1.5.14"));
+    }
+
+    #[test]
+    fn registry_bearer_is_scoped_to_the_initial_request() {
+        let registry = Origin::Registry(Some("abc+123=="));
+        let headers = |host, hop| request_headers(registry, host, hop, "application/json");
+        assert!(headers("ghcr.io", 0).unwrap().contains("Bearer abc+123=="));
+        for host in ["ghcr.io", "pkg-containers.githubusercontent.com"] {
+            assert!(!headers(host, 1).unwrap().contains("Authorization"));
+        }
+        assert!(headers("ghcr.io.example.com", 0).is_err());
+        assert!(headers("evil.githubusercontent.com", 1).is_err());
+        assert!(request_headers(Origin::Registry(Some("a\r\nb")), "ghcr.io", 0, "*/*").is_err());
+        assert!(!is_trusted_download_url("https://ghcr.io/v2/"));
     }
 
     #[test]

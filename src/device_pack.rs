@@ -1,5 +1,6 @@
 //! Optional, signed additions to existing passive decoders. Never starts a timer or
 //! a downloader at startup. Only a manual check contacts the distribution channel.
+mod registry;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -11,8 +12,6 @@ use std::sync::{mpsc, Arc, OnceLock, RwLock};
 use storage::Repository;
 
 const BASE: u32 = 1;
-const URL: &str =
-    "https://raw.githubusercontent.com/youmikk/X-Battery/device-packs/rapoo-passive-v1.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Error {
@@ -83,12 +82,33 @@ pub(crate) fn rules() -> Arc<Rules> {
 }
 
 #[cfg(feature = "adaptation")]
-pub(crate) fn verify_file(path: &str) -> Result<String, String> {
+pub(crate) fn verify_file(path: &str, previous: Option<&str>) -> Result<String, String> {
     let bytes = storage::read_file(path.as_ref(), verify::LIMIT).map_err(|e| e.label())?;
     let cat =
         verify::verify(&bytes, verify::PUBLIC, crate::gui::APP_VERSION).map_err(|e| e.label())?;
+    if let Some(previous) = previous {
+        let raw = storage::read_file(previous.as_ref(), verify::LIMIT).map_err(|e| e.label())?;
+        let old =
+            verify::verify(&raw, verify::PUBLIC, crate::gui::APP_VERSION).map_err(|e| e.label())?;
+        if cat.revision <= old.revision || !cat.rules.extends(&old.rules) {
+            return Err("New revision must preserve every existing device".into());
+        }
+    }
     Ok(format!(
         "Verified revision {} ({} devices)",
+        cat.revision,
+        cat.rules.count()
+    ))
+}
+
+#[cfg(feature = "adaptation")]
+pub(crate) fn check_channel() -> Result<String, String> {
+    let bytes = registry::download().map_err(|e| e.label())?;
+    let cat =
+        verify::verify(&bytes, verify::PUBLIC, crate::gui::APP_VERSION).map_err(|e| e.label())?;
+    let digest = verify::hash(&bytes).map_err(|e| e.label())?;
+    Ok(format!(
+        "GHCR stable-v1 verified r{} ({} devices) sha256:{digest}",
         cat.revision,
         cat.rules.count()
     ))
@@ -124,12 +144,7 @@ fn run(candidate: Option<Candidate>) -> Response {
         *active().write().unwrap_or_else(|p| p.into_inner()) = installed;
         Ok(Outcome::Installed)
     } else {
-        let bytes = crate::store::portable::download_device_pack(URL, verify::LIMIT).map_err(
-            |e| match e {
-                crate::store::Failure::Windows(404) => Error::Unpublished,
-                _ => Error::Network,
-            },
-        )?;
+        let bytes = registry::download()?;
         check(bytes, &repo, &snapshot())
     }
 }

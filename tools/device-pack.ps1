@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory, ParameterSetName='Fixtures')][switch]$TestFixtures,
     [Parameter(Mandatory, ParameterSetName='Sign')][string]$Source,
     [Parameter(Mandatory, ParameterSetName='Sign')][string]$Minimum,
-    [Parameter(Mandatory, ParameterSetName='Sign')][string]$Before
+    [Parameter(Mandatory, ParameterSetName='Sign')][string]$Before,
+    [Parameter(ParameterSetName='Sign')][switch]$ActionsKey
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
@@ -64,7 +65,13 @@ try {
             } finally { [Array]::Clear($key,0,$key.Length) }
         }
     }
-    $key = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($secret), $null, 'CurrentUser')
+    if ($ActionsKey) {
+        if ([string]::IsNullOrWhiteSpace($env:DEVICE_PACK_PKCS8)) { throw 'Missing environment signing key' }
+        $key = [Convert]::FromBase64String($env:DEVICE_PACK_PKCS8)
+        $env:DEVICE_PACK_PKCS8 = $null
+    } else {
+        $key = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($secret), $null, 'CurrentUser')
+    }
     try {
         $read = 0
         $signer.ImportPkcs8PrivateKey($key, [ref]$read)
@@ -78,6 +85,7 @@ try {
     if ([IO.File]::ReadAllText($public).Trim() -cne $pub) { throw 'Signing key does not match the pinned public key' }
     $sourcePath = (Resolve-Path -LiteralPath $Source).Path
     $bundle = New-SignedBundle $signer ([IO.File]::ReadAllBytes($sourcePath)) $Minimum $Before
+    $signer.Dispose()
     $out = Join-Path $repo 'dist/device-packs'
     [void][IO.Directory]::CreateDirectory($out)
     $probe = Join-Path $repo 'dist/adaptation/x-battery-adapt.exe'
