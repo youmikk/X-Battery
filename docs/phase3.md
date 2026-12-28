@@ -14,28 +14,29 @@
 
 ### 发行与验证
 
-- 绿色版和商城版使用同一个固定 HTTPS 地址 `https://raw.githubusercontent.com/youmikk/X-Battery/device-packs/rapoo-passive-v1.json`。该路径位于独立的 `device-packs` 分支。检查请求不附带设备或用户信息。首次发布前地址可能返回 404，界面会显示「暂未发布设备包」。
+- 绿色版和商城版均从 [GitHub Packages](https://github.com/youmikk/X-Battery/pkgs/container/x-battery-device-pack) 获取 `ghcr.io/youmikk/x-battery-device-pack:stable-v1`。公开包通过 GHCR 匿名只读令牌访问，无需 GitHub 账号或 Docker。每次检查只下载 OCI 清单和其中唯一的数据层。程序先验证类型、长度与摘要，再对设备包验签。令牌只发往 GHCR，不随下载重定向发送。请求不包含设备清单。
 - 单文件上限 32 KiB。外层 JSON 的 `manifest`、`signature`、`data` 都是 Base64。Windows CNG 使用[内置公钥](../protocols/device-pack-public.txt)验证清单原始字节的 ECDSA P-256 / SHA-256 签名（P1363 格式）。清单绑定包 ID、格式版本、修订号、最低和最高应用版本、数据长度及 SHA-256。数据区最多 16 KiB、64 个型号。
-- `r1` 是内置基线。签名的[空基线](../protocols/channel-base.json)仅表示目前没有新增设备。自 `r2` 起，包中必须包含所有历史新增条目。多次检查相同文件不会重复安装；同版本不同文件、旧版本、重复 PID、内置或专用后端冲突、未知字段和越界报告长度会被拒绝。
+- `r1` 是内置基线。签名的[空基线](https://github.com/youmikk/X-Battery/blob/daea2747d34b116adf78a8d7021dc800723a079a/protocols/channel-v1.json)仅表示目前没有新增设备。自 `r2` 起，包中必须包含所有历史新增条目。多次检查相同文件不会重复安装；同版本不同文件、旧版本、重复 PID、内置或专用后端冲突、未知字段和越界报告长度会被拒绝。
 - 设备包写入当前用户缓存的 `device-packs-v1` 目录。文件以内容摘要命名。独占安装锁防止并发写入。暂存包落盘后重新验签，再原子切换 `active.json`，保留前一份有效包。每次扫描使用一份不可变快照；更新只能追加规则，先前的读取结果仍然适用。安装完成会请求重新扫描。
 - 离线启动时再验签，当前包损坏或不兼容时优先退回前一份有效包，其次退回内置库。索引记录最高已安装修订号，回退不会降低它。重新下载同一份有效文件可修复当前包。索引本身不可读时只用内置库并阻止安装，需先恢复索引。删除整个缓存也会删除本机版本记录。
 
 ### 维护者操作
 
 1. 先用[独立适配工具](../CONTRIBUTING.md#免编译试配)验证新 PID。对照官方读数，记录充电、休眠、唤醒及断连重连。使用[示例](../protocols/example-trial.json)的字段组织正式数据，在上一版数据基础上追加实测条目，并递增 `revision`。不要发布合成样本。
-2. 在 Windows PowerShell 7 中运行 `./tools/build-adaptation.ps1 -Offline`。签名脚本只在本机生成文件，调用适配工具的 `pack-verify` 再验签并检查当前工具版本兼容性。以下命令用空基线演示，版本范围含下限、不含上限。
+2. [渠道数据](../protocols/channel-v1.json)必须包含全部新增型号。完成审查并取得发布授权后，将数据提交到官方仓库 `v2`。[发布工作流](../.github/workflows/device-pack.yml)在渠道文件、工作流或发布脚本变动时触发。普通 PR、贡献者 Fork 及其他分支没有发布入口。
+3. 工作流会测试并构建适配工具，通过专用环境 `device-pack` 中的 `DEVICE_PACK_PKCS8` 签名，随后用客户端代码执行 `pack-verify`。用该次任务的 `GITHUB_TOKEN` 发布 `r<修订号>`，回读并验证后再将 `stable-v1` 指向该版本。重复任务复用已发布签名。拒绝用同一修订号替换内容，也拒绝删除、修改已登记条目或退回旧版本。当前签名适用范围为 `[1.6.0, 3.0.0)`。
+4. 首次发布后需在 GitHub Packages 设置中公开包。使用下面的命令从用户网络验证匿名下载。它只检查渠道，不安装、不查询设备。离线验证文件可用第二条命令。
 
 ```powershell
-./tools/device-pack.ps1 -Source ./protocols/channel-base.json -Minimum 1.6.0 -Before 3.0.0
+./dist/adaptation/x-battery-adapt.exe pack-check
 ./dist/adaptation/x-battery-adapt.exe pack-verify ./dist/device-packs/rapoo-passive-v1.json
 ```
 
-3. 核对签名文件和目标版本。获得发布授权后，单独将 `dist/device-packs/rapoo-passive-v1.json` 的原始字节发布到上述分支根目录。保留每版原始文件及源数据。同一版再次签名会生成不同文件，不可用重新签名的文件替换同一个线上修订号。
-4. 签名私钥只存在于签名者本机 `%LOCALAPPDATA%\X-Battery-Signing\device-pack-v1.dpapi`，由 Windows DPAPI 绑定当前用户。不要提交、上传或分发该文件。仅复制文件到另一台电脑无法恢复密钥。首次建立新渠道时才能用 `-Initialize`，已有公钥时脚本拒绝替换。迁移签名账户前需做好密钥保管和换钥计划，丢失密钥后需要先通过应用更新分发新公钥。
+5. 官方签名环境限制为 `v2`。受信分支上的工作流变更应与密钥许可同等审查。将来迁移到 `main` 前需同步调整工作流与环境分支策略。签名工具仍可使用原本机 Windows 用户的 DPAPI 备份做离线维护。云端发布不依赖本机，切勿将私钥或备份提交到仓库。更换公钥需要先通过程序更新分发新公钥。
 
 ### 验收范围
 
-离线测试用独立的临时签名身份验证篡改、冲突、版本区间、重复安装、并发锁、替换中断、回退和恢复。测试私钥不保留。正式渠道发布后仍需验证绿色版及商城版的实际联网检查、缓存路径与新型号实机识别。
+离线测试用独立的临时签名身份验证篡改、冲突、版本区间、重复安装、并发锁、替换中断、回退和恢复。测试私钥不保留。[首发工作流](https://github.com/youmikk/X-Battery/actions/runs/52327291796)已发布 r1，适配工具已通过匿名下载和签名验证。绿色版及商城版图形界面的新增设备安装、缓存路径与新型号识别仍需实机验证。
 
 ## ROG 调度
 

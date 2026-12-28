@@ -1,6 +1,6 @@
 # X-Battery 隐私政策 / Privacy Policy
 
-最后更新 / Last updated: 2026-11-25
+最后更新 / Last updated: 2026-12-28
 
 ## 中文
 
@@ -21,6 +21,10 @@ X-Battery 是用于读取外设电量并调整支持的鼠标参数的 Windows �
 - 通过应用提交的反馈历史、待确认的请求和回复密钥，使用 Windows DPAPI 加密保存在设置目录的 `feedback-history.dat`，由当前 Windows 用户保护。回复密钥不写入日志、诊断或公开议题。
 
 软件问题可通过应用内反馈提交，并自行选择是否附带脱敏诊断摘要。`device-report` 等命令行报告仍可使用；本地日志和导出的报告不会自动上传。
+
+### 手动检查设备适配库
+
+仅在您主动检查设备适配库时，程序才会从 GitHub Container Registry 匿名获取签名数据包。GitHub 及其下载服务会处理 IP 地址、应用版本等必要的请求信息。程序不发送设备清单、序列号、电量或反馈内容。确认安装后，设备包保存在本机缓存中，供离线使用及故障回退。检查和安装都不需要登录 GitHub。详情请参阅 [GitHub 隐私声明](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)。
 
 ### 微软商店更新与评价
 
@@ -71,6 +75,10 @@ The following data stays on your computer:
 - In-app feedback history, requests awaiting confirmation, and reply keys, encrypted with Windows DPAPI in `feedback-history.dat` in the settings directory and protected for the current Windows user. Reply keys are not written to logs, diagnostics, or public issues.
 
 Software issues can be submitted through in-app feedback, with an optional privacy-safe diagnostic summary. Command-line reports such as `device-report` remain available; local logs and exported reports are not uploaded automatically.
+
+### Manual device library checks
+
+Only when you request a device library check does the app fetch signed data from GitHub Container Registry anonymously. GitHub and its download services process request information such as the IP address and app version. The request excludes device lists, serial numbers, readings and feedback. When you confirm installation, the app caches the pack locally for offline use and recovery. No GitHub sign-in is required. See the [GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 ### Microsoft Store updates and reviews
 
