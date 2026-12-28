@@ -1,0 +1,54 @@
+# Exercise the packaged stdio process without accessing user settings or devices.
+param([Parameter(Mandatory)][string]$Exe)
+$ErrorActionPreference = 'Stop'
+$root = Join-Path ([IO.Path]::GetTempPath()) ("xb-mcp-" + [Guid]::NewGuid().ToString('N'))
+$dir = [IO.Directory]::CreateDirectory((Join-Path $root 'rog-mouse-ctl'))
+$marker = Join-Path $dir.FullName 'mcp-access.txt'
+
+function Start-AdaptationMcp {
+    $info = [Diagnostics.ProcessStartInfo]::new((Resolve-Path -LiteralPath $Exe).Path, 'mcp')
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.EnvironmentVariables['LOCALAPPDATA'] = $root
+    return [Diagnostics.Process]::Start($info)
+}
+function Read-AdaptationReply($Child) {
+    $line = $Child.StandardOutput.ReadLineAsync()
+    if (!$line.Wait(5000)) { throw 'No MCP reply' }
+    return ($line.Result | ConvertFrom-Json)
+}
+function Assert-AccessDenied($Child) {
+    if (!$Child.WaitForExit(5000) -or $Child.ExitCode -eq 0 -or $Child.StandardOutput.ReadToEnd()) {
+        throw 'MCP should deny access without a reply'
+    }
+}
+
+$client = $null
+try {
+    $client = Start-AdaptationMcp
+    Assert-AccessDenied $client
+    $client.Dispose()
+    [IO.File]::WriteAllText($marker, "inspect_hid:v1`n", [Text.Encoding]::ASCII)
+    $client = Start-AdaptationMcp
+    $client.StandardInput.WriteLine('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{},"capabilities":{}}}')
+    if ((Read-AdaptationReply $client).result.serverInfo.name -ne 'x-battery-adapt') { throw 'Initialization failed' }
+    $client.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
+    $client.StandardInput.WriteLine('{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
+    $tools = (Read-AdaptationReply $client).result.tools
+    if ($tools.Count -ne 1 -or $tools[0].name -ne 'inspect_hid') { throw 'Unexpected tool set' }
+    [IO.File]::WriteAllText($marker, "off`n", [Text.Encoding]::ASCII)
+    $client.StandardInput.WriteLine('{"jsonrpc":"2.0","id":3,"method":"ping"}')
+    Assert-AccessDenied $client
+    Write-Host 'MCP default denial, handshake, tool list and revocation passed'
+} finally {
+    if ($client) {
+        if (!$client.HasExited) { $client.StandardInput.Close() }
+        $client.Dispose()
+    }
+    [IO.File]::Delete($marker)
+    [IO.Directory]::Delete($dir.FullName)
+    [IO.Directory]::Delete($root)
+}

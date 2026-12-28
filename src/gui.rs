@@ -2115,6 +2115,7 @@ pub fn run(
         _ => 0,
     };
     canvas.with_ui_mut(|u| {
+        u.mcp_access = crate::mcp_access::enabled();
         u.mode = mode;
         u.theme_pref = theme_pref;
         if after_update {

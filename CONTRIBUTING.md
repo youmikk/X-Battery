@@ -23,7 +23,28 @@
 
 获得该次许可后，在贡献者自己的 Fork 启用 Actions，推送 `adapt/` 分支触发 **Regression checks**。检查运行的提交 SHA，下载同一 SHA 的 `x-battery-adapt-<SHA>` 构建产物。已存在该分支时核对它是否属于本次工作，禁止强推。不要为了构建提前开 PR。已上传的分支不会因为之后拒绝 PR 自动消失。
 
+## 免编译试配
+
+有本阶段的独立适配版 EXE 即可，无需 Rust、MCP 或云端构建。当前只支持雷柏 `24AE`、Usage Page `FF00` 的两组[被动电量协议](docs/rapoo-passive.md)。适配版只在本次命令中使用模板，普通版不会安装试配文件。
+
+用[合成示例](protocols/example-trial.json)离线检查格式，再回放一帧。预期读数为 73%，充电状态未知。这两步均不访问设备。
+
+```powershell
+$probe = './dist/adaptation/x-battery-adapt.exe'
+& $probe template-check ./protocols/example-trial.json
+& $probe template-replay ./protocols/example-trial.json "BB B0 00 00 00 01 49"
+& $probe template-table
+```
+
+实测时，复制示例为 `trial.json`，填写有协议依据的型号、未登记的四位十六进制 PID、唯一 Usage（`0002` 或 `000E`）及实际 Input 字节数（含报告 ID）。鼠标 `vt9` 至少 7 字节，键盘 `v700` 至少 9 字节。回放必须提供等长帧。已有型号、重复目标、额外指令和未知协议均会被拒绝。
+
+持有者确认目标设备和监听操作后，退出正式版并只保留一台目标设备。运行 `& $probe template-try ./trial.json --listen`。程序只在唯一匹配接口上以只读方式等待最多 500 毫秒、32 帧，不发查询、不保存原始帧。超时可能是设备没在窗口内广播，请在有状态变化时重试。记录官方读数和实测结果，切勿据一次超时断定不支持。
+
 ## 可选的本地 MCP 接口检查
+
+**默认关闭**。先在同一 Windows 用户的新版普通程序中打开「设置 → 数据与存储 → 设备适配 → 允许本地 MCP 访问」。开关只记录本机许可，普通程序无需常驻。开关不会启动子进程、打开端口或注册客户端。旧版适配工具不检查此开关，请将客户端指向新版。
+
+有些客户端会在连接或发现工具时自动拉起已配置的命令。关闭时新版工具直接退出。已连接的进程在下一次请求时复查权限并拒绝执行，空闲期间不轮询；客户端关闭标准输入后进程退出。开关只管 MCP，不影响直接运行的命令行工具。
 
 用支持本地 stdio 的 MCP 客户端启动 `dist/adaptation/x-battery-adapt.exe`，命令参数为 `mcp`。客户端的命令路径应填本机 EXE 的绝对路径。此入口只在独立适配版提供，普通版不会自动开启服务。协议参考 [MCP 2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle)。
 

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "vid": "24AE",
+  "devices": [
+    {"name":"Example only","pid":"F001","protocol":"vt9","usages":["0002"],"input_len":7}
+  ]
+}

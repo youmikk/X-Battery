@@ -1,4 +1,5 @@
 //! Optional console build. Do not dispatch normal UI, settings, update or raw commands.
+use crate::backends::readonly_table::templates::{self, TrialMode};
 use std::process::ExitCode;
 mod mcp;
 
@@ -9,6 +10,8 @@ enum Operation {
     Inventory,
     Probe,
     Mcp,
+    Table,
+    Trial(String, TrialMode),
 }
 
 fn parse(args: &[String]) -> Option<Operation> {
@@ -16,6 +19,17 @@ fn parse(args: &[String]) -> Option<Operation> {
         [] => Some(Operation::Interactive),
         [cmd] if cmd == "version" => Some(Operation::Version),
         [cmd] if cmd == "mcp" => Some(Operation::Mcp),
+        [cmd] if cmd == "template-table" => Some(Operation::Table),
+        [cmd, path] if cmd == "template-check" => {
+            Some(Operation::Trial(path.clone(), TrialMode::Check))
+        }
+        [cmd, path, hex] if cmd == "template-replay" => Some(Operation::Trial(
+            path.clone(),
+            TrialMode::Replay(hex.clone()),
+        )),
+        [cmd, path, flag] if cmd == "template-try" && flag == "--listen" => {
+            Some(Operation::Trial(path.clone(), TrialMode::Listen))
+        }
         [cmd] if cmd == "device-report" => Some(Operation::Inventory),
         [cmd, flag] if cmd == "device-report" && flag == "--probe" => Some(Operation::Probe),
         _ => None,
@@ -23,11 +37,14 @@ fn parse(args: &[String]) -> Option<Operation> {
 }
 
 fn report(probe: bool) -> ExitCode {
-    let output = if probe {
+    display(if probe {
         crate::diagnostics::device::collect_probe()
     } else {
         crate::diagnostics::device::collect()
-    };
+    })
+}
+
+fn display(output: Result<String, String>) -> ExitCode {
     match output {
         Ok(text) => {
             println!("{text}");
@@ -42,6 +59,8 @@ fn report(probe: bool) -> ExitCode {
 
 pub(super) fn run(args: Vec<String>) -> ExitCode {
     match parse(&args) {
+        Some(Operation::Table) => display(templates::table()),
+        Some(Operation::Trial(path, mode)) => display(templates::run(&path, mode)),
         Some(Operation::Mcp) => match mcp::serve() {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
@@ -74,7 +93,7 @@ pub(super) fn run(args: Vec<String>) -> ExitCode {
             }
         }
         None => {
-            eprintln!("Usage: x-battery-adapt.exe [version | device-report [--probe] | mcp]");
+            eprintln!("Usage: x-battery-adapt.exe [version | device-report [--probe] | mcp | template-table | template-check FILE | template-replay FILE HEX | template-try FILE --listen]");
             ExitCode::FAILURE
         }
     }
@@ -91,6 +110,10 @@ mod tests {
             "raw A5 01",
             "device-report --probe --save",
             "--probe",
+            "mcp --probe",
+            "template-try file",
+            "template-try file --write",
+            "template-check file --listen",
         ] {
             assert_eq!(
                 parse(&cmd.split_whitespace().map(String::from).collect::<Vec<_>>()),

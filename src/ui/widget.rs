@@ -191,6 +191,7 @@ pub enum Pref {
     UpdateNotify,
     AutoStart,
     BatteryHistory,
+    McpAccess,
     /// 电量页：充满效果开关（这个**是**写设备的）。
     FullEffect,
     /// 性能页：角度吸附开关。
@@ -474,6 +475,7 @@ pub struct Ui {
     pub page: Page,
     settings_origin: Page,
     pub settings_section: SettingsSection,
+    pub mcp_access: bool,
     settings_scroll: [f32; SettingsSection::COUNT],
     settings_content_h: [f32; SettingsSection::COUNT],
     pub home_excluded: bool,
@@ -615,6 +617,7 @@ impl Default for Ui {
             page: Page::Home,
             settings_origin: Page::Home,
             settings_section: SettingsSection::General,
+            mcp_access: false,
             settings_scroll: [0.0; SettingsSection::COUNT],
             settings_content_h: [0.0; SettingsSection::COUNT],
             home_excluded: false,

@@ -2,6 +2,8 @@
 
 [English](COMPATIBILITY.en.md)
 
+[雷柏被动电量模板](rapoo-passive.md)列出首批从内置型号数据生成的接口和协议范围。[本地试配指南](../CONTRIBUTING.md#免编译试配)适用于尚未登记的新 PID。
+
 ## 待实机验证的接收器
 
 Harpe II Ace、ATK Zero 8K L1 可在匹配条件下切换 DPI 和回报率。V500PRO、V98Pro V4 8K 增加电量读取路径。MX301 PRO、达尔优 EM905 为试验性只读支持。新增雷柏 M350 接收器监听、多彩 M900 Pro 8K 广播解析和迈从 V9 PRO 耳机备用接口回退。详见[型号和接口限制](PROTOCOLS.md)。

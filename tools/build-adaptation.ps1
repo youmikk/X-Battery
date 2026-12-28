@@ -7,7 +7,7 @@ try {
     $options = @('--release', '--locked', '--features', 'adaptation', '--bin', 'x-battery',
                  '--target-dir', 'target/adaptation')
     if ($Offline) { $options += '--offline' }
-    foreach ($filter in 'compatibility::', 'adaptation::') {
+    foreach ($filter in 'compatibility::', 'adaptation::', 'mcp_access::', 'readonly_table::templates::') {
         & cargo test @options $filter -- --test-threads=1
         if ($LASTEXITCODE) { throw "Test failed: $filter" }
     }
@@ -18,6 +18,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $version -notmatch '^X-Battery adaptation ') {
         throw 'Unexpected executable. Refusing to package.'
     }
+    & "$PSScriptRoot/test-adaptation-mcp.ps1" -Exe $exe
     $dir = New-Item -ItemType Directory -Force -Path 'dist/adaptation'
     $path = Join-Path $dir.FullName 'x-battery-adapt.exe'
     Copy-Item -LiteralPath $exe -Destination $path

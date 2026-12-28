@@ -107,6 +107,10 @@ fn dispatch(
 }
 
 pub(super) fn serve() -> io::Result<()> {
+    if !crate::mcp_access::enabled() {
+        eprintln!("MCP 已关闭。请在 X-Battery 设置 → 数据与存储中开启。 / Enable MCP in Settings → Data & storage.");
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let mut stage = Stage::New;
@@ -121,6 +125,10 @@ pub(super) fn serve() -> io::Result<()> {
         }
         if n as u64 > MAX_LINE {
             return Err(io::ErrorKind::InvalidData.into());
+        }
+        // Recheck after the blocking read. Revocation also applies to an idle client.
+        if !crate::mcp_access::enabled() {
+            return Err(io::ErrorKind::PermissionDenied.into());
         }
         let response = match serde_json::from_slice(&line) {
             Ok(request) => dispatch(&mut stage, request, inventory),

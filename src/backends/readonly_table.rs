@@ -12,6 +12,7 @@ use std::{
 
 pub struct ReadonlyTable;
 mod em905;
+pub(crate) mod templates;
 mod vgn_wireless;
 
 const UNAVAILABLE: &str = "设备暂未响应，请唤醒或检查连接后重试";
@@ -2722,16 +2723,8 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "SteelSeries Rival 650 Wireless", vid: 0x1038, pid: 0x1726, usage_page: 0xffc0, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::SteelSeriesRivalMouse { cmd: 0xaa } },
     ProtoEntry { name: "SteelSeries Rival 650 Wireless", vid: 0x1038, pid: 0x172b, usage_page: 0xffc0, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::SteelSeriesRivalMouse { cmd: 0xaa } },
     ProtoEntry { name: "SteelSeries Sensei Pro / Rival Pro", vid: 0x1038, pid: 0x1880, usage_page: 0xffc0, usage: 0x0001, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::SteelSeriesRivalMouse { cmd: 0x92 } },
-    // 雷柏 VT9 PRO / Air（零写入只读）& V700DIY-98 长续航版键盘（避开 rapoo_vt3pro / rapoo_legacy 既有 PID）
+    // VT9 主动 Feature 接口。被动 Input 表项见 protocols/rapoo-passive.json。
     ProtoEntry { name: "Rapoo VT9 PRO Dual 8K", vid: 0x24ae, pid: 0x1221, usage_page: 0xff0b, usage: 0x0104, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Feature2A },
-    ProtoEntry { name: "Rapoo VT9 PRO Dual 8K", vid: 0x24ae, pid: 0x1221, usage_page: 0xff00, usage: 0x000e, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Passive },
-    ProtoEntry { name: "Rapoo VT9 Air", vid: 0x24ae, pid: 0x1200, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Passive },
-    ProtoEntry { name: "Rapoo VT9 PRO", vid: 0x24ae, pid: 0x1211, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Passive },
-    ProtoEntry { name: "Rapoo Wireless Mouse", vid: 0x24ae, pid: 0x1214, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Passive },
-    ProtoEntry { name: "Rapoo VT9 PRO", vid: 0x24ae, pid: 0x1601, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Passive },
-    ProtoEntry { name: "Rapoo VT9 PRO (USB)", vid: 0x24ae, pid: 0x4405, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Passive },
-    ProtoEntry { name: "Rapoo V700DIY-98 长续航版", vid: 0x24ae, pid: 0x1924, usage_page: 0xff00, usage: 0, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::RapooV700Passive },
-    ProtoEntry { name: "Rapoo V700DIY-98 长续航版 (USB)", vid: 0x24ae, pid: 0x4824, usage_page: 0xff00, usage: 0, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::RapooV700Passive },
     // 联想拯救者 Legion M7 / M5 / M5 Pro（依据官方 Legion Edge DLL 520B Feature 0x09 协议）
     ProtoEntry { name: "Lenovo Legion M7", vid: 0x17ef, pid: 0x6166, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LenovoLegion520 { wireless: true } },
     ProtoEntry { name: "Lenovo Legion M7 (USB)", vid: 0x17ef, pid: 0x6168, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LenovoLegion520 { wireless: false } },
@@ -3139,14 +3132,13 @@ fn match_entry(i: &HidInterface) -> Option<&'static ProtoEntry> {
     // 若表中已为该 VID/PID 的同一 Usage 集合声明精确条目，则不再回退到通配条目，
     // 既避免同一设备辅助接口（如 3654:6901 的 64B FF02:0002）生成重复卡片，
     // 又不影响共享 VID 下不同 Usage 集合的通配识别（如 362D FF0A / 374A usage=2）。
-    if let Some(exact) = TABLE
-        .iter()
+    let entries = || TABLE.iter().chain(templates::entries(i.vendor_id));
+    if let Some(exact) = entries()
         .find(|entry| entry.pid != 0 && entry.pid == i.product_id && matches_iface(entry))
     {
         return Some(exact);
     }
-    if TABLE
-        .iter()
+    if entries()
         .any(|entry| entry.pid != 0 && entry.pid == i.product_id && matches_usage(entry))
     {
         return None;
@@ -8486,7 +8478,7 @@ impl DeviceBackend for ReadonlyTable {
 mod tests {
     use super::*;
 
-    fn iface(
+    pub(super) fn iface(
         vid: u16,
         pid: u16,
         up: u16,

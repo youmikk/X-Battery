@@ -688,6 +688,17 @@ fn settings_data(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     }
     c.y = card.bottom();
 
+    use crate::ui::feedback::text;
+    c.h2(p, text("设备适配", "Device support"), false);
+    let card = c.card(p, layout::ROW_H);
+    let ctl = row_label(p, row_area(card, card.y),
+        text("允许本地 MCP 访问", "Allow local MCP access"),
+        Some(text("仅在客户端调用适配工具时检查 HID 接口，不随软件启动",
+            "Inspect HID interfaces on client request. No automatic startup.")), 44.0);
+    let sw = R::new(ctl.x + 4.0, ctl.cy() - 10.0, 40.0, 20.0);
+    p.switch(sw, ui.mcp_access, true);
+    ui.hot(sw, Act::Toggle(Pref::McpAccess));
+    c.y = card.bottom();
 }
 
 fn settings_about(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {

@@ -27,6 +27,7 @@ mod device_core;
 mod diagnostics;
 mod history;
 mod linkstate;
+mod mcp_access;
 mod mock;
 mod notifications;
 mod ops;

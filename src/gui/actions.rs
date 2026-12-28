@@ -1479,6 +1479,19 @@ pub(super) fn toggle_pref(env: &UiEnv, p: Pref) {
                 }
             ));
         }
+        Pref::McpAccess => {
+            let on = !env.canvas.with_ui(|ui| ui.mcp_access);
+            if let Err(error) = crate::mcp_access::set(on) {
+                env.say(crate::trf!("✘ 保存设置失败：{e}", e = error));
+                return;
+            }
+            env.canvas.with_ui_mut(|ui| ui.mcp_access = on);
+            env.say(if on {
+                crate::ui::feedback::text("已允许按需调用 MCP", "MCP access allowed on demand")
+            } else {
+                crate::ui::feedback::text("已关闭 MCP 访问", "MCP access disabled")
+            });
+        }
         Pref::FullBatteryNotify => {
             if !(env.notifications_supported)() {
                 return;
