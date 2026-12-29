@@ -186,9 +186,14 @@ fn report_id(api: &HidApi, i: &HidInterface) -> Option<u8> {
 // #156: some NK receivers expose additional HID reports. Only the battery
 // reader may use that layout. Configuration still requires report_id().
 fn nk_receiver(i: &HidInterface) -> bool {
-    management(i) && i.product_id == 0x1216
+    management(i)
         && (i.input_len, i.output_len, i.feature_len) == (64, 64, 0)
-        && i.product.trim().eq_ignore_ascii_case("NK mouse NANO dongle")
+        && match i.product_id {
+            0x1216 => i.product.trim().eq_ignore_ascii_case("NK mouse NANO dongle"),
+            // #188 and ferloom #417 confirm the same battery exchange on the 8K receiver.
+            0x11dc => i.product.trim().eq_ignore_ascii_case("NK mouse 8K NANO dongle"),
+            _ => false,
+        }
 }
 
 fn battery_report_id(api: &HidApi, i: &HidInterface) -> Option<u8> {
@@ -1254,6 +1259,18 @@ mod tests {
         assert_eq!(sample.battery.unwrap().percent, Some(48));
         assert!(!sample.dpi.writable && !sample.polling_rate.writable);
         i.product_id = 0x11dc;
+        assert!(!nk_receiver(&i));
+        i = interface_pid(0x11dc, "nk8k");
+        i.product = "NK mouse 8K NANO dongle".into();
+        assert!(nk_receiver(&i));
+        // Public 11DC battery sample (ferloom #417), padded to the HID capacity.
+        let mut frame = vec![0; 64];
+        frame[..10].copy_from_slice(&[8, 0x72, 0, 5, 0, 7, 1, 0x5b, 0xb3, 0x10]);
+        let t = target(&i, &parent_pid(0x11dc, "nk8k"));
+        let sample = read_with(&t, OUTPUT_ID, |_| Some(frame.clone())).unwrap();
+        assert_eq!(sample.battery.unwrap().percent, Some(91));
+        assert!(!sample.dpi.writable && !sample.polling_rate.writable);
+        i.feature_len = 64;
         assert!(!nk_receiver(&i));
         i.product_id = 0x1216;
         i.product.clear();

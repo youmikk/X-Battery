@@ -297,6 +297,7 @@ enum ProtoKind {
     RapooVt9Feature2A,
     /// 雷柏 VT9 PRO / VT9 Air 被动电量通道（FF00:0002 / FF00:000E 零写入监听 `0xBB B0`）。
     RapooVt9Passive,
+    RapooVt1ProPassive,
     /// 雷柏 V700DIY-98 长续航版键盘（24AE:1924/4824，FF00:0002/000E 零写入监听 `0xBD 01` / `0x07`）。
     RapooV700Passive,
     /// 联想拯救者 Legion M7 / M5 / M5 Pro（17EF，FF02:0002 Feature `0x09` 520B：`0x07` 在线 + `0x09` 电量）。
@@ -340,6 +341,8 @@ struct ProtoEntry<'a> {
 
 /// 精确匹配的只读外设协议表（按具体 VID/PID 登记，避免盲扫不兼容设备）。
 const TABLE: &[ProtoEntry] = &[
+    // #180: the receiver exposes both 7-byte and 10-byte FF00:0002 collections.
+    ProtoEntry { name: "Rapoo VT1 Pro", vid: 0x24ae, pid: 0x1230, usage_page: 0xff00, usage: 2, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt1ProPassive },
     ProtoEntry { name: "Dareu EM905", vid: 0x25a7, pid: 0xfa93, usage_page: 0xff02, usage: 2, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Em905Split },
     // ── 海盗船 Corsair 键盘与耳机（无线鼠标由 corsair_mouse 后端负责读写）──
     ProtoEntry {
@@ -2283,6 +2286,7 @@ fn capacities_match(proto: ProtoKind, i: &HidInterface) -> bool {
         ProtoKind::SteelSeriesRivalMouse { .. } => i.output_len >= 64 && i.input_len >= 4,
         ProtoKind::RapooVt9Feature2A => (10..=4096).contains(&i.feature_len),
         ProtoKind::RapooVt9Passive => (7..=4096).contains(&i.input_len),
+        ProtoKind::RapooVt1ProPassive => (i.input_len, i.output_len, i.feature_len) == (7, 7, 0),
         ProtoKind::RapooV700Passive => {
             matches!(i.usage, 0x0002 | 0x000e) && (9..=4096).contains(&i.input_len)
         }
@@ -2653,6 +2657,15 @@ fn parse_compx17(buf: &[u8]) -> Option<Parsed> {
     }
     let mv = u16::from_be_bytes([buf[8], buf[9]]);
     Some(exact_battery(buf[6], Some(buf[7] != 0), (mv > 0).then_some(mv)))
+}
+
+fn parse_compx17_output_reply(request: &[u8; 17], reply: &[u8]) -> Option<Parsed> {
+    // Some receivers echo the request before delivering the measurement.
+    // Compare the body so a transport that changes the report ID also rejects the echo.
+    if reply.len() != request.len() || reply[1..16] == request[1..16] {
+        return None;
+    }
+    parse_compx17(reply)
 }
 
 fn valid_compx17(buf: &[u8]) -> Option<()> {
@@ -5500,9 +5513,9 @@ fn query_entry(api: &HidApi, i: &HidInterface, entry: &ProtoEntry) -> Result<Par
             let mut dev = HidDevice::open(i)?;
             let req = build_compx17_battery();
             let resp = dev
-                .transact_control_output(&req, QUERY_TIMEOUT_MS, |r| parse_compx17(r).is_some())
+                .transact_control_output(&req, QUERY_TIMEOUT_MS, |r| parse_compx17_output_reply(&req, r).is_some())
                 .ok_or(UNAVAILABLE)?;
-            parse_compx17(&resp).ok_or_else(|| UNAVAILABLE.into())
+            parse_compx17_output_reply(&req, &resp).ok_or_else(|| UNAVAILABLE.into())
         }
         ProtoKind::VaxeeFeature => {
             let mut ch = feature::FeatureChannel::open(i)?;
@@ -7274,6 +7287,9 @@ fn query_entry(api: &HidApi, i: &HidInterface, entry: &ProtoEntry) -> Result<Par
             parse_rapoo_vt9_feature2a(&resp).ok_or_else(|| UNAVAILABLE.into())
         }
         ProtoKind::RapooVt9Passive => read_passive(i, parse_rapoo_vt9_passive),
+        ProtoKind::RapooVt1ProPassive => read_passive_for(i, Duration::from_millis(3500), |frame| {
+            (frame.len() == 7).then(|| parse_rapoo_vt9_passive(frame)).flatten()
+        }),
         ProtoKind::RapooV700Passive => read_passive(i, parse_rapoo_v700_passive),
         ProtoKind::LenovoLegion520 { wireless } => {
             let mut ch = feature::FeatureChannel::open_with_length(i, 520)?;
@@ -7725,6 +7741,32 @@ mod tests {
             serial: String::new(),
         }
     }
+    #[test]
+    fn compx_output_echo_is_not_an_empty_battery() {
+        let request = build_compx17_battery();
+        let mut reply = request;
+        assert!(parse_compx17_output_reply(&request, &reply).is_none());
+        reply[0] = 9;
+        assert!(parse_compx17_output_reply(&request, &reply).is_none());
+        reply[5] = 1;
+        reply[16] = compx_checksum(reply[..16].try_into().unwrap());
+        assert_eq!(parse_compx17_output_reply(&request, &reply), Some(exact_battery(0, Some(false), None)));
+    }
+
+    #[test]
+    fn rapoo_vt1_pro_uses_only_the_seven_byte_status_collection() {
+        let status = iface(0x24ae, 0x1230, 0xff00, 2, 1, (7, 7, 0));
+        assert_eq!(match_entry(&status).unwrap().proto, ProtoKind::RapooVt1ProPassive);
+        for other in [
+            iface(0x24ae, 0x1230, 0xff00, 2, 1, (10, 10, 0)),
+            iface(0x24ae, 0x1230, 0xff00, 2, 1, (7, 7, 1)),
+            iface(0x24ae, 0x1230, 0xff00, 0x0e, 1, (32, 32, 0)),
+            iface(0x24ae, 0x1230, 1, 2, 1, (8, 0, 0)),
+        ] {
+            assert!(match_entry(&other).is_none());
+        }
+    }
+
 
     #[test]
     fn cloud_iii_s_uses_only_the_battery_collection() {
