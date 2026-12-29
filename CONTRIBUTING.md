@@ -100,6 +100,8 @@ node tools/adaptation-report.mjs target/verification.json
 
 ## 提交前单独询问
 
+先核实测试版对应的完整 40 位提交号，填到验证表的 `testedCommit`。云端构建以 Actions 中的 SHA 为准，本地构建取编译时干净工作区的 `git rev-parse HEAD`。若适配有变动，请重新构建和核实。准备 PR 时填写 `model`（型号）、`connection`（连接方式）、`source`（公开项目及固定提交、许可、样本性质，或注明实测来源）和 `issue`（正整数或 null）。不要填写个人路径或序列号。对照结果只代表持有者填写的记录。
+
 可用本地预览命令列出个人 Fork 的拟提交内容。先核实用户名、仓库可见性和官方目标分支，再替换示例参数。命令只读本机 Git 历史，不连接 GitHub。需在干净的 `adapt/型号` 分支运行。第一个命令用于询问云构建许可，第二个根据持有者填写的实测记录决定是否展示 PR 选项。
 
 ```powershell
@@ -118,6 +120,21 @@ node tools/adaptation-preview.mjs example public refs/remotes/upstream/v2 target
 - **仅在明确选择提交后**，核对 `gh auth status`，检查已有 Fork 和同一来源分支的 PR。若尚未推送，向持有者的 Fork 推送预览过的提交。比较预览与实际 SHA，发生变化时重新展示差异。目标分支用维护者指定的集成分支，未指定时用官方默认分支；不得将未发布的 v2 整条历史误带入仅针对 main 的设备适配。
 - 有相同 PR 时返回现有链接，避免重复创建。新 PR 写清设备和连接方式、来源、测试数据性质、实机及未测范围，用 `Refs #编号` 关联议题，返回 PR 链接。不要直推官方 main、自动合并或关闭议题。
 - **云构建许可只适用于那一次构建。** 未答复、拒绝或取消均不再上传。选择导出时仅保存已审查差异。实测没通过则继续排查，不进入成功提交询问。
+
+### 可选的交互式贡献命令
+
+在个人电脑的交互式终端运行。需要 Git、Node.js 22+ 和已登录个人账号的 GitHub CLI。先在 GitHub 核对账号、Fork 的可见范围及 Actions 设置。工具只支持公开的个人 Fork。将 `example` 换成个人登录名，使用当前官方目标分支的完整历史。按需要单独选择一条命令。
+
+~~~powershell
+# 只有需要云构建时才用，需本人输入“云构建”与当前提交短号
+node tools/adaptation-contribute.mjs build example refs/remotes/upstream/v2
+# Actions 成功后，下载并校验相同提交的构建，只保存到 target 下的新目录
+node tools/adaptation-contribute.mjs download example refs/remotes/upstream/v2
+# 实测通过后单独选择，需本人输入“提交 PR”与当前提交短号
+node tools/adaptation-contribute.mjs pr example refs/remotes/upstream/v2 target/verification.json
+~~~
+
+先检查终端列出的每次提交、身份和实际差异。回车取消，输入「导出补丁」仅在 target 下另存净差异。请勿代替持有者输入确认词。未确认的 build 和 pr 不联网。确认后会核对个人账号、官方基线和 Fork 来源，必要时创建公开 Fork。新建 Fork 可能尚未就绪，请先在 GitHub 查看进度。同名分支指向其他提交时请换用新的适配分支。已有相同 PR 时返回其链接。工具不会启用 Actions、强推、替你运行下载的程序或自动合并。构建没启动时先核对 Fork 的 Actions 权限，已有同一提交不会重复推送触发构建。上传中断后先查看远端状态，已成功的步骤不会自动撤销。
 
 ## 维护者验证
 

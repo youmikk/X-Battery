@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { fields } from './adaptation-report.mjs';
 import { preview } from './adaptation-preview.mjs';
 
-const record = {ownerConfirmed:true, goals:['battery'],checks:Object.fromEntries(Object.keys(fields).map(k=>[k,'pass']))};
+const record = {testedCommit:'a'.repeat(40),ownerConfirmed:true, goals:['battery'],checks:Object.fromEntries(Object.keys(fields).map(k=>[k,'pass']))};
 const commit = {sha:'a'.repeat(40),changes:[{file:'protocols/mice/vxe.json',added:1,removed:0}],patch:'+sample',message:'sample'};
 const input = {owner:'example',visibility:'public',base:'v2',branch:'adapt/我的鼠标',commits:[commit]};
 
@@ -29,12 +29,15 @@ test('only owner-confirmed tests reach the four choices, never an automatic PR',
 test('rejects sensitive intermediate commits, unrelated files and official pushes',()=>{
   for(const bad of [
     {...commit,patch:'+serial = "private"'},
+    {...commit,patch:'+序列号：private'},
+    {...commit,patch:'+D:\\private\\owner'},
     {...commit,message:'AA:BB:CC:DD:EE:FF'},
     {...commit,changes:[{...commit.changes[0],file:'report.txt'}]},
     {...commit,changes:[{...commit.changes[0],added:NaN}]},
   ]) assert.throws(()=>preview({...input,commits:[bad,commit]}));
   assert.throws(()=>preview({...input,owner:'youmikk'}));
   assert.throws(()=>preview({...input,branch:'main'}));
+  assert.throws(()=>preview({...input,branch:'adapt/aa-bb-cc-dd-ee-ff'}));
 });
 test('CLI only reads a clean local history and lists each commit without remote operations', t=>{
   const cwd=mkdtempSync(join(tmpdir(),'xb-preview-'));

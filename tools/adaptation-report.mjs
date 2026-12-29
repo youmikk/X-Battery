@@ -29,12 +29,14 @@ export function assess(record) {
   if (pending.length) notes.push('缺少通过结果：' + pending.map(k => fields[k]).join('、'));
   if (Object.values(checks).includes('fail')) notes.push('仍有失败项，请继续排查。');
   notes.push(ready ? '可预览差异并询问是否贡献。尚未获得提交许可。' : '暂不询问提交 PR。');
-  return { ready, text: ['| 验证项 | 结果 |','|---|---|',...rows,'',...notes].join('\n') };
+  const table = ['| 验证项 | 结果 |','|---|---|',...rows].join('\n');
+  return { ready, table, text: [table,'',...notes].join('\n') };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!process.argv[2]) {
-    console.log(JSON.stringify({ goals:['battery'], ownerConfirmed:false,
+    console.log(JSON.stringify({ testedCommit:'', model:'', connection:'', source:'', issue:null,
+      goals:['battery'], ownerConfirmed:false,
       checks:Object.fromEntries(Object.keys(fields).map(k => [k,'untested'])) }, null, 2));
   } else {
     try {
