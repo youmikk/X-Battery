@@ -30,8 +30,11 @@ pub(super) fn run(
 
 type EndpointRank = (bool, bool, String, u8);
 
-struct RefreshCycle {
-    links: Vec<hid::Link>,
+struct RefreshCycle<'scan> {
+    // Readers are scoped to this scan. Keep even the sibling interface lists
+    // shared rather than cloning them per group and again per refresh.
+    links: &'scan [hid::Link],
+    present_channels: Option<&'scan BTreeSet<String>>,
     preferred: BTreeSet<String>,
     known_endpoints: Vec<(proto::Identity, String)>,
     selected: Mutex<Vec<(proto::Identity, EndpointRank)>>,
@@ -40,8 +43,8 @@ struct RefreshCycle {
     completion: Condvar,
 }
 
-impl RefreshCycle {
-    fn new(state: &mut Shared, scan: Option<&hid::LinkScan>, generation: u64) -> Self {
+impl<'scan> RefreshCycle<'scan> {
+    fn new(state: &mut Shared, scan: Option<&'scan hid::LinkScan>, generation: u64) -> Self {
         let available = scan.into_iter().flat_map(|scan| &scan.links).map(hid::Link::device_key).collect::<BTreeSet<_>>();
         let known_endpoints = state.devices.values().filter(|record| record.basic.is_none()
             && record.reading.connected && record.ident.device_id().is_some())
@@ -58,7 +61,8 @@ impl RefreshCycle {
             sync_unread_primary(state);
             state.rebuild_readings();
         }
-        Self { links: scan.map(|scan| scan.links.clone()).unwrap_or_default(), preferred, known_endpoints,
+        Self { links: scan.map_or(&[], |scan| scan.links.as_slice()),
+            present_channels: scan.map(|scan| &scan.present_channels), preferred, known_endpoints,
             selected: Mutex::new(Vec::new()), published: Mutex::new(BTreeSet::new()),
             completed: Mutex::new(BTreeSet::new()), completion: Condvar::new() }
     }
@@ -101,7 +105,7 @@ impl RefreshCycle {
 }
 
 struct GroupCompletion<'a> {
-    cycle: &'a RefreshCycle,
+    cycle: &'a RefreshCycle<'a>,
     links: Vec<String>,
 }
 
@@ -113,15 +117,15 @@ fn communication_group(interface: &hid::HidInterface) -> String {
     crate::backends::communication_group(&crate::backends::Target::new(BackendId::Rog, interface, 0))
 }
 
-fn grouped_links(links: &[hid::Link], physical: &BTreeMap<String, String>) -> Vec<Vec<hid::Link>> {
-    let mut groups: Vec<(BTreeSet<String>, Vec<hid::Link>)> = Vec::new();
+fn grouped_links<'a>(links: &'a [hid::Link], physical: &BTreeMap<String, String>) -> Vec<Vec<&'a hid::Link>> {
+    let mut groups: Vec<(BTreeSet<String>, Vec<&hid::Link>)> = Vec::new();
     for link in links {
         let mut channels = std::iter::once(&link.iface).chain(&link.all_interfaces).map(|interface| {
             physical.get(&interface.path.to_ascii_lowercase())
                 .map(|group| format!("physical:{group}"))
                 .unwrap_or_else(|| communication_group(interface))
         }).collect::<BTreeSet<_>>();
-        let mut members = vec![link.clone()];
+        let mut members = vec![link];
         let mut index = 0;
         while index < groups.len() {
             if !groups[index].0.is_disjoint(&channels) {
@@ -145,23 +149,19 @@ fn refresh_parallel_with(
     fetch: impl Fn(&hid::Link, bool) -> Result<FetchOutcome, String> + Sync,
     notify: impl Fn() + Sync,
 ) -> Option<Quick> {
-    let links = scan.as_ref().map(|scan| scan.links.clone()).unwrap_or_default();
-    let presence = scan.as_ref().map(|scan| scan.present_channels.clone()).unwrap_or_default();
     let cycle = RefreshCycle::new(&mut lock_shared(shared), scan.as_ref().ok(), generation);
-    if let Err(error) = scan {
-        return refresh_group_with(shared, Err(error), full, generation, &cycle, fetch, notify);
+    if let Err(error) = &scan {
+        return refresh_group_with(shared, Err(error.clone()), full, generation, &cycle, fetch, notify);
     }
     notify();
-    let mut groups = grouped_links(&links, physical);
-    for group in &mut groups { group.sort_by_key(|link| cycle.rank(link)); }
+    let groups = grouped_links(cycle.links, physical);
     std::thread::scope(|scope| {
         for links in groups {
             let cycle = &cycle;
             let fetch = &fetch;
             let notify = &notify;
-            let present_channels = presence.clone();
             scope.spawn(move || {
-                refresh_group_with(shared, Ok(hid::LinkScan { links, present_channels }),
+                refresh_group_with(shared, Ok(links),
                     full, generation, cycle, fetch, notify);
             });
         }
@@ -341,7 +341,7 @@ fn publish_selected(
     if outcome_is_stale(generation, state.write_gen) { return None; }
     if !cycle.accepts(link, &outcome.snapshot.identity, detail, outcome.snapshot.battery().is_some()) {
         if let Some(record) = reconcile_rog_identity(&mut state.devices, link, &outcome.snapshot.identity) {
-            if single_endpoint(&cycle.links, link) {
+            if single_endpoint(cycle.links, link) {
                 let pending = state.rog_discoveries.iter().filter(|interface| link_contains(link, interface))
                     .map(discovery_key).collect::<Vec<_>>();
                 for old in pending {
@@ -353,14 +353,14 @@ fn publish_selected(
         state.rebuild_readings();
         return None;
     }
-    let key = publish_outcome(state, link, outcome, generation, single_endpoint(&cycle.links, link))?;
+    let key = publish_outcome(state, link, outcome, generation, single_endpoint(cycle.links, link))?;
     cycle.published.lock().unwrap_or_else(|error| error.into_inner()).insert(key.clone());
     Some(key)
 }
 
 fn refresh_group_with(
     shared: &Arc<Mutex<Shared>>,
-    scan: Result<hid::LinkScan, String>,
+    group: Result<Vec<&hid::Link>, String>,
     full: bool,
     generation: u64,
     cycle: &RefreshCycle,
@@ -372,8 +372,8 @@ fn refresh_group_with(
         state.discovery_pending.remove(&BackendId::Rog);
     }
     notify();
-    let scan = match scan {
-        Ok(scan) => scan,
+    let mut links = match group {
+        Ok(links) => links,
         Err(error) => {
             crate::diagnostics::event_once("link_enumeration_failed", &error);
             {
@@ -393,11 +393,10 @@ fn refresh_group_with(
             return None;
         }
     };
-    let _completion = GroupCompletion { cycle, links: scan.links.iter().map(hid::Link::device_key).collect() };
-    let mut links = scan.links.clone();
+    let completion = GroupCompletion { cycle, links: links.iter().map(|link| link.device_key()).collect() };
     links.sort_by_key(|link| cycle.rank(link));
     let mut seen = BTreeSet::new();
-    for link in &links {
+    for &link in &links {
         if outcome_is_stale(generation, lock_shared(shared).write_gen) { return None; }
         let outcome = fetch(link, false);
         if let Ok(outcome) = &outcome { cycle.await_preferred(link, &outcome.snapshot.identity); }
@@ -423,15 +422,15 @@ fn refresh_group_with(
         for record in state.devices.values_mut().filter(|record|
             record.basic.is_none() && !seen.contains(&record.reading.key)
                 && record.link.as_ref().is_some_and(|link|
-                    scan.links.iter().any(|owned| owned.device_key() == link.device_key()))) {
-            mark_rog_unread(record, Some(&scan.present_channels), std::time::Instant::now(), lifetime);
+                    completion.links.contains(&link.device_key()))) {
+            mark_rog_unread(record, cycle.present_channels, std::time::Instant::now(), lifetime);
         }
         sync_unread_primary(&mut state);
         state.rebuild_readings();
         seen.iter().filter_map(|key| {
             let record = state.devices.get(key)?;
             let link = record.link.as_ref()?;
-            (scan.links.iter().any(|owned| owned.device_key() == link.device_key())
+            (completion.links.contains(&link.device_key())
                 && record.reading.connected && !link.read_only
                 && (record.state.is_none() || (full && record.full_at.elapsed() >= Duration::from_secs(state.cfg.cache_ttl_sec))))
                 .then(|| (key.clone(), link.clone()))
@@ -478,7 +477,8 @@ mod tests {
         fetch: impl FnMut(&hid::Link, bool) -> Result<FetchOutcome, String>, notify: impl FnMut(),
     ) -> Option<Quick> {
         let cycle = RefreshCycle::new(&mut lock_shared(shared), scan.as_ref().ok(), generation);
-        refresh_group_with(shared, scan, full, generation, &cycle, fetch, notify)
+        let group = scan.as_ref().map(|s| s.links.iter().collect()).map_err(Clone::clone);
+        refresh_group_with(shared, group, full, generation, &cycle, fetch, notify)
     }
 
     fn interface(path: &str) -> hid::HidInterface {
