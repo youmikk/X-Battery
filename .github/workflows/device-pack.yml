@@ -5,9 +5,6 @@ on:
     branches: [v2]
     paths:
       - protocols/channel-v1.json
-      - .github/workflows/device-pack.yml
-      - tools/device-pack.ps1
-      - tools/publish-device-pack.ps1
 
 permissions:
   contents: read

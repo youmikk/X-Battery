@@ -33,6 +33,50 @@ fn with_repo(f: impl FnOnce(&Repository)) {
 }
 
 #[test]
+fn signed_capacity_boundary_installs_and_reloads_offline() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    // Rebuild the synthetic 1 MiB payload signed by tools/device-pack.ps1 -TestFixtures.
+    let recipe: serde_json::Value =
+        serde_json::from_str(include_str!("../../protocols/fixtures/capacity.json")).unwrap();
+    let row = recipe["row"].as_str().unwrap();
+    let mut data = recipe["prefix"].as_str().unwrap().to_owned();
+    for id in 0x8000..=0x8fff {
+        if id != 0x8000 {
+            data.push(',');
+        }
+        data.push_str(&row.replace("8000", &format!("{id:04X}")));
+    }
+    let overflow = format!("{data},{}]}}", row.replace("8000", "9000"));
+    assert!(overflow.len() < PAYLOAD_LIMIT);
+    assert!(Rules::load(&overflow, 2).is_err());
+    data.push_str("]}");
+    data.push_str(&" ".repeat(PAYLOAD_LIMIT - data.len()));
+    assert!(Rules::load(&format!("{data} "), 2).is_err());
+    let mut bundle = serde_json::to_vec(&serde_json::json!({
+        "manifest":recipe["manifest"],"signature":recipe["signature"],"data":STANDARD.encode(data)
+    }))
+    .unwrap();
+    assert!(bundle.len() <= verify::LIMIT);
+    bundle.resize(verify::LIMIT, b' ');
+    let key = recipe["public"].as_str().unwrap();
+    with_repo(|temp| {
+        let repo = Repository {
+            dir: temp.dir.clone(),
+            key,
+            app: APP,
+        };
+        let installed = repo.install(&bundle, &repo.startup()).unwrap();
+        assert_eq!(installed.rules.count(), 4096);
+        assert_eq!(repo.startup().rules.count(), 4096);
+    });
+    bundle.push(b' ');
+    assert_eq!(
+        verify::verify(&bundle, key, APP).unwrap_err(),
+        Error::Invalid
+    );
+}
+
+#[test]
 fn signed_multi_vendor_update_survives_restart_and_falls_back_to_legacy() {
     // Both synthetic revisions share one disposable test key.
     let fixture: serde_json::Value =

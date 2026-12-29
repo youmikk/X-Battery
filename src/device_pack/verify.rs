@@ -5,7 +5,8 @@ use std::ptr::null_mut;
 use winapi::shared::bcrypt::*;
 
 pub(super) const PUBLIC: &str = include_str!("../../protocols/device-pack-public.txt");
-pub(super) const LIMIT: usize = 32 * 1024;
+// 1 MiB of data, Base64 expansion, signed manifest and JSON framing.
+pub(super) const LIMIT: usize = 1536 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -99,7 +100,11 @@ pub(super) fn verify(bytes: &[u8], key: &str, app: &str) -> Result<Catalog, Erro
     }
     authenticate(key, &mut raw, &mut decode(bundle.signature)?)?;
     let m: Manifest = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
-    if m.id != "x-battery.rapoo-passive" || m.schema != 1 || m.revision < BASE || m.bytes > 16384 {
+    if m.id != "x-battery.rapoo-passive"
+        || m.schema != 1
+        || m.revision < BASE
+        || m.bytes > PAYLOAD_LIMIT
+    {
         return Err(Error::Invalid);
     }
     let app = crate::store::portable::parse_semver(app).ok_or(Error::Incompatible)?;

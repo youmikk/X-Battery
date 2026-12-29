@@ -38,13 +38,17 @@ type Trial = Rule;
 
 impl Rule {
     fn new(source: &str) -> Result<Self, String> {
+        if source.len() > TRIAL_LIMIT {
+            return Err("试配文件过长".into());
+        }
         let pack = parse(source)?;
-        if pack.devices.len() != 1 {
+        if pack.queries.is_some() || pack.devices.len() != 1 {
             return Err("试配只允许单个型号".into());
         }
         Rules::from_pack(pack)?
-            .0
-            .pop()
+            .passive
+            .into_values()
+            .next()
             .ok_or_else(|| "无试配型号".into())
     }
 
@@ -84,7 +88,7 @@ pub(crate) fn run(path: &str, mode: TrialMode) -> Result<String, String> {
     use std::io::Read;
     let mut data = String::new();
     std::fs::File::open(path)
-        .and_then(|f| f.take(LIMIT as u64 + 1).read_to_string(&mut data))
+        .and_then(|f| f.take(TRIAL_LIMIT as u64 + 1).read_to_string(&mut data))
         .map_err(|e| e.to_string())?;
     let trial = Trial::new(&data)?;
     let parsed = match mode {
@@ -287,6 +291,10 @@ mod tests {
     #[test]
     fn compatibility_doc_is_generated_from_the_builtin_pack() {
         assert_eq!(
+            queries::query_table().unwrap(),
+            include_str!("../../../../docs/query-models.md").replace("\r\n", "\n")
+        );
+        assert_eq!(
             table().unwrap(),
             include_str!("../../../../docs/passive.md").replace("\r\n", "\n")
         );
@@ -349,6 +357,17 @@ mod tests {
 
     #[test]
     fn only_one_passive_unclaimed_target_is_allowed() {
+        let query = include_str!("../../../../protocols/example-query.json");
+        assert!(Trial::new(query).is_err());
+        let mut mixed: serde_json::Value = serde_json::from_str(query).unwrap();
+        mixed["devices"] =
+            serde_json::from_str::<serde_json::Value>(GM5).unwrap()["devices"].clone();
+        let mixed = mixed.to_string();
+        assert!(Trial::new(&mixed).is_err());
+        let combined = Rules::load(&mixed, 2).unwrap();
+        assert_eq!(combined.count(), 2);
+        assert!(combined.extends(&Rules::load(query, 2).unwrap()));
+        assert!(combined.extends(&Rules::load(GM5, 1).unwrap()));
         assert!(Trial::new(SAMPLE).is_ok());
         assert!(Trial::new(SOURCE).is_err());
         for pid in [
@@ -373,7 +392,7 @@ mod tests {
             assert!(Trial::new(&SAMPLE.replace(from, to)).is_err(), "{to}");
         }
         assert!(parse(&SOURCE.replace("1214", "1211")).is_err());
-        assert!(parse(&format!("{SAMPLE}{}", " ".repeat(LIMIT))).is_err());
+        assert!(Trial::new(&format!("{SAMPLE}{}", " ".repeat(TRIAL_LIMIT))).is_err());
     }
 
     #[test]

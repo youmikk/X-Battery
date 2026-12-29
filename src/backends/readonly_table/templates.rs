@@ -1,10 +1,14 @@
-//! Versioned passive model data. Pack files can name a decoder, never a HID command.
+//! Versioned model data. Pack files can name a Rust profile, never a HID command.
+mod queries;
 use super::*;
+use crate::device_pack::{MODEL_LIMIT, PAYLOAD_LIMIT};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 const SOURCE: &str = include_str!("../../../protocols/passive.json");
 const RAPOO: u16 = 0x24ae;
-const LIMIT: usize = 16 * 1024;
+#[cfg(any(test, feature = "adaptation"))]
+const TRIAL_LIMIT: usize = 16 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,6 +18,8 @@ struct Pack<'a> {
     vid: Option<&'a str>,
     #[serde(borrow)]
     devices: Vec<Model<'a>>,
+    #[serde(borrow)]
+    queries: Option<Vec<queries::Addition<'a>>>,
 }
 
 #[derive(Deserialize)]
@@ -118,22 +124,28 @@ fn hex(s: &str) -> Result<u16, String> {
     u16::from_str_radix(s, 16).map_err(|e| e.to_string())
 }
 
+fn valid_model(name: &str, pid: u16) -> bool {
+    !matches!(pid, 0 | 0xffff)
+        && !name.trim().is_empty()
+        && name.len() <= 96
+        && !name.chars().any(|c| c.is_control() || c == '|')
+}
+
 fn parse(source: &str) -> Result<Pack<'_>, String> {
-    if source.len() > LIMIT {
+    if source.len() > PAYLOAD_LIMIT {
         return Err("模板过长".into());
     }
     let pack: Pack =
         serde_json::from_str(source.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
     // The signed r1 baseline and legacy trial files have one top-level VID.
-    match (pack.schema, pack.vid) {
-        (1, Some(vid)) if hex(vid)? == RAPOO => (),
-        (2, None) if !pack.devices.is_empty() => (),
+    match (pack.schema, pack.vid, &pack.queries) {
+        (1, Some(vid), None) if hex(vid)? == RAPOO => (),
+        (2, None, None) if !pack.devices.is_empty() => (),
+        (3, None, Some(queries)) if !queries.is_empty() => (),
         _ => return Err("模板版本与厂商字段不匹配".into()),
     }
-    if pack.revision == 0
-        || pack.devices.len() > 64
-        || (pack.devices.is_empty() && pack.revision != 1)
-    {
+    let count = pack.devices.len() + pack.queries.as_ref().map_or(0, Vec::len);
+    if pack.revision == 0 || count > MODEL_LIMIT || (count == 0 && pack.revision != 1) {
         return Err("不支持的模板版本、厂商或条目数量".into());
     }
     let mut seen = std::collections::HashSet::new();
@@ -147,13 +159,7 @@ fn parse(source: &str) -> Result<Pack<'_>, String> {
             return Err("协议不适用于此厂商".into());
         }
         let pid = hex(row.pid)?;
-        if pid == 0
-            || pid == 0xffff
-            || !seen.insert((vid, pid))
-            || row.name.trim().is_empty()
-            || row.name.len() > 96
-            || row.name.chars().any(|c| c.is_control() || c == '|')
-        {
+        if !valid_model(row.name, pid) || !seen.insert((vid, pid)) {
             return Err("无效的型号或重复 VID/PID".into());
         }
         if !(1..=2).contains(&row.usages.len())
@@ -170,7 +176,7 @@ fn parse(source: &str) -> Result<Pack<'_>, String> {
 fn compile(source: &'static str) -> Result<Vec<ProtoEntry<'static>>, String> {
     let mut entries = Vec::new();
     let pack = parse(source)?;
-    if pack.devices.is_empty() {
+    if pack.devices.is_empty() || pack.queries.is_some() {
         return Err("内置设备库不能为空".into());
     }
     for row in pack.devices {
@@ -186,18 +192,27 @@ fn compile(source: &'static str) -> Result<Vec<ProtoEntry<'static>>, String> {
     Ok(entries)
 }
 
-pub(super) fn entries(vid: u16) -> &'static [ProtoEntry<'static>] {
+pub(super) fn builtins() -> &'static [ProtoEntry<'static>] {
     static CACHE: OnceLock<Vec<ProtoEntry>> = OnceLock::new();
-    if !matches!(vid, RAPOO | 0x248a | 0x2f68) {
-        return &[];
-    }
-    CACHE.get_or_init(|| compile(SOURCE).unwrap_or_default())
+    CACHE.get_or_init(|| {
+        let mut entries = compile(SOURCE).unwrap_or_default();
+        entries.extend(queries::compile().unwrap_or_default());
+        entries.sort_by_key(|e| (e.vid, e.pid));
+        entries
+    })
+}
+
+pub(super) fn entries(vid: u16, pid: u16) -> &'static [ProtoEntry<'static>] {
+    let all = builtins();
+    let start = all.partition_point(|e| (e.vid, e.pid) < (vid, pid));
+    let rest = &all[start..];
+    &rest[..rest.partition_point(|e| (e.vid, e.pid) == (vid, pid))]
 }
 
 fn reserved(vid: u16, pid: u16) -> bool {
     TABLE
         .iter()
-        .chain(entries(vid))
+        .chain(entries(vid, pid))
         .any(|e| e.vid == vid && e.pid == pid)
         || match vid {
             RAPOO => {
@@ -223,9 +238,18 @@ struct Rule {
 }
 
 #[derive(Default, Debug)]
-pub(crate) struct Rules(Vec<Rule>);
+pub(crate) struct Rules {
+    passive: BTreeMap<(u16, u16), Rule>,
+    queries: BTreeMap<(u16, u16), queries::Query>,
+}
 
 impl Rules {
+    #[cfg(feature = "adaptation")]
+    pub(crate) fn validate_source(source: &str) -> Result<(u32, usize), String> {
+        let pack = parse(source)?;
+        Ok((pack.revision, Self::from_pack(pack)?.count()))
+    }
+
     pub(crate) fn load(source: &str, revision: u32) -> Result<Self, String> {
         let pack = parse(source)?;
         if pack.revision != revision {
@@ -235,7 +259,7 @@ impl Rules {
     }
 
     fn from_pack(pack: Pack<'_>) -> Result<Self, String> {
-        let mut out = Vec::new();
+        let mut out = Self::default();
         for row in pack.devices {
             let pid = hex(row.pid)?;
             if reserved(row.protocol.profile().vid, pid) {
@@ -244,30 +268,50 @@ impl Rules {
             let [usage] = row.usages.as_slice() else {
                 return Err("必须指定唯一 Usage".into());
             };
-            out.push(Rule {
-                name: row.name.into(),
-                pid,
-                usage: hex(usage)?,
-                len: row.input_len.ok_or("缺少 Input 长度")?,
-                protocol: row.protocol,
-            });
+            out.passive.insert(
+                (row.protocol.profile().vid, pid),
+                Rule {
+                    name: row.name.into(),
+                    pid,
+                    usage: hex(usage)?,
+                    len: row.input_len.ok_or("缺少 Input 长度")?,
+                    protocol: row.protocol,
+                },
+            );
         }
-        Ok(Self(out))
+        for addition in pack.queries.into_iter().flatten() {
+            let (key, query) = addition.validate()?;
+            if out.passive.contains_key(&key) || out.queries.insert(key, query).is_some() {
+                return Err("重复的查询型号".into());
+            }
+        }
+        Ok(out)
     }
 
     pub(crate) fn extends(&self, old: &Self) -> bool {
-        old.0.iter().all(|r| self.0.contains(r))
+        old.passive
+            .iter()
+            .all(|(k, r)| self.passive.get(k) == Some(r))
+            && old
+                .queries
+                .iter()
+                .all(|(k, r)| self.queries.get(k) == Some(r))
     }
 
     pub(crate) fn count(&self) -> usize {
-        self.0.len()
+        self.passive.len() + self.queries.len()
     }
 
     fn find(&self, i: &HidInterface) -> Option<&Rule> {
-        self.0.iter().find(|r| r.matches(i))
+        self.passive
+            .get(&(i.vendor_id, i.product_id))
+            .filter(|r| r.matches(i))
     }
 
     pub(super) fn lookup(&self, i: &HidInterface) -> Option<ProtoEntry<'_>> {
+        if let Some(q) = self.queries.get(&(i.vendor_id, i.product_id)) {
+            return q.lookup(i);
+        }
         let rule = self.find(i)?;
         Some(
             rule.protocol
@@ -276,7 +320,11 @@ impl Rules {
         )
     }
 
-    pub(super) fn listen(&self, i: &HidInterface) -> Result<Parsed, String> {
+    pub(super) fn read(&self, api: &HidApi, i: &HidInterface) -> Result<Parsed, String> {
+        if let Some(q) = self.queries.get(&(i.vendor_id, i.product_id)) {
+            let entry = q.lookup(i).ok_or(UNAVAILABLE)?;
+            return query_entry(api, i, &entry);
+        }
         let rule = self.find(i).ok_or(UNAVAILABLE)?;
         read_passive(i, |frame| rule.decode(frame))
     }
@@ -306,5 +354,7 @@ impl Rule {
 
 #[cfg(any(test, feature = "adaptation"))]
 mod trial;
+#[cfg(feature = "adaptation")]
+pub(crate) use queries::query_table;
 #[cfg(feature = "adaptation")]
 pub(crate) use trial::{run, table, TrialMode};

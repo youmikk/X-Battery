@@ -1,0 +1,8 @@
+{
+  "schema": 3,
+  "revision": 2,
+  "devices": [],
+  "queries": [
+    {"profile":"ajazz-hechi-363c","vid":"363C","pid":"8000","name":"Example only","product":"Example Mouse","page":"FFA0","usage":"0002","mi":2,"input_len":64,"output_len":64,"feature_len":0}
+  ]
+}

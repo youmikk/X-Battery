@@ -14,8 +14,9 @@ $public = Join-Path $repo 'protocols/device-pack-public.txt'
 $secret = Join-Path $env:LOCALAPPDATA 'X-Battery-Signing/device-pack-v1.dpapi'
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 function New-SignedBundle($Signer, [byte[]]$Bytes, $Min, $Max) {
-    if ($Bytes.Length -gt 16384) { throw 'Payload too large' }
+    if ($Bytes.Length -gt 1MB) { throw 'Payload exceeds 1 MiB' }
     $data = $utf8.GetString($Bytes) | ConvertFrom-Json
+    if (($data.devices.Count + $data.queries.Count) -gt 4096) { throw 'Too many device records' }
     $manifest = [ordered]@{
         id='x-battery.rapoo-passive'; schema=1; revision=$data.revision
         min_app=$Min; before_app=$Max; bytes=$Bytes.Length
@@ -51,6 +52,17 @@ try {
             $bundle = New-SignedBundle $signer $utf8.GetBytes($json) $min $max
             [IO.File]::WriteAllText("$dir/$n.json", $bundle, $utf8)
         }
+        # Store only the recipe and signature, not a megabyte of repeated test records.
+        $row = '{"profile":"ajazz-hechi-363c","vid":"363C","pid":"8000","name":"Example only","product":"Example Mouse","page":"FFA0","usage":"0002","mi":2,"input_len":64,"output_len":64,"feature_len":0}'
+        $prefix = '{"schema":3,"revision":2,"devices":[],"queries":['
+        $rows = foreach ($id in 0x8000..0x8fff) { $row.Replace('8000', $id.ToString('X4')) }
+        $payload = ($prefix + ($rows -join ',') + ']}').PadRight(1MB)
+        $large = New-SignedBundle $signer $utf8.GetBytes($payload) '1.6.0' '3.0.0' | ConvertFrom-Json
+        $recipe = [ordered]@{
+            public=[Convert]::ToBase64String($pub); prefix=$prefix; row=$row
+            manifest=$large.manifest; signature=$large.signature
+        }
+        [IO.File]::WriteAllText("$dir/capacity.json", ($recipe | ConvertTo-Json), $utf8)
         return
     }
     if ($Initialize) {

@@ -1,0 +1,7 @@
+{
+  "public": "RUNTMSAAAAD77Z449qVt31M3FByYZMfI90pJuJJoJKxTju23AvoyVW9SEUKc6N/rCpiF0uaL387gQtt0xOL93o97MbT+CGZz",
+  "prefix": "{\"schema\":3,\"revision\":2,\"devices\":[],\"queries\":[",
+  "row": "{\"profile\":\"ajazz-hechi-363c\",\"vid\":\"363C\",\"pid\":\"8000\",\"name\":\"Example only\",\"product\":\"Example Mouse\",\"page\":\"FFA0\",\"usage\":\"0002\",\"mi\":2,\"input_len\":64,\"output_len\":64,\"feature_len\":0}",
+  "manifest": "eyJpZCI6IngtYmF0dGVyeS5yYXBvby1wYXNzaXZlIiwic2NoZW1hIjoxLCJyZXZpc2lvbiI6MiwibWluX2FwcCI6IjEuNi4wIiwiYmVmb3JlX2FwcCI6IjMuMC4wIiwiYnl0ZXMiOjEwNDg1NzYsInNoYTI1NiI6IjQ1NmVhMDhjNDFhZTEyMjlhZGUyODRiOWQyMThmMmQxNTE5Y2NhN2Q2YTg1NmM3YzhmZjZlNzc0YjE3OWE2ZjgifQ==",
+  "signature": "OmafEkVMQLYzdDcQxKTPrrX0uB/GE2YZeLQ05430ulpJVsntNUNH61WVJlj5BIgQVII88/wvLTjO5RWgm0y3rw=="
+}

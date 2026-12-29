@@ -1,0 +1,423 @@
+[
+  {"profile":"ajazz-hechi-363c","models":[
+    {"pid":"EA00","name":"AUSDOM M06 Pro"},
+    {"pid":"EA01","name":"AUSDOM M06 Pro"},
+    {"pid":"EA03","name":"AUSDOM M05 Pro"},
+    {"pid":"ED00","name":"AJAZZ AJ200"},
+    {"pid":"ED05","name":"AJAZZ AJ200"},
+    {"pid":"ED08","name":"AJAZZ AJ200"},
+    {"pid":"ED0A","name":"AJAZZ AJ200"},
+    {"pid":"ED0C","name":"AJAZZ AJ200"},
+    {"pid":"ED1C","name":"AJAZZ AJ200P"},
+    {"pid":"ED1E","name":"AJAZZ AJ200"},
+    {"pid":"ED26","name":"AJAZZ AJ200"},
+    {"pid":"FC08","name":"AJAZZ AJ200"},
+    {"pid":"FC0A","name":"AJAZZ AJ200"},
+    {"pid":"FC0C","name":"AJAZZ AJ200"},
+    {"pid":"FC1C","name":"AJAZZ AJ200P"},
+    {"pid":"FC1E","name":"AJAZZ AJ200"},
+    {"pid":"FC26","name":"AJAZZ AJ200"},
+    {"pid":"FD01","name":"AUSDOM G03 SE"},
+    {"pid":"FD02","name":"AUSDOM G03 SE"},
+    {"pid":"FD05","name":"AUSDOM G03 GT"},
+    {"pid":"FD06","name":"AUSDOM G03 GT"},
+    {"pid":"FD07","name":"AUSDOM G02"},
+    {"pid":"FD08","name":"AUSDOM G02"},
+    {"pid":"FD09","name":"AUSDOM G02 Max"},
+    {"pid":"FD0A","name":"AUSDOM G02 Max"},
+    {"pid":"FF92","name":"AUSDOM G04 AIR Nearlink"},
+    {"pid":"FF93","name":"AUSDOM G04 AIR"},
+    {"pid":"FF94","name":"AUSDOM G03 AIR"},
+    {"pid":"FF95","name":"AUSDOM G03 AIR"},
+    {"pid":"FF98","name":"AUSDOM G03 Pro"},
+    {"pid":"FF99","name":"AUSDOM G03 Pro"},
+    {"pid":"FF9A","name":"AUSDOM G04 Pro"},
+    {"pid":"FF9B","name":"AUSDOM G04 Pro"},
+    {"pid":"FF9C","name":"AUSDOM G04 Ultra"},
+    {"pid":"FF9D","name":"AUSDOM G04 Ultra"},
+    {"pid":"FF9E","name":"AUSDOM G03 Ultra"},
+    {"pid":"FF9F","name":"AUSDOM G03 Ultra"}
+  ]},
+  {"profile":"ajazz-hechi-373b","models":[
+    {"pid":"1196","name":"ATK A9 PRO MAX 8K"},
+    {"pid":"1148","name":"ATK HECHI 1K Mouse"}
+  ]},
+  {"profile":"chaos-usb-1915","models":[
+    {"pid":"520B","name":"CHAOS M1"},
+    {"pid":"530B","name":"CHAOS M1 PRO"},
+    {"pid":"540B","name":"CHAOS M2 PRO"},
+    {"pid":"550B","name":"CHAOS M3 PRO"}
+  ]},
+  {"profile":"chaos-wireless-1915","models":[
+    {"pid":"520C","name":"CHAOS M1"},
+    {"pid":"521C","name":"CHAOS M1"},
+    {"pid":"530C","name":"CHAOS M1 PRO"},
+    {"pid":"531C","name":"CHAOS M1 PRO"},
+    {"pid":"540C","name":"CHAOS M2 PRO"},
+    {"pid":"541C","name":"CHAOS M2 PRO"},
+    {"pid":"550C","name":"CHAOS M3 PRO"},
+    {"pid":"551C","name":"CHAOS M3 PRO"}
+  ]},
+  {"profile":"cherry-0-046a","models":[
+    {"pid":"0144","name":"CHERRY XTRFY K63W Pro"}
+  ]},
+  {"profile":"cherry-1-046a","models":[
+    {"pid":"01AC","name":"CHERRY MX 2.0S Wireless"}
+  ]},
+  {"profile":"cherry-2-046a","models":[
+    {"pid":"00EA","name":"CHERRY MX 3.0S Wireless"},
+    {"pid":"00E3","name":"CHERRY MX 3.0S Wireless"},
+    {"pid":"01C3","name":"CHERRY MX 8.2 Xaga"},
+    {"pid":"01CF","name":"CHERRY MX 3.0S Pokemon"},
+    {"pid":"01DA","name":"CHERRY MX 8.3"},
+    {"pid":"01DB","name":"CHERRY MX 8.3"}
+  ]},
+  {"profile":"cherry-3-046a-mi0","models":[
+    {"pid":"00EC","name":"CHERRY MX 8.2 TKL Wireless"}
+  ]},
+  {"profile":"cherry-3-046a-mi1","models":[
+    {"pid":"01E8","name":"CHERRY PIXIU98"}
+  ]},
+  {"profile":"compx17-3537","models":[
+    {"pid":"2106","name":"VXE R1 Wireless"}
+  ]},
+  {"profile":"compx17-35bb","models":[
+    {"pid":"D013","name":"HECATE G5M Pro / Ultra"},
+    {"pid":"D017","name":"HECATE G5M Ultra"},
+    {"pid":"D011","name":"HECATE G2M Pro"}
+  ]},
+  {"profile":"compx17-3710","models":[
+    {"pid":"3414","name":"Pulsar X2 CrazyLight Mini (USB)"},
+    {"pid":"5406","name":"Pulsar X2 CrazyLight Mini"},
+    {"pid":"5501","name":"Pulsar Link 8K Dongle"}
+  ]},
+  {"profile":"compx17-391d","models":[
+    {"pid":"1005","name":"VGN Dragonfly 3 Master (USB)"},
+    {"pid":"102D","name":"VGN Dragonfly F2 MasterGT"},
+    {"pid":"1039","name":"VGN Dragonfly 3 MINI SE+"},
+    {"pid":"1A05","name":"VGN Dragonfly 3 Master"},
+    {"pid":"1A1A","name":"VGN Dragonfly 3 MasterGT"},
+    {"pid":"1A2F","name":"VGN Dragonfly Y2 V2 MasterGT"},
+    {"pid":"1A30","name":"VGN Dragonfly F2 Turbo"},
+    {"pid":"1A31","name":"VGN Dragonfly F2 Turbo+"},
+    {"pid":"1A32","name":"VGN Dragonfly F1 V2 SE+"}
+  ]},
+  {"profile":"eweadn-beiyin-372e","models":[
+    {"pid":"1027","name":"EWEADN 2.4G 鼠标"},
+    {"pid":"1029","name":"EWEADN 2.4G 鼠标"},
+    {"pid":"103D","name":"EWEADN 2.4G 鼠标"},
+    {"pid":"105E","name":"EWEADN 2.4G 鼠标"},
+    {"pid":"106E","name":"EWEADN 2.4G 鼠标"},
+    {"pid":"107B","name":"EWEADN 2.4G 鼠标"},
+    {"pid":"107C","name":"EWEADN 2.4G 鼠标"},
+    {"pid":"108A","name":"EWEADN 2.4G 鼠标"},
+    {"pid":"108D","name":"EWEADN 2.4G 鼠标"}
+  ]},
+  {"profile":"eweadn-beiyin-374a","models":[
+    {"pid":"A301","name":"Valkyrie M1 PRO"},
+    {"pid":"A302","name":"Valkyrie M1 PRO"},
+    {"pid":"A304","name":"Valkyrie M2"},
+    {"pid":"A305","name":"Valkyrie M2"},
+    {"pid":"A307","name":"Valkyrie M2 Pro"},
+    {"pid":"A308","name":"Valkyrie M2 Pro"},
+    {"pid":"A312","name":"Valkyrie M3"},
+    {"pid":"A313","name":"Valkyrie M3"},
+    {"pid":"A315","name":"Valkyrie M3 PRO"},
+    {"pid":"A316","name":"Valkyrie M3 PRO"},
+    {"pid":"A324","name":"Valkyrie M5 PRO"},
+    {"pid":"A325","name":"Valkyrie M5 PRO"},
+    {"pid":"A327","name":"Valkyrie M5 PRO"}
+  ]},
+  {"profile":"gwolves-usb-33e4","models":[
+    {"pid":"2708","name":"G-Wolves HTX Mini (USB)"},
+    {"pid":"3508","name":"G-Wolves Fenrir (USB)"},
+    {"pid":"3708","name":"G-Wolves Fenrir Max (USB)"},
+    {"pid":"3908","name":"G-Wolves VUK (USB)"},
+    {"pid":"5308","name":"G-Wolves HTS Ultra (USB)"},
+    {"pid":"5404","name":"G-Wolves HTS Plus ACE (USB)"},
+    {"pid":"5408","name":"G-Wolves HTS Plus (USB)"},
+    {"pid":"5704","name":"G-Wolves HTX ACE (USB)"},
+    {"pid":"5708","name":"G-Wolves HTX (USB)"},
+    {"pid":"5804","name":"G-Wolves HSK Pro ACE (USB)"},
+    {"pid":"5808","name":"G-Wolves HSK Pro (USB)"},
+    {"pid":"5904","name":"G-Wolves HSK Plus ACE (USB)"},
+    {"pid":"5908","name":"G-Wolves HSK Plus (USB)"},
+    {"pid":"7204","name":"G-Wolves HSK Lite (USB)"},
+    {"pid":"7704","name":"G-Wolves HTR (USB)"},
+    {"pid":"7708","name":"G-Wolves HTR Pro (USB)"},
+    {"pid":"7904","name":"G-Wolves HT-S2 (USB)"},
+    {"pid":"7908","name":"G-Wolves HT-S2 Pro (USB)"}
+  ]},
+  {"profile":"gwolves-wireless-33e4","models":[
+    {"pid":"2717","name":"G-Wolves HTX Mini"},
+    {"pid":"3517","name":"G-Wolves Fenrir"},
+    {"pid":"3717","name":"G-Wolves Fenrir Max"},
+    {"pid":"3917","name":"G-Wolves VUK"},
+    {"pid":"5317","name":"G-Wolves HTS Ultra"},
+    {"pid":"5403","name":"G-Wolves HTS Plus ACE"},
+    {"pid":"5417","name":"G-Wolves HTS Plus"},
+    {"pid":"5407","name":"G-Wolves HTS Plus"},
+    {"pid":"5703","name":"G-Wolves HTX ACE"},
+    {"pid":"5717","name":"G-Wolves HTX"},
+    {"pid":"5707","name":"G-Wolves HTX"},
+    {"pid":"5803","name":"G-Wolves HSK Pro ACE"},
+    {"pid":"5817","name":"G-Wolves HSK Pro"},
+    {"pid":"5807","name":"G-Wolves HSK Pro"},
+    {"pid":"5903","name":"G-Wolves HSK Plus ACE"},
+    {"pid":"5917","name":"G-Wolves HSK Plus"},
+    {"pid":"5907","name":"G-Wolves HSK Plus"},
+    {"pid":"7203","name":"G-Wolves HSK Lite"},
+    {"pid":"7713","name":"G-Wolves HTR"},
+    {"pid":"7717","name":"G-Wolves HTR Pro"},
+    {"pid":"7913","name":"G-Wolves HT-S2"},
+    {"pid":"7917","name":"G-Wolves HT-S2 Pro"}
+  ]},
+  {"profile":"jabra-04-u1-0b0e","models":[
+    {"pid":"24C7","name":"Jabra Link 380"},
+    {"pid":"24C8","name":"Jabra Link 380"},
+    {"pid":"24C9","name":"Jabra Link 380"},
+    {"pid":"24CA","name":"Jabra Link 380"},
+    {"pid":"24E9","name":"Jabra Link 380"}
+  ]},
+  {"profile":"jabra-04-u5-0b0e","models":[
+    {"pid":"2E57","name":"Jabra Link 390"},
+    {"pid":"2E50","name":"Jabra Link 390"},
+    {"pid":"2E51","name":"Jabra Link 390"},
+    {"pid":"2E56","name":"Jabra Link 390"}
+  ]},
+  {"profile":"jabra-08-u1-0b0e","models":[
+    {"pid":"2517","name":"Jabra Evolve2 65 Flex"},
+    {"pid":"2518","name":"Jabra Evolve2 65 Flex"},
+    {"pid":"2519","name":"Jabra Evolve2 65 Flex"}
+  ]},
+  {"profile":"jabra-08-u5-0b0e","models":[
+    {"pid":"2546","name":"Jabra Evolve3 75"},
+    {"pid":"2547","name":"Jabra Evolve3 75"},
+    {"pid":"2548","name":"Jabra Evolve3 75"}
+  ]},
+  {"profile":"jbl-v3-0ecb","models":[
+    {"pid":"2125","name":"JBL Quantum 650 Wireless"},
+    {"pid":"2126","name":"JBL Quantum 650 Wireless (USB)"},
+    {"pid":"213B","name":"JBL Quantum 650X Wireless"},
+    {"pid":"213D","name":"JBL Quantum 650X Wireless (USB)"},
+    {"pid":"2127","name":"JBL Quantum 950 Wireless"},
+    {"pid":"2128","name":"JBL Quantum 950 Wireless (USB)"},
+    {"pid":"213E","name":"JBL Quantum 950X Wireless"},
+    {"pid":"2140","name":"JBL Quantum 950X Wireless (USB)"},
+    {"pid":"218D","name":"JBL Quantum 520 Wireless"},
+    {"pid":"218E","name":"JBL Quantum 520 Wireless (USB)"},
+    {"pid":"21A7","name":"JBL Quantum 520X Wireless"},
+    {"pid":"21A9","name":"JBL Quantum 520X Wireless (USB)"},
+    {"pid":"219A","name":"JBL Quantum 850 Wireless"},
+    {"pid":"219B","name":"JBL Quantum 850 Wireless (USB)"}
+  ]},
+  {"profile":"kp40-dual-20bc","models":[
+    {"pid":"5125","name":"BETOP Kunpeng 40"},
+    {"pid":"5127","name":"BETOP Kunpeng 40"}
+  ]},
+  {"profile":"kp40-dual-20dd","models":[
+    {"pid":"5125","name":"BETOP Kunpeng 40"},
+    {"pid":"5127","name":"BETOP Kunpeng 40"}
+  ]},
+  {"profile":"kp40-plain-20bc","models":[
+    {"pid":"515C","name":"Beitong KP40D"},
+    {"pid":"512F","name":"BETOP Gamepad"},
+    {"pid":"5130","name":"BETOP Gamepad"},
+    {"pid":"5133","name":"BETOP Gamepad"},
+    {"pid":"5134","name":"BETOP Gamepad"},
+    {"pid":"5149","name":"BETOP Gamepad"},
+    {"pid":"514A","name":"BETOP Gamepad"},
+    {"pid":"5150","name":"BETOP Gamepad"},
+    {"pid":"5151","name":"BETOP Gamepad"},
+    {"pid":"5152","name":"BETOP Gamepad"},
+    {"pid":"5153","name":"BETOP Gamepad"},
+    {"pid":"5158","name":"BETOP Gamepad"},
+    {"pid":"5159","name":"BETOP Gamepad"},
+    {"pid":"515B","name":"BETOP Kunpeng 40"},
+    {"pid":"515F","name":"BETOP Gamepad"},
+    {"pid":"5160","name":"BETOP Gamepad"},
+    {"pid":"5163","name":"BETOP Kunpeng 40"},
+    {"pid":"5164","name":"BETOP Kunpeng 40"},
+    {"pid":"5165","name":"BETOP Kunpeng 40"},
+    {"pid":"5166","name":"BETOP Kunpeng 40"},
+    {"pid":"516D","name":"BETOP Gamepad"},
+    {"pid":"516E","name":"BETOP Gamepad"},
+    {"pid":"516F","name":"BETOP Gamepad"},
+    {"pid":"5170","name":"BETOP Gamepad"},
+    {"pid":"5174","name":"BETOP Kunpeng 70C"}
+  ]},
+  {"profile":"kp40-plain-20dd","models":[
+    {"pid":"512F","name":"BETOP Gamepad"},
+    {"pid":"5130","name":"BETOP Gamepad"},
+    {"pid":"5133","name":"BETOP Gamepad"},
+    {"pid":"5134","name":"BETOP Gamepad"},
+    {"pid":"5149","name":"BETOP Gamepad"},
+    {"pid":"514A","name":"BETOP Gamepad"},
+    {"pid":"5150","name":"BETOP Gamepad"},
+    {"pid":"5151","name":"BETOP Gamepad"},
+    {"pid":"5152","name":"BETOP Gamepad"},
+    {"pid":"5153","name":"BETOP Gamepad"},
+    {"pid":"5158","name":"BETOP Gamepad"},
+    {"pid":"5159","name":"BETOP Gamepad"},
+    {"pid":"515B","name":"BETOP Kunpeng 40"},
+    {"pid":"515C","name":"BETOP Kunpeng 40"},
+    {"pid":"515F","name":"BETOP Gamepad"},
+    {"pid":"5160","name":"BETOP Gamepad"},
+    {"pid":"5163","name":"BETOP Kunpeng 40"},
+    {"pid":"5164","name":"BETOP Kunpeng 40"},
+    {"pid":"5165","name":"BETOP Kunpeng 40"},
+    {"pid":"5166","name":"BETOP Kunpeng 40"},
+    {"pid":"516D","name":"BETOP Gamepad"},
+    {"pid":"516E","name":"BETOP Gamepad"},
+    {"pid":"516F","name":"BETOP Gamepad"},
+    {"pid":"5170","name":"BETOP Gamepad"}
+  ]},
+  {"profile":"kp40-scrambled-20bc","models":[
+    {"pid":"5126","name":"BETOP Kunpeng 20"},
+    {"pid":"5128","name":"BETOP Kunpeng 20"},
+    {"pid":"5145","name":"BETOP Kunpeng 40"},
+    {"pid":"5146","name":"BETOP Kunpeng 40"},
+    {"pid":"5154","name":"BETOP Kunpeng 40"},
+    {"pid":"5155","name":"BETOP Kunpeng 40"},
+    {"pid":"515D","name":"BETOP Kunpeng 40"},
+    {"pid":"515E","name":"BETOP Kunpeng 40"},
+    {"pid":"5169","name":"BETOP Kunpeng 40"},
+    {"pid":"516A","name":"BETOP Kunpeng 40"}
+  ]},
+  {"profile":"kp40-scrambled-20dd","models":[
+    {"pid":"5126","name":"BETOP Kunpeng 20"},
+    {"pid":"5128","name":"BETOP Kunpeng 20"},
+    {"pid":"5145","name":"BETOP Kunpeng 40"},
+    {"pid":"5146","name":"BETOP Kunpeng 40"},
+    {"pid":"5154","name":"BETOP Kunpeng 40"},
+    {"pid":"5155","name":"BETOP Kunpeng 40"},
+    {"pid":"515D","name":"BETOP Kunpeng 40"},
+    {"pid":"515E","name":"BETOP Kunpeng 40"},
+    {"pid":"5169","name":"BETOP Kunpeng 40"},
+    {"pid":"516A","name":"BETOP Kunpeng 40"}
+  ]},
+  {"profile":"ninjutso-compact-1915","models":[
+    {"pid":"AE8A","name":"Ninjutso Sora V2 8K"},
+    {"pid":"AE8C","name":"Ninjutso Sora V2 8K"}
+  ]},
+  {"profile":"ninjutso-standard-1915","models":[
+    {"pid":"AE1C","name":"Ninjutso Sora V2"},
+    {"pid":"AE11","name":"Ninjutso Sora V2"},
+    {"pid":"AE12","name":"Ninjutso Sora V2"},
+    {"pid":"AE13","name":"Ninjutso Sora V2"},
+    {"pid":"AE14","name":"Ninjutso Sora V2"},
+    {"pid":"AE15","name":"Ninjutso Sora V2"},
+    {"pid":"AE16","name":"Ninjutso Sora V2"},
+    {"pid":"AC11","name":"Sprime PM1 (USB)"},
+    {"pid":"AC12","name":"Sprime PM1 (USB)"},
+    {"pid":"AC13","name":"Sprime PM1 (USB)"},
+    {"pid":"AC1C","name":"Sprime PM1"},
+    {"pid":"AD8C","name":"Sprime PM1"}
+  ]},
+  {"profile":"nordic-ff0a-1915","models":[
+    {"pid":"0728","name":"Waizowl OGM 8K"}
+  ]},
+  {"profile":"nordic-ff0a-3434","models":[
+    {"pid":"D03C","name":"Keychron M3 4K"},
+    {"pid":"D037","name":"Keychron M3 Mini 4K"},
+    {"pid":"D041","name":"Keychron M3 Mini 4K"},
+    {"pid":"D045","name":"Keychron M3 Mini 4K"},
+    {"pid":"D046","name":"Keychron M6 4K"}
+  ]},
+  {"profile":"nordic-ffc1-3434","models":[
+    {"pid":"D049","name":"Keychron Wireless Mouse 8K"}
+  ]},
+  {"profile":"rawm-usb-1915","models":[
+    {"pid":"232C","name":"RAWM SA-MH01"},
+    {"pid":"2348","name":"RAWM Wireless Mouse"},
+    {"pid":"2349","name":"RAWM Wireless Mouse"},
+    {"pid":"2352","name":"RAWM Wireless Mouse"}
+  ]},
+  {"profile":"rawm-wireless-1915","models":[
+    {"pid":"232A","name":"RAWM SA-MH01"},
+    {"pid":"232B","name":"RAWM Wireless Mouse"},
+    {"pid":"2328","name":"RAWM Wireless Mouse"},
+    {"pid":"2335","name":"RAWM Wireless Mouse"},
+    {"pid":"2336","name":"RAWM Wireless Mouse"},
+    {"pid":"233B","name":"RAWM Wireless Mouse"},
+    {"pid":"233C","name":"RAWM Wireless Mouse"},
+    {"pid":"2346","name":"RAWM Wireless Mouse"},
+    {"pid":"2347","name":"RAWM Wireless Mouse"},
+    {"pid":"234B","name":"RAWM Wireless Mouse"}
+  ]},
+  {"profile":"rongyuan-f7-keyboard-3151-mi2","models":[
+    {"pid":"4011","name":"AJAZZ AK870"},
+    {"pid":"502B","name":"CAROTMAS Mars68"},
+    {"pid":"502F","name":"ZAP68"},
+    {"pid":"5038","name":"MonsGeek M2 V5 HE"},
+    {"pid":"5055","name":"VGN Neon75 Extreme"}
+  ]},
+  {"profile":"rongyuan-f7-keyboard-391d-mi2","models":[
+    {"pid":"2A05","name":"VGN Neon75 Air"},
+    {"pid":"2A07","name":"VGN Neon75 Turbo"}
+  ]},
+  {"profile":"rongyuan-f7-mouse-3151","models":[
+    {"pid":"5043","name":"WOB Rainy S1"}
+  ]},
+  {"profile":"rongyuan-f7-mouse-374a-mi2","models":[
+    {"pid":"0331","name":"Valkyrie VK M3 Basic"}
+  ]},
+  {"profile":"sinowealth65-258a","models":[
+    {"pid":"2022","name":"Glorious Model O Wireless"}
+  ]},
+  {"profile":"sinowealth65-33e4","models":[
+    {"pid":"3608","name":"G-Wolves Fenrir Pro (USB)"},
+    {"pid":"3617","name":"G-Wolves Fenrir Pro"},
+    {"pid":"3808","name":"G-Wolves HTM Plus (USB)"},
+    {"pid":"3817","name":"G-Wolves HTM Plus"},
+    {"pid":"5608","name":"G-Wolves HTXU (USB)"},
+    {"pid":"5617","name":"G-Wolves HTXU"},
+    {"pid":"6808","name":"G-Wolves HSK Pro 2.0 (USB)"},
+    {"pid":"6817","name":"G-Wolves HSK Pro 2.0"},
+    {"pid":"5418","name":"G-Wolves Mouse (USB)"},
+    {"pid":"5419","name":"G-Wolves Mouse (USB)"},
+    {"pid":"5219","name":"G-Wolves Mouse (USB)"},
+    {"pid":"4718","name":"G-Wolves Mouse (USB)"},
+    {"pid":"4719","name":"G-Wolves Mouse (USB)"},
+    {"pid":"5618","name":"G-Wolves Mouse (USB)"},
+    {"pid":"5619","name":"G-Wolves Mouse (USB)"},
+    {"pid":"3619","name":"G-Wolves Mouse (USB)"},
+    {"pid":"3519","name":"G-Wolves Mouse (USB)"},
+    {"pid":"2719","name":"G-Wolves Mouse (USB)"},
+    {"pid":"4219","name":"G-Wolves Mouse (USB)"},
+    {"pid":"3854","name":"G-Wolves Mouse (USB)"}
+  ]},
+  {"profile":"sinowealth65-3973","models":[
+    {"pid":"0210","name":"ThundeRobot X7s Pro"},
+    {"pid":"0214","name":"ThundeRobot X7s Ultra"},
+    {"pid":"0215","name":"ThundeRobot X7s Ultra"}
+  ]},
+  {"profile":"skn-8k-362d","models":[
+    {"pid":"D028","name":"SKN Ultra-Link 8K"},
+    {"pid":"D107","name":"京造 JZ M5"}
+  ]},
+  {"profile":"skn-8k-391d","models":[
+    {"pid":"1023","name":"VGN Dragonfly 3 Turbo"},
+    {"pid":"1024","name":"VGN Dragonfly 3 Turbo+"},
+    {"pid":"1025","name":"VGN Dragonfly F1 V5 Turbo"},
+    {"pid":"1026","name":"VGN Dragonfly F1 V5 Turbo+"},
+    {"pid":"103C","name":"VGN Dragonfly 3 MINI Turbo"},
+    {"pid":"103D","name":"VGN Dragonfly 3 MINI Turbo+"},
+    {"pid":"1042","name":"VGN Dragonfly F1 V5 Air Turbo"},
+    {"pid":"1043","name":"VGN Dragonfly F1 V5 Air Turbo+"},
+    {"pid":"1045","name":"VGN Dragonfly 3 RT+"}
+  ]},
+  {"profile":"skn-8k-391d-mi1","models":[
+    {"pid":"1A20","name":"VGN 蜻蜓 3 Turbo"},
+    {"pid":"1A21","name":"VGN 蜻蜓 3 Turbo+"},
+    {"pid":"1A22","name":"VGN 蜻蜓 F1 V5 Turbo"},
+    {"pid":"1A23","name":"VGN 蜻蜓 F1 V5 Turbo+"},
+    {"pid":"1A35","name":"VGN 蜻蜓 3 MINI Turbo"},
+    {"pid":"1A36","name":"VGN 蜻蜓 3 MINI Turbo+"},
+    {"pid":"1A3B","name":"VGN 蜻蜓 F1 V5 Air Turbo"},
+    {"pid":"1A3C","name":"VGN 蜻蜓 F1 V5 Air Turbo+"}
+  ]},
+  {"profile":"skn-8k-391d-mi2","models":[
+    {"pid":"1A3E","name":"VGN 蜻蜓 3 RT+"}
+  ]}
+]

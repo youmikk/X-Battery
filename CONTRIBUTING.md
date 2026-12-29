@@ -27,7 +27,7 @@
 
 已验证的型号可由维护者制作[签名设备包](docs/phase3.md#维护者操作)。适配工具的 `pack-verify 文件名` 离线验证签名、版本与规则。使用 `pack-check` 可从 GitHub Packages 匿名下载并验证当前发布包。两个命令均不会安装或操作设备。
 
-有本阶段的独立适配版 EXE 即可，无需 Rust、MCP 或云端构建。支持雷柏、LEOBOG 和杜伽的四组[被动电量协议](docs/passive.md)。适配版只在本次命令中使用模板，普通版不会安装试配文件。
+使用独立适配版 EXE 即可，无需 Rust、MCP 或云端构建。单设备试配支持雷柏、LEOBOG 和杜伽的四组[被动电量协议](docs/passive.md)。试配文件限 16 KiB。适配版只在本次命令中使用模板，普通版不会安装试配文件。
 
 用[合成示例](protocols/example-trial.json)离线检查格式，再回放一帧。预期读数为 73%，充电状态未知。这两步均不访问设备。
 
@@ -50,6 +50,12 @@ $probe = './dist/adaptation/x-battery-adapt.exe'
 例如，运行 `& $probe template-replay ./protocols/example-gm5-trial.json "09 43 00 00 00 00 00 00 00"` 应得到 67%。示例中的 F001 为模拟 PID。
 
 持有者确认目标设备和监听操作后，退出正式版并只保留一台目标设备。运行 `& $probe template-try ./trial.json --listen`。程序只在唯一匹配接口上以只读方式等待最多 500 毫秒、32 帧，不发查询、不保存原始帧。超时可能是设备没在窗口内广播，请在有状态变化时重试。记录官方读数和实测结果，切勿据一次超时断定不支持。
+
+### 批量检查固定查询型号
+
+查看[固定电量查询表](docs/query-models.md)或运行 `& $probe query-table`。先按 VID、协议变体、接口和报告长度核对。产品名称必须来自实机。仅内置的配置需要提交代码审查，不能通过设备包覆盖。已开放的配置可参考[格式 3 示例](protocols/example-query.json)和[设备包说明](docs/phase3.md#多厂商数据兼容)。
+
+运行 `& $probe pack-validate ./protocols/example-query.json` 可检查未签名数据的格式、数量和接口冲突。此命令不验签、不安装、不访问设备。固定查询会向设备发送内置请求，单设备监听和回放命令拒绝加载这类文件。正式发布前仍须实机验证和签名。
 
 ## 可选的本地 MCP 接口检查
 

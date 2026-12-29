@@ -17,7 +17,8 @@ function Read-Release([string]$Tag) {
     $manifest = ($lines -join '') | ConvertFrom-Json
     if ($manifest.schemaVersion -ne 2 -or $manifest.artifactType -cne $type -or
         $manifest.layers.Count -ne 1 -or $manifest.layers[0].mediaType -cne $type -or
-        $manifest.layers[0].size -gt 32768 -or $manifest.layers[0].digest -cnotmatch '^sha256:[0-9a-f]{64}$') {
+        $manifest.layers[0].size -lt 1 -or $manifest.layers[0].size -gt 1536KB -or
+        $manifest.layers[0].digest -cnotmatch '^sha256:[0-9a-f]{64}$') {
         throw "Unexpected artifact at $Tag"
     }
     $digest = $manifest.layers[0].digest

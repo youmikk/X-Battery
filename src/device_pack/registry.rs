@@ -128,6 +128,29 @@ mod tests {
         assert_eq!(simulate(m, true), Err(Error::Invalid));
     }
     #[test]
+    fn accepts_full_size_layer_without_relaxing_metadata_limits() {
+        let bytes = vec![b' '; verify::LIMIT];
+        let mut meta = manifest();
+        meta["layers"][0]["size"] = json!(bytes.len());
+        meta["layers"][0]["digest"] = json!(format!("sha256:{}", verify::hash(&bytes).unwrap()));
+        let result = fetch(|url, _, limit, _| {
+            if url.contains("/blobs/") {
+                assert_eq!(limit, bytes.len());
+                Ok(bytes.clone())
+            } else {
+                assert_eq!(limit, 16384);
+                if url.contains("/manifests/") {
+                    Ok(serde_json::to_vec(&meta).unwrap())
+                } else {
+                    Ok(br#"{"token":"test"}"#.to_vec())
+                }
+            }
+        })
+        .unwrap();
+        assert_eq!(result.len(), verify::LIMIT);
+    }
+
+    #[test]
     fn malformed_manifests_never_start_a_blob_download() {
         for (key, value) in [
             ("size", json!(0)),

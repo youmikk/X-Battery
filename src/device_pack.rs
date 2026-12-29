@@ -1,4 +1,4 @@
-//! Optional, signed additions to existing passive decoders. Never starts a timer or
+//! Optional, signed additions to existing battery profiles. Never starts a timer or
 //! a downloader at startup. Only a manual check contacts the distribution channel.
 mod registry;
 mod storage;
@@ -12,6 +12,8 @@ use std::sync::{mpsc, Arc, OnceLock, RwLock};
 use storage::Repository;
 
 const BASE: u32 = 1;
+pub(crate) const PAYLOAD_LIMIT: usize = 1024 * 1024;
+pub(crate) const MODEL_LIMIT: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Error {
@@ -79,6 +81,17 @@ fn snapshot() -> Catalog {
 }
 pub(crate) fn rules() -> Arc<Rules> {
     snapshot().rules
+}
+
+#[cfg(feature = "adaptation")]
+pub(crate) fn validate_file(path: &str) -> Result<String, String> {
+    let bytes = storage::read_file(path.as_ref(), PAYLOAD_LIMIT).map_err(|e| e.label())?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| "Invalid UTF-8")?;
+    let (revision, count) = Rules::validate_source(text)?;
+    if (revision == BASE) != (count == 0) {
+        return Err("Only the empty baseline can use revision 1".into());
+    }
+    Ok(format!("Validated unsigned data r{revision} ({count} devices), no installation or device access"))
 }
 
 #[cfg(feature = "adaptation")]
