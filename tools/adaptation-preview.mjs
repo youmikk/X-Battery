@@ -2,10 +2,9 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { assess } from './adaptation-report.mjs';
+import { assess, sensitive } from './adaptation-report.mjs';
 
 const allowed = /^(?:protocols\/(?:mice|keyboards|headsets|gamepads)\/[a-z0-9_-]+\.json|src\/backends\/[a-z0-9_/-]+\.(?:rs|in)|src\/compatibility\.rs|docs\/(?:passive|query-models|COMPATIBILITY|PROTOCOLS)\.md)$/;
-export const sensitive = /(?:\b[A-Z]:[\\/]|\/(?:Users|home)\/|(?:[a-f\d]{2}[:_-]){5}[a-f\d]{2}|(?:serial(?:[ _-]?number)?|序列号|password|access_token|api_key|bluetooth_address|mac_address|s\/n)["']?\s*[:=：]\s*["']?[^\s"',}]+|github_pat_|gh[pousr]_[a-z\d]{20}|BEGIN [A-Z ]*PRIVATE KEY|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069])/i;
 
 export function preview({owner, visibility, base, branch, commits, record}) {
   if (!/^[a-z0-9][a-z0-9-]{0,38}$/i.test(owner) || /^youmikk$/i.test(owner)

@@ -5,8 +5,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
-import { assess } from './adaptation-report.mjs';
-import { history, preview, sensitive } from './adaptation-preview.mjs';
+import { assess, validateDetails } from './adaptation-report.mjs';
+import { history, preview } from './adaptation-preview.mjs';
 
 const upstream = 'youmikk/X-Battery';
 const check = ok => { if (!ok) throw Error('check'); };
@@ -17,11 +17,7 @@ const run = (exe, args, input) => execFileSync(exe,args,{
 
 function description(record) {
   const {model,connection,source,issue} = record;
-  for (const value of [model,connection,source]) {
-    check(typeof value === 'string' && /^[\p{L}\p{N} ._+()（）/:-]{1,140}$/u.test(value)
-      && value.trim() && !sensitive.test(value));
-  }
-  check(issue === null || (Number.isSafeInteger(issue) && issue > 0));
+  validateDetails(record);
   return {
     title:'电量适配 ' + model + ' (' + connection + ')',
     body:['协议来源与样本性质 ' + source, '设备持有者实测', assess(record).table,

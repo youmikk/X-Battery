@@ -85,7 +85,15 @@ $probe = './target/release/x-battery.exe'
 
 1. 双击 `x-battery.exe` 进入「设置 → 设备适配」，选择设备可进行诊断。要使用命令行，请先退出正在运行的 GUI 避免争用接收器。运行 `./x-battery.exe device-report | Out-Host` 列出接口。持有者同意后才运行 `./x-battery.exe device-report --probe | Out-Host` 查询全部支持的设备，可能唤醒它们。适配命令隔离日常配置和历史，不会自动提交反馈。
 2. 记录识别结果，尽可能与官方工具同一时段的电量对照。分别验证充电、断连重连、休眠唤醒，必要时在设备状态改变后重新查询。未覆盖的能力保留未测，不得据此承诺支持。
-3. 使用 Node.js 22 或更新版生成一次验证表。文件留在本地。不要覆盖之前的实测记录。
+3. 使用 Node.js 22 或更新版记录本次结果。先核实测试版对应的 40 位提交号，再由设备持有者在终端执行以下命令。
+
+~~~powershell
+node tools/adaptation-report.mjs --record
+~~~
+
+逐项按提示输入结果。回车默认未测。核对汇总后输入「确认实测」只代表本人核对过记录，失败项和未测项都将保留。未确认也可保存。工具只在本机创建 `target/verification.json`，文件已存在时不会覆盖。开始新一轮前请先另存旧记录。全程不访问硬件或 GitHub。
+
+也可以手动填表。以下是手动方式，已通过问答保存时只需运行最后一条命令复查。
 
 ```powershell
 New-Item -ItemType Directory -Force target | Out-Null
