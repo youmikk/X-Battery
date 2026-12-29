@@ -1,0 +1,20 @@
+{
+  "queries": {
+    "chaos-usb-1915": [
+      {"pid":"520B","name":"CHAOS M1"},
+      {"pid":"530B","name":"CHAOS M1 PRO"},
+      {"pid":"540B","name":"CHAOS M2 PRO"},
+      {"pid":"550B","name":"CHAOS M3 PRO"}
+    ],
+    "chaos-wireless-1915": [
+      {"pid":"520C","name":"CHAOS M1"},
+      {"pid":"521C","name":"CHAOS M1"},
+      {"pid":"530C","name":"CHAOS M1 PRO"},
+      {"pid":"531C","name":"CHAOS M1 PRO"},
+      {"pid":"540C","name":"CHAOS M2 PRO"},
+      {"pid":"541C","name":"CHAOS M2 PRO"},
+      {"pid":"550C","name":"CHAOS M3 PRO"},
+      {"pid":"551C","name":"CHAOS M3 PRO"}
+    ]
+  }
+}

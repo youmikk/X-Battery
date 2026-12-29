@@ -1,0 +1,20 @@
+{
+  "queries": {
+    "ajazz-hechi-363c": [
+      {"pid":"ED00","name":"AJAZZ AJ200"},
+      {"pid":"ED05","name":"AJAZZ AJ200"},
+      {"pid":"ED08","name":"AJAZZ AJ200"},
+      {"pid":"ED0A","name":"AJAZZ AJ200"},
+      {"pid":"ED0C","name":"AJAZZ AJ200"},
+      {"pid":"ED1C","name":"AJAZZ AJ200P"},
+      {"pid":"ED1E","name":"AJAZZ AJ200"},
+      {"pid":"ED26","name":"AJAZZ AJ200"},
+      {"pid":"FC08","name":"AJAZZ AJ200"},
+      {"pid":"FC0A","name":"AJAZZ AJ200"},
+      {"pid":"FC0C","name":"AJAZZ AJ200"},
+      {"pid":"FC1C","name":"AJAZZ AJ200P"},
+      {"pid":"FC1E","name":"AJAZZ AJ200"},
+      {"pid":"FC26","name":"AJAZZ AJ200"}
+    ]
+  }
+}

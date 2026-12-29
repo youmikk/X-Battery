@@ -2,8 +2,17 @@
 
 use std::path::Path;
 
+#[path = "tools/catalog.rs"]
+mod catalog;
+
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    println!("cargo:rerun-if-changed=tools/catalog.rs");
+    println!("cargo:rerun-if-changed=src/backends/readonly_table/templates/profiles.in");
+    println!("cargo:rerun-if-changed=protocols");
+    let out = std::env::var_os("OUT_DIR").unwrap();
+    catalog::generate(&root.join("protocols"), Path::new(&out))
+        .unwrap_or_else(|e| panic!("Device catalog: {e}"));
     let vendor = root.join("vendor/mingw-import-libs");
     assert!(vendor.is_dir(), "Missing vendor/mingw-import-libs");
     println!("cargo:rustc-link-search=native={}", vendor.display());

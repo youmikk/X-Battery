@@ -46,6 +46,10 @@ jobs:
       - name: Test read-only adaptation commands and MCP
         run: |
           cargo test --locked --features adaptation --bin x-battery adaptation:: -- --test-threads=1
+          if ($LASTEXITCODE) { throw 'Adaptation tests failed' }
+          cargo build --locked --features adaptation --bin x-battery
+          if ($LASTEXITCODE) { throw 'Adaptation build failed' }
+          ./tools/test-adaptation-mcp.ps1 -Exe ./target/debug/x-battery.exe
       - name: Build isolated adaptation probe
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/adapt/'))
         shell: pwsh

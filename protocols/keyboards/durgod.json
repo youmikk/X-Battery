@@ -1,0 +1,13 @@
+{
+  "passive": [
+    {
+      "vid": "2F68",
+      "name": "DURGOD K330W",
+      "pid": "8041",
+      "protocol": "k330w",
+      "usages": [
+        "0002"
+      ]
+    }
+  ]
+}

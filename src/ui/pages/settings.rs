@@ -703,8 +703,8 @@ fn settings_data(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     row_rule(p, card, first);
     let ctl = row_label(p, row_area(card, card.y + layout::ROW_H),
         text("允许本地 MCP 访问", "Allow local MCP access"),
-        Some(text("仅在客户端调用适配工具时检查 HID 接口，不随软件启动",
-            "Inspect HID interfaces on client request. No automatic startup.")), 44.0);
+        Some(text("按需检查接口、查找模板和离线回放，不随软件启动",
+            "Inspect interfaces, find templates and replay samples on demand.")), 44.0);
     let sw = R::new(ctl.x + 4.0, ctl.cy() - 10.0, 40.0, 20.0);
     p.switch(sw, ui.mcp_access, true);
     ui.hot(sw, Act::Toggle(Pref::McpAccess));

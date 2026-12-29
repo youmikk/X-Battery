@@ -5,7 +5,7 @@ use crate::device_pack::{MODEL_LIMIT, PAYLOAD_LIMIT};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-const SOURCE: &str = include_str!("../../../protocols/passive.json");
+const SOURCE: &str = include_str!(concat!(env!("OUT_DIR"), "/passive.json"));
 const RAPOO: u16 = 0x24ae;
 #[cfg(any(test, feature = "adaptation"))]
 const TRIAL_LIMIT: usize = 16 * 1024;
@@ -357,4 +357,4 @@ mod trial;
 #[cfg(feature = "adaptation")]
 pub(crate) use queries::query_table;
 #[cfg(feature = "adaptation")]
-pub(crate) use trial::{run, table, TrialMode};
+pub(crate) use trial::{replay_sample, run, table, TrialMode};

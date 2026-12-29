@@ -1,0 +1,89 @@
+{
+  "queries": {
+    "kp40-dual-20bc": [
+      {"pid":"5125","name":"BETOP Kunpeng 40"},
+      {"pid":"5127","name":"BETOP Kunpeng 40"}
+    ],
+    "kp40-dual-20dd": [
+      {"pid":"5125","name":"BETOP Kunpeng 40"},
+      {"pid":"5127","name":"BETOP Kunpeng 40"}
+    ],
+    "kp40-plain-20bc": [
+      {"pid":"515C","name":"Beitong KP40D"},
+      {"pid":"512F","name":"BETOP Gamepad"},
+      {"pid":"5130","name":"BETOP Gamepad"},
+      {"pid":"5133","name":"BETOP Gamepad"},
+      {"pid":"5134","name":"BETOP Gamepad"},
+      {"pid":"5149","name":"BETOP Gamepad"},
+      {"pid":"514A","name":"BETOP Gamepad"},
+      {"pid":"5150","name":"BETOP Gamepad"},
+      {"pid":"5151","name":"BETOP Gamepad"},
+      {"pid":"5152","name":"BETOP Gamepad"},
+      {"pid":"5153","name":"BETOP Gamepad"},
+      {"pid":"5158","name":"BETOP Gamepad"},
+      {"pid":"5159","name":"BETOP Gamepad"},
+      {"pid":"515B","name":"BETOP Kunpeng 40"},
+      {"pid":"515F","name":"BETOP Gamepad"},
+      {"pid":"5160","name":"BETOP Gamepad"},
+      {"pid":"5163","name":"BETOP Kunpeng 40"},
+      {"pid":"5164","name":"BETOP Kunpeng 40"},
+      {"pid":"5165","name":"BETOP Kunpeng 40"},
+      {"pid":"5166","name":"BETOP Kunpeng 40"},
+      {"pid":"516D","name":"BETOP Gamepad"},
+      {"pid":"516E","name":"BETOP Gamepad"},
+      {"pid":"516F","name":"BETOP Gamepad"},
+      {"pid":"5170","name":"BETOP Gamepad"},
+      {"pid":"5174","name":"BETOP Kunpeng 70C"}
+    ],
+    "kp40-plain-20dd": [
+      {"pid":"512F","name":"BETOP Gamepad"},
+      {"pid":"5130","name":"BETOP Gamepad"},
+      {"pid":"5133","name":"BETOP Gamepad"},
+      {"pid":"5134","name":"BETOP Gamepad"},
+      {"pid":"5149","name":"BETOP Gamepad"},
+      {"pid":"514A","name":"BETOP Gamepad"},
+      {"pid":"5150","name":"BETOP Gamepad"},
+      {"pid":"5151","name":"BETOP Gamepad"},
+      {"pid":"5152","name":"BETOP Gamepad"},
+      {"pid":"5153","name":"BETOP Gamepad"},
+      {"pid":"5158","name":"BETOP Gamepad"},
+      {"pid":"5159","name":"BETOP Gamepad"},
+      {"pid":"515B","name":"BETOP Kunpeng 40"},
+      {"pid":"515C","name":"BETOP Kunpeng 40"},
+      {"pid":"515F","name":"BETOP Gamepad"},
+      {"pid":"5160","name":"BETOP Gamepad"},
+      {"pid":"5163","name":"BETOP Kunpeng 40"},
+      {"pid":"5164","name":"BETOP Kunpeng 40"},
+      {"pid":"5165","name":"BETOP Kunpeng 40"},
+      {"pid":"5166","name":"BETOP Kunpeng 40"},
+      {"pid":"516D","name":"BETOP Gamepad"},
+      {"pid":"516E","name":"BETOP Gamepad"},
+      {"pid":"516F","name":"BETOP Gamepad"},
+      {"pid":"5170","name":"BETOP Gamepad"}
+    ],
+    "kp40-scrambled-20bc": [
+      {"pid":"5126","name":"BETOP Kunpeng 20"},
+      {"pid":"5128","name":"BETOP Kunpeng 20"},
+      {"pid":"5145","name":"BETOP Kunpeng 40"},
+      {"pid":"5146","name":"BETOP Kunpeng 40"},
+      {"pid":"5154","name":"BETOP Kunpeng 40"},
+      {"pid":"5155","name":"BETOP Kunpeng 40"},
+      {"pid":"515D","name":"BETOP Kunpeng 40"},
+      {"pid":"515E","name":"BETOP Kunpeng 40"},
+      {"pid":"5169","name":"BETOP Kunpeng 40"},
+      {"pid":"516A","name":"BETOP Kunpeng 40"}
+    ],
+    "kp40-scrambled-20dd": [
+      {"pid":"5126","name":"BETOP Kunpeng 20"},
+      {"pid":"5128","name":"BETOP Kunpeng 20"},
+      {"pid":"5145","name":"BETOP Kunpeng 40"},
+      {"pid":"5146","name":"BETOP Kunpeng 40"},
+      {"pid":"5154","name":"BETOP Kunpeng 40"},
+      {"pid":"5155","name":"BETOP Kunpeng 40"},
+      {"pid":"515D","name":"BETOP Kunpeng 40"},
+      {"pid":"515E","name":"BETOP Kunpeng 40"},
+      {"pid":"5169","name":"BETOP Kunpeng 40"},
+      {"pid":"516A","name":"BETOP Kunpeng 40"}
+    ]
+  }
+}

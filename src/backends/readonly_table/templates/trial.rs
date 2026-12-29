@@ -76,6 +76,15 @@ impl Rule {
 }
 
 #[cfg(feature = "adaptation")]
+pub(crate) fn replay_sample(template: &str, frame: &str) -> Result<serde_json::Value, String> {
+    let trial = Trial::new(template)?;
+    match trial.replay(frame)? {
+        Parsed::Battery(b) => Ok(serde_json::json!({"percent":b.percent,"charging":b.charging})),
+        Parsed::Offline => Ok(serde_json::json!({"offline":true})),
+    }
+}
+
+#[cfg(feature = "adaptation")]
 #[derive(Debug, PartialEq)]
 pub(crate) enum TrialMode {
     Check,

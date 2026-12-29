@@ -1,0 +1,22 @@
+{
+  "queries": {
+    "eweadn-beiyin-374a": [
+      {"pid":"A301","name":"Valkyrie M1 PRO"},
+      {"pid":"A302","name":"Valkyrie M1 PRO"},
+      {"pid":"A304","name":"Valkyrie M2"},
+      {"pid":"A305","name":"Valkyrie M2"},
+      {"pid":"A307","name":"Valkyrie M2 Pro"},
+      {"pid":"A308","name":"Valkyrie M2 Pro"},
+      {"pid":"A312","name":"Valkyrie M3"},
+      {"pid":"A313","name":"Valkyrie M3"},
+      {"pid":"A315","name":"Valkyrie M3 PRO"},
+      {"pid":"A316","name":"Valkyrie M3 PRO"},
+      {"pid":"A324","name":"Valkyrie M5 PRO"},
+      {"pid":"A325","name":"Valkyrie M5 PRO"},
+      {"pid":"A327","name":"Valkyrie M5 PRO"}
+    ],
+    "rongyuan-f7-mouse-374a-mi2": [
+      {"pid":"0331","name":"Valkyrie VK M3 Basic"}
+    ]
+  }
+}

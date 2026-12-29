@@ -6,6 +6,8 @@ use std::io::{self, BufRead, Read, Write};
 
 const MAX_LINE: u64 = 65536;
 const NAME: &str = "inspect_hid";
+const LOOKUP: &str = "lookup_template";
+const REPLAY: &str = "replay_battery";
 const VERSION: &str = "2025-06-18";
 
 #[derive(Default, PartialEq)]
@@ -16,15 +18,33 @@ enum Stage {
     Ready,
 }
 
-fn tool() -> Value {
+fn tools() -> Value {
     let id = json!({"type":"string","pattern":"^[0-9a-fA-F]{4}$"});
-    json!({
-        "name":NAME,
-        "description":"Inspect numeric HID interface metadata for a user-selected VID and PID. Identical models may share IDs. No battery probe, capture or device settings.",
-        "inputSchema":{"type":"object","properties":{"vid":id,"pid":id},
-            "required":["vid","pid"],"additionalProperties":false},
-        "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}
-    })
+    let ids = json!({"type":"object","properties":{"vid":id,"pid":id},"required":["vid","pid"],"additionalProperties":false});
+    let annotations = json!({"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false});
+    json!([
+        {"name":NAME,"description":"Inspect numeric HID interface metadata for a user-selected VID and PID. No queries, capture or settings.","inputSchema":ids,"annotations":annotations},
+        {"name":LOOKUP,"description":"Look up a VID and PID in the compiled brand templates offline. No device scan. An unknown template can still have a dedicated driver.","inputSchema":ids,"annotations":annotations},
+        {"name":REPLAY,"description":"Offline only. Decode one user-provided hex report using an inline passive trial template for a new PID. Does not open files or devices.",
+         "inputSchema":{"type":"object","properties":{"template":{"type":"object","description":"One passive trial JSON document, schema 1 or 2."},"frame":{"type":"string","maxLength":12288}},
+            "required":["template","frame"],"additionalProperties":false},"annotations":annotations}
+    ])
+}
+
+fn lookup(vid: u16, pid: u16) -> Value {
+    static INDEX: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    let index = INDEX.get_or_init(|| {
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/device-index.json")))
+            .expect("generated device index")
+    });
+    let key = format!("{vid:04X}:{pid:04X}");
+    json!({"id":key,"template":index.get(&key)})
+}
+
+fn tool_result(result: Result<Value, &str>) -> Value {
+    let failed = result.is_err();
+    let text = result.map(|v| v.to_string()).unwrap_or_else(str::to_owned);
+    json!({"isError":failed,"content":[{"type":"text","text":text}]})
 }
 
 fn hex_id(value: &Value) -> Option<u16> {
@@ -86,20 +106,43 @@ fn dispatch(
         }
         "ping" => json!({}),
         _ if *stage != Stage::Ready => return Some(error(id, -32002, "Not initialized")),
-        "tools/list" => json!({"tools":[tool()]}),
+        "tools/list" => json!({"tools":tools()}),
         "tools/call" => {
             let args = &params["arguments"];
-            if params["name"] != NAME || args.as_object().is_none_or(|a| a.len() != 2) {
+            if args.as_object().is_none_or(|a| a.len() != 2) {
                 return invalid();
             }
-            let (Some(vid), Some(pid)) = (hex_id(&args["vid"]), hex_id(&args["pid"])) else {
-                return invalid();
-            };
-            let (failed, text) = match scan() {
-                Ok(interfaces) => (false, inspect(&interfaces, vid, pid).to_string()),
-                Err(_) => (true, String::from("HID enumeration failed")),
-            };
-            json!({"isError":failed,"content":[{"type":"text","text":text}]})
+            match params["name"].as_str() {
+                Some(REPLAY) => {
+                    let Some(frame) = args["frame"].as_str() else {
+                        return invalid();
+                    };
+                    if frame.len() > 12288 || !args["template"].is_object() {
+                        return invalid();
+                    }
+                    let data = args["template"].to_string();
+                    tool_result(
+                        super::templates::replay_sample(&data, frame)
+                            .map_err(|_| "Invalid passive trial template or report"),
+                    )
+                }
+                Some(name @ (NAME | LOOKUP)) => {
+                    let (Some(vid), Some(pid)) = (hex_id(&args["vid"]), hex_id(&args["pid"]))
+                    else {
+                        return invalid();
+                    };
+                    if name == LOOKUP {
+                        tool_result(Ok(lookup(vid, pid)))
+                    } else {
+                        tool_result(
+                            scan()
+                                .map(|i| inspect(&i, vid, pid))
+                                .map_err(|_| "HID enumeration failed"),
+                        )
+                    }
+                }
+                _ => return invalid(),
+            }
         }
         _ => return Some(error(id, -32601, "Method not found")),
     };
@@ -146,6 +189,50 @@ mod tests {
     use super::*;
     fn call(name: &str, args: Value) -> Value {
         json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}})
+    }
+    #[test]
+    fn offline_tools_never_scan_open_paths_or_echo_report_bytes() {
+        let mut stage = Stage::Ready;
+        let mut invoke = |name, args| {
+            dispatch(&mut stage, call(name, args), || {
+                panic!("offline tool enumerated devices")
+            })
+            .unwrap()
+        };
+        let found = invoke(LOOKUP, json!({"vid":"363c","pid":"ed00"}));
+        let text = found["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("protocols/mice/ajazz.json"));
+        assert!(text.contains("ajazz-hechi-363c"));
+        let unknown = invoke(LOOKUP, json!({"vid":"FFFF","pid":"FFFF"}));
+        let body: Value =
+            serde_json::from_str(unknown["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert!(body["template"].is_null());
+        let trial: Value =
+            serde_json::from_str(include_str!("../../protocols/example-gm5-trial.json")).unwrap();
+        let valid = invoke(
+            REPLAY,
+            json!({"template":trial,"frame":"09 43 00 00 00 00 00 00 00"}),
+        );
+        let value: Value =
+            serde_json::from_str(valid["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(value["percent"], 67);
+        let active: Value =
+            serde_json::from_str(include_str!("../../protocols/example-query.json")).unwrap();
+        for template in [trial, active] {
+            let invalid = invoke(
+                REPLAY,
+                json!({"template":template,"frame":"private-report"}),
+            );
+            assert_eq!(invalid["result"]["isError"], true);
+            assert!(!invalid.to_string().contains("private-report"));
+        }
+        for args in [
+            json!({"template":"private-path","frame":"00"}),
+            json!({"template":{},"frame":"00","probe":true}),
+        ] {
+            assert_eq!(invoke(REPLAY, args)["error"]["code"], -32602);
+        }
     }
     #[test]
     fn no_implicit_scan_or_arbitrary_commands() {

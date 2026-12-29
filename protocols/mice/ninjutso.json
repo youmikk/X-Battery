@@ -1,0 +1,17 @@
+{
+  "queries": {
+    "ninjutso-compact-1915": [
+      {"pid":"AE8A","name":"Ninjutso Sora V2 8K"},
+      {"pid":"AE8C","name":"Ninjutso Sora V2 8K"}
+    ],
+    "ninjutso-standard-1915": [
+      {"pid":"AE1C","name":"Ninjutso Sora V2"},
+      {"pid":"AE11","name":"Ninjutso Sora V2"},
+      {"pid":"AE12","name":"Ninjutso Sora V2"},
+      {"pid":"AE13","name":"Ninjutso Sora V2"},
+      {"pid":"AE14","name":"Ninjutso Sora V2"},
+      {"pid":"AE15","name":"Ninjutso Sora V2"},
+      {"pid":"AE16","name":"Ninjutso Sora V2"}
+    ]
+  }
+}

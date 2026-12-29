@@ -84,6 +84,24 @@ pub(crate) fn rules() -> Arc<Rules> {
 }
 
 #[cfg(feature = "adaptation")]
+pub(crate) fn export_merged(path: &str) -> Result<String, String> {
+    use std::io::Write;
+    // Export the same snapshot that was validated with the compiled profiles.
+    let data = include_str!(concat!(env!("OUT_DIR"), "/device-channel.json"));
+    let (revision, count) = Rules::validate_source(data)?;
+    if (revision == BASE) != (count == 0) {
+        return Err("Increment the channel revision before signing new models".into());
+    }
+    let mut f = std::fs::File::create_new(path).map_err(|e| e.to_string())?;
+    f.write_all(data.as_bytes())
+        .and_then(|_| f.sync_all())
+        .map_err(|e| e.to_string())?;
+    Ok(format!(
+        "Merged unsigned channel r{revision} ({count} additions)"
+    ))
+}
+
+#[cfg(feature = "adaptation")]
 pub(crate) fn validate_file(path: &str) -> Result<String, String> {
     let bytes = storage::read_file(path.as_ref(), PAYLOAD_LIMIT).map_err(|e| e.label())?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "Invalid UTF-8")?;
@@ -91,7 +109,9 @@ pub(crate) fn validate_file(path: &str) -> Result<String, String> {
     if (revision == BASE) != (count == 0) {
         return Err("Only the empty baseline can use revision 1".into());
     }
-    Ok(format!("Validated unsigned data r{revision} ({count} devices), no installation or device access"))
+    Ok(format!(
+        "Validated unsigned data r{revision} ({count} devices), no installation or device access"
+    ))
 }
 
 #[cfg(feature = "adaptation")]

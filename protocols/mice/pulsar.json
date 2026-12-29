@@ -1,0 +1,9 @@
+{
+  "queries": {
+    "compx17-3710": [
+      {"pid":"3414","name":"Pulsar X2 CrazyLight Mini (USB)"},
+      {"pid":"5406","name":"Pulsar X2 CrazyLight Mini"},
+      {"pid":"5501","name":"Pulsar Link 8K Dongle"}
+    ]
+  }
+}

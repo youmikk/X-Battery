@@ -11,6 +11,14 @@ const EXPIRED: &[u8] = include_bytes!("../../protocols/fixtures/6.json");
 const CHANGED: &[u8] = include_bytes!("../../protocols/fixtures/7.json");
 const APP: &str = "1.6.0";
 
+#[test]
+fn compiled_additions_pass_the_runtime_validator() {
+    let data = include_str!(concat!(env!("OUT_DIR"), "/device-channel.json"));
+    let v: serde_json::Value = serde_json::from_str(data).unwrap();
+    let revision = v["revision"].as_u64().unwrap() as u32;
+    Rules::load(data, revision).unwrap();
+}
+
 fn with_repo(f: impl FnOnce(&Repository)) {
     static ID: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(

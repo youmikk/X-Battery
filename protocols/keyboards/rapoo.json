@@ -1,0 +1,24 @@
+{
+  "passive": [
+    {
+      "vid": "24AE",
+      "name": "Rapoo V700DIY-98 长续航版",
+      "pid": "1924",
+      "protocol": "v700",
+      "usages": [
+        "0002",
+        "000E"
+      ]
+    },
+    {
+      "vid": "24AE",
+      "name": "Rapoo V700DIY-98 长续航版 (USB)",
+      "pid": "4824",
+      "protocol": "v700",
+      "usages": [
+        "0002",
+        "000E"
+      ]
+    }
+  ]
+}

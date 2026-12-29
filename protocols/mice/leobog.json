@@ -1,0 +1,13 @@
+{
+  "passive": [
+    {
+      "vid": "248A",
+      "name": "LEOBOG GM5 SE",
+      "pid": "5B4A",
+      "protocol": "gm5se",
+      "usages": [
+        "0001"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "queries": {
+    "rongyuan-f7-keyboard-3151-mi2": [
+      {"pid":"5055","name":"VGN Neon75 Extreme"}
+    ],
+    "rongyuan-f7-keyboard-391d-mi2": [
+      {"pid":"2A05","name":"VGN Neon75 Air"},
+      {"pid":"2A07","name":"VGN Neon75 Turbo"}
+    ]
+  }
+}

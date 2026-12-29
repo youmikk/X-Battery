@@ -9,6 +9,10 @@ description = "Peripheral battery monitor and ROG mouse settings utility for Win
 [features]
 adaptation = []
 
+[build-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -38,6 +42,10 @@ path = "src/main.rs"
 [[bin]]
 name = "x-battery-startup"
 path = "src/startup_launcher.rs"
+
+[[test]]
+name = "catalog"
+path = "tools/catalog.rs"
 
 [profile.release]
 opt-level = "z"

@@ -55,9 +55,6 @@
 
 | VID:PID | 型号 | 协议配置 |
 | --- | --- | --- |
-| 363C:EA00 | AUSDOM M06 Pro | ajazz-hechi-363c |
-| 363C:EA01 | AUSDOM M06 Pro | ajazz-hechi-363c |
-| 363C:EA03 | AUSDOM M05 Pro | ajazz-hechi-363c |
 | 363C:ED00 | AJAZZ AJ200 | ajazz-hechi-363c |
 | 363C:ED05 | AJAZZ AJ200 | ajazz-hechi-363c |
 | 363C:ED08 | AJAZZ AJ200 | ajazz-hechi-363c |
@@ -72,6 +69,9 @@
 | 363C:FC1C | AJAZZ AJ200P | ajazz-hechi-363c |
 | 363C:FC1E | AJAZZ AJ200 | ajazz-hechi-363c |
 | 363C:FC26 | AJAZZ AJ200 | ajazz-hechi-363c |
+| 363C:EA00 | AUSDOM M06 Pro | ajazz-hechi-363c |
+| 363C:EA01 | AUSDOM M06 Pro | ajazz-hechi-363c |
+| 363C:EA03 | AUSDOM M05 Pro | ajazz-hechi-363c |
 | 363C:FD01 | AUSDOM G03 SE | ajazz-hechi-363c |
 | 363C:FD02 | AUSDOM G03 SE | ajazz-hechi-363c |
 | 363C:FD05 | AUSDOM G03 GT | ajazz-hechi-363c |
@@ -333,9 +333,9 @@
 | 1915:234B | RAWM Wireless Mouse | rawm-wireless-1915 |
 | 3151:4011 | AJAZZ AK870 | rongyuan-f7-keyboard-3151-mi2 |
 | 3151:502B | CAROTMAS Mars68 | rongyuan-f7-keyboard-3151-mi2 |
-| 3151:502F | ZAP68 | rongyuan-f7-keyboard-3151-mi2 |
 | 3151:5038 | MonsGeek M2 V5 HE | rongyuan-f7-keyboard-3151-mi2 |
 | 3151:5055 | VGN Neon75 Extreme | rongyuan-f7-keyboard-3151-mi2 |
+| 3151:502F | ZAP68 | rongyuan-f7-keyboard-3151-mi2 |
 | 391D:2A05 | VGN Neon75 Air | rongyuan-f7-keyboard-391d-mi2 |
 | 391D:2A07 | VGN Neon75 Turbo | rongyuan-f7-keyboard-391d-mi2 |
 | 3151:5043 | WOB Rainy S1 | rongyuan-f7-mouse-3151 |
@@ -364,8 +364,8 @@
 | 3973:0210 | ThundeRobot X7s Pro | sinowealth65-3973 |
 | 3973:0214 | ThundeRobot X7s Ultra | sinowealth65-3973 |
 | 3973:0215 | ThundeRobot X7s Ultra | sinowealth65-3973 |
-| 362D:D028 | SKN Ultra-Link 8K | skn-8k-362d |
 | 362D:D107 | 京造 JZ M5 | skn-8k-362d |
+| 362D:D028 | SKN Ultra-Link 8K | skn-8k-362d |
 | 391D:1023 | VGN Dragonfly 3 Turbo | skn-8k-391d |
 | 391D:1024 | VGN Dragonfly 3 Turbo+ | skn-8k-391d |
 | 391D:1025 | VGN Dragonfly F1 V5 Turbo | skn-8k-391d |

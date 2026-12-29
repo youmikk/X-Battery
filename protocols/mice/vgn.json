@@ -1,0 +1,39 @@
+{
+  "queries": {
+    "compx17-391d": [
+      {"pid":"1005","name":"VGN Dragonfly 3 Master (USB)"},
+      {"pid":"102D","name":"VGN Dragonfly F2 MasterGT"},
+      {"pid":"1039","name":"VGN Dragonfly 3 MINI SE+"},
+      {"pid":"1A05","name":"VGN Dragonfly 3 Master"},
+      {"pid":"1A1A","name":"VGN Dragonfly 3 MasterGT"},
+      {"pid":"1A2F","name":"VGN Dragonfly Y2 V2 MasterGT"},
+      {"pid":"1A30","name":"VGN Dragonfly F2 Turbo"},
+      {"pid":"1A31","name":"VGN Dragonfly F2 Turbo+"},
+      {"pid":"1A32","name":"VGN Dragonfly F1 V2 SE+"}
+    ],
+    "skn-8k-391d": [
+      {"pid":"1023","name":"VGN Dragonfly 3 Turbo"},
+      {"pid":"1024","name":"VGN Dragonfly 3 Turbo+"},
+      {"pid":"1025","name":"VGN Dragonfly F1 V5 Turbo"},
+      {"pid":"1026","name":"VGN Dragonfly F1 V5 Turbo+"},
+      {"pid":"103C","name":"VGN Dragonfly 3 MINI Turbo"},
+      {"pid":"103D","name":"VGN Dragonfly 3 MINI Turbo+"},
+      {"pid":"1042","name":"VGN Dragonfly F1 V5 Air Turbo"},
+      {"pid":"1043","name":"VGN Dragonfly F1 V5 Air Turbo+"},
+      {"pid":"1045","name":"VGN Dragonfly 3 RT+"}
+    ],
+    "skn-8k-391d-mi1": [
+      {"pid":"1A20","name":"VGN 蜻蜓 3 Turbo"},
+      {"pid":"1A21","name":"VGN 蜻蜓 3 Turbo+"},
+      {"pid":"1A22","name":"VGN 蜻蜓 F1 V5 Turbo"},
+      {"pid":"1A23","name":"VGN 蜻蜓 F1 V5 Turbo+"},
+      {"pid":"1A35","name":"VGN 蜻蜓 3 MINI Turbo"},
+      {"pid":"1A36","name":"VGN 蜻蜓 3 MINI Turbo+"},
+      {"pid":"1A3B","name":"VGN 蜻蜓 F1 V5 Air Turbo"},
+      {"pid":"1A3C","name":"VGN 蜻蜓 F1 V5 Air Turbo+"}
+    ],
+    "skn-8k-391d-mi2": [
+      {"pid":"1A3E","name":"VGN 蜻蜓 3 RT+"}
+    ]
+  }
+}

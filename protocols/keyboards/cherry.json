@@ -1,0 +1,24 @@
+{
+  "queries": {
+    "cherry-0-046a": [
+      {"pid":"0144","name":"CHERRY XTRFY K63W Pro"}
+    ],
+    "cherry-1-046a": [
+      {"pid":"01AC","name":"CHERRY MX 2.0S Wireless"}
+    ],
+    "cherry-2-046a": [
+      {"pid":"00EA","name":"CHERRY MX 3.0S Wireless"},
+      {"pid":"00E3","name":"CHERRY MX 3.0S Wireless"},
+      {"pid":"01C3","name":"CHERRY MX 8.2 Xaga"},
+      {"pid":"01CF","name":"CHERRY MX 3.0S Pokemon"},
+      {"pid":"01DA","name":"CHERRY MX 8.3"},
+      {"pid":"01DB","name":"CHERRY MX 8.3"}
+    ],
+    "cherry-3-046a-mi0": [
+      {"pid":"00EC","name":"CHERRY MX 8.2 TKL Wireless"}
+    ],
+    "cherry-3-046a-mi1": [
+      {"pid":"01E8","name":"CHERRY PIXIU98"}
+    ]
+  }
+}

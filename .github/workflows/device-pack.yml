@@ -42,6 +42,8 @@ jobs:
           rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
       - name: Test device pack and build offline verifier
         run: |
+          cargo test --locked --test catalog
+          if ($LASTEXITCODE) { throw 'Brand merge tests failed' }
           cargo test --locked --features adaptation --bin x-battery device_pack:: -- --test-threads=1
           if ($LASTEXITCODE) { throw 'Device pack tests failed' }
           cargo test --locked --features adaptation --bin x-battery readonly_table::templates:: -- --test-threads=1
@@ -50,10 +52,16 @@ jobs:
           if ($LASTEXITCODE) { throw 'Verifier build failed' }
           New-Item -ItemType Directory -Force dist/adaptation | Out-Null
           Copy-Item -LiteralPath target/debug/x-battery.exe -Destination dist/adaptation/x-battery-adapt.exe
+      - name: Merge and check cumulative brand additions
+        run: |
+          ./dist/adaptation/x-battery-adapt.exe pack-merge ./dist/merged-channel.json
+          if ($LASTEXITCODE) { throw 'Brand data failed validation' }
+          ./dist/adaptation/x-battery-adapt.exe pack-validate ./dist/merged-channel.json
+          if ($LASTEXITCODE) { throw 'Invalid channel data' }
       - name: Sign and verify
         env:
           DEVICE_PACK_PKCS8: ${{ secrets.DEVICE_PACK_PKCS8 }}
-        run: ./tools/device-pack.ps1 -ActionsKey -Source ./protocols/channel-v1.json -Minimum 1.6.0 -Before 3.0.0
+        run: ./tools/device-pack.ps1 -ActionsKey -Source ./dist/merged-channel.json -Minimum 1.6.0 -Before 3.0.0
       - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
         with:
           version: 1.3.0

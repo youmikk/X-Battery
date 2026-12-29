@@ -1,0 +1,15 @@
+{
+  "queries": {
+    "eweadn-beiyin-372e": [
+      {"pid":"1027","name":"EWEADN 2.4G 鼠标"},
+      {"pid":"1029","name":"EWEADN 2.4G 鼠标"},
+      {"pid":"103D","name":"EWEADN 2.4G 鼠标"},
+      {"pid":"105E","name":"EWEADN 2.4G 鼠标"},
+      {"pid":"106E","name":"EWEADN 2.4G 鼠标"},
+      {"pid":"107B","name":"EWEADN 2.4G 鼠标"},
+      {"pid":"107C","name":"EWEADN 2.4G 鼠标"},
+      {"pid":"108A","name":"EWEADN 2.4G 鼠标"},
+      {"pid":"108D","name":"EWEADN 2.4G 鼠标"}
+    ]
+  }
+}

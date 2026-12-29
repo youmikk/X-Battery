@@ -1,64 +1,36 @@
 //! Fixed battery queries. The data can only select an audited Rust implementation.
 use super::*;
 
-const SOURCE: &str = include_str!("../../../../protocols/query-models.json");
+const SOURCE: &str = include_str!(concat!(env!("OUT_DIR"), "/query-models.json"));
 
 // Preserve the legacy interface masks for built-ins only. Signed additions must
 // narrow these to one concrete collection and pass capacities_match as well.
-#[rustfmt::skip]
 fn profile(id: &str) -> Result<ProtoEntry<'static>, String> {
     use DeviceFamily::*;
     use ProtoKind::*;
-    let (vid, usage_page, usage, mi, family, proto) = match id {
-        "ajazz-hechi-363c" => (0x363c, 0xffa0, 0x0002, None, Mouse, AjazzHechi363c),
-        "ajazz-hechi-373b" => (0x373b, 0xffa0, 0x0002, None, Mouse, AjazzHechi363c),
-        "chaos-usb-1915" => (0x1915, 0xff00, 0x0001, None, Mouse, ChaosM2 { wired: true }),
-        "chaos-wireless-1915" => (0x1915, 0xff0a, 0x0001, None, Mouse, ChaosM2 { wired: false }),
-        "cherry-0-046a" => (0x046a, 0xff1c, 0x0092, None, Keyboard, CherryFf1cKb { variant: 0 }),
-        "cherry-1-046a" => (0x046a, 0xff1c, 0x0092, None, Keyboard, CherryFf1cKb { variant: 1 }),
-        "cherry-2-046a" => (0x046a, 0xff1c, 0x0092, None, Keyboard, CherryFf1cKb { variant: 2 }),
-        "cherry-3-046a-mi0" => (0x046a, 0xff1c, 0x0092, Some(0), Keyboard, CherryFf1cKb { variant: 3 }),
-        "cherry-3-046a-mi1" => (0x046a, 0xff1c, 0x0092, Some(1), Keyboard, CherryFf1cKb { variant: 3 }),
-        "compx17-3537" => (0x3537, 0xff02, 0x0002, None, Mouse, CompX17Output),
-        "compx17-35bb" => (0x35bb, 0xff02, 0x0002, None, Mouse, CompX17Output),
-        "compx17-3710" => (0x3710, 0xff02, 0x0002, None, Mouse, CompX17Output),
-        "compx17-391d" => (0x391d, 0xff02, 0x0002, None, Mouse, CompX17Output),
-        "eweadn-beiyin-372e" => (0x372e, 0xff00, 0x0001, None, Mouse, EweadnBeiyinFeature),
-        "eweadn-beiyin-374a" => (0x374a, 0xffff, 0x0001, None, Mouse, EweadnBeiyinFeature),
-        "gwolves-usb-33e4" => (0x33e4, 0xffff, 0x0000, None, Mouse, GwolvesOld { cable: true }),
-        "gwolves-wireless-33e4" => (0x33e4, 0xffff, 0x0000, None, Mouse, GwolvesOld { cable: false }),
-        "jabra-04-u1-0b0e" => (0x0b0e, 0xff00, 0x0001, None, Headset, JabraGnp { addr: 0x04 }),
-        "jabra-04-u5-0b0e" => (0x0b0e, 0xff00, 0x0005, None, Headset, JabraGnp { addr: 0x04 }),
-        "jabra-08-u1-0b0e" => (0x0b0e, 0xff00, 0x0001, None, Headset, JabraGnp { addr: 0x08 }),
-        "jabra-08-u5-0b0e" => (0x0b0e, 0xff00, 0x0005, None, Headset, JabraGnp { addr: 0x08 }),
-        "jbl-v3-0ecb" => (0x0ecb, 0xff12, 0x0000, None, Headset, JblHidV3),
-        "kp40-dual-20bc" => (0x20bc, 0x0000, 0x0003, None, Gamepad, BeitongKp40 { mode: 2 }),
-        "kp40-dual-20dd" => (0x20dd, 0x0000, 0x0003, None, Gamepad, BeitongKp40 { mode: 2 }),
-        "kp40-plain-20bc" => (0x20bc, 0x0000, 0x0003, None, Gamepad, BeitongKp40 { mode: 0 }),
-        "kp40-plain-20dd" => (0x20dd, 0x0000, 0x0003, None, Gamepad, BeitongKp40 { mode: 0 }),
-        "kp40-scrambled-20bc" => (0x20bc, 0x0000, 0x0003, None, Gamepad, BeitongKp40 { mode: 1 }),
-        "kp40-scrambled-20dd" => (0x20dd, 0x0000, 0x0003, None, Gamepad, BeitongKp40 { mode: 1 }),
-        "ninjutso-compact-1915" => (0x1915, 0xffa0, 0x0001, None, Mouse, NinjutsoLegacy { compact: true }),
-        "ninjutso-standard-1915" => (0x1915, 0xffa0, 0x0001, None, Mouse, NinjutsoLegacy { compact: false }),
-        "nordic-ff0a-1915" => (0x1915, 0xff0a, 0x0001, None, Mouse, NordicMouse { wireless: true }),
-        "nordic-ff0a-3434" => (0x3434, 0xff0a, 0x0001, None, Mouse, NordicMouse { wireless: true }),
-        "nordic-ffc1-3434" => (0x3434, 0xffc1, 0x0001, None, Mouse, NordicMouse { wireless: true }),
-        "rawm-usb-1915" => (0x1915, 0xff00, 0x0001, None, Mouse, RawmJson { wired: true }),
-        "rawm-wireless-1915" => (0x1915, 0xff00, 0x0001, None, Mouse, RawmJson { wired: false }),
-        "rongyuan-f7-keyboard-3151-mi2" => (0x3151, 0xffff, 0x0002, Some(2), Keyboard, RongYuanF7),
-        "rongyuan-f7-keyboard-391d-mi2" => (0x391d, 0xffff, 0x0002, Some(2), Keyboard, RongYuanF7),
-        "rongyuan-f7-mouse-3151" => (0x3151, 0xffff, 0x0002, None, Mouse, RongYuanF7),
-        "rongyuan-f7-mouse-374a-mi2" => (0x374a, 0xffff, 0x0002, Some(2), Mouse, RongYuanF7),
-        "sinowealth65-258a" => (0x258a, 0xffa0, 0x0000, None, Mouse, Sinowealth65B),
-        "sinowealth65-33e4" => (0x33e4, 0xffff, 0x0000, None, Mouse, Sinowealth65B),
-        "sinowealth65-3973" => (0x3973, 0xffa0, 0x0002, None, Mouse, Sinowealth65B),
-        "skn-8k-362d" => (0x362d, 0xffc1, 0x0001, None, Mouse, SknUltraLink8k),
-        "skn-8k-391d" => (0x391d, 0xffc1, 0x0001, None, Mouse, SknUltraLink8k),
-        "skn-8k-391d-mi1" => (0x391d, 0xffc1, 0x0001, Some(1), Mouse, SknUltraLink8k),
-        "skn-8k-391d-mi2" => (0x391d, 0xffc1, 0x0001, Some(2), Mouse, SknUltraLink8k),
-        _ => return Err("未知的电量查询协议".into()),
-    };
-    Ok(ProtoEntry { name:"", vid, pid:0, usage_page, usage, mi, family, proto })
+    macro_rules! profile {
+        ($id:literal,$vid:literal,$page:literal,$usage:literal,$mi:expr,$family:ident,$proto:expr) => {
+            (
+                $id,
+                ProtoEntry {
+                    name: "",
+                    vid: $vid,
+                    pid: 0,
+                    usage_page: $page,
+                    usage: $usage,
+                    mi: $mi,
+                    family: $family,
+                    proto: $proto,
+                },
+            )
+        };
+    }
+    const PROFILES: &[(&str, ProtoEntry<'static>)] = include!("profiles.in");
+    PROFILES
+        .iter()
+        .find(|(key, _)| *key == id)
+        .map(|(_, e)| *e)
+        .ok_or_else(|| "未知的电量查询协议".into())
 }
 
 #[derive(Deserialize)]

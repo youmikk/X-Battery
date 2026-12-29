@@ -12,6 +12,7 @@ enum Operation {
     Mcp,
     Table,
     QueryTable,
+    MergePack(String),
     ValidatePack(String),
     VerifyPack(String, Option<String>),
     CheckPack,
@@ -25,6 +26,7 @@ fn parse(args: &[String]) -> Option<Operation> {
         [cmd] if cmd == "mcp" => Some(Operation::Mcp),
         [cmd] if cmd == "template-table" => Some(Operation::Table),
         [cmd] if cmd == "query-table" => Some(Operation::QueryTable),
+        [cmd, path] if cmd == "pack-merge" => Some(Operation::MergePack(path.clone())),
         [cmd, path] if cmd == "pack-validate" => Some(Operation::ValidatePack(path.clone())),
         [cmd] if cmd == "pack-check" => Some(Operation::CheckPack),
         [cmd, path] if cmd == "pack-verify" => Some(Operation::VerifyPack(path.clone(), None)),
@@ -72,6 +74,7 @@ pub(super) fn run(args: Vec<String>) -> ExitCode {
     match parse(&args) {
         Some(Operation::Table) => display(templates::table()),
         Some(Operation::QueryTable) => display(templates::query_table()),
+        Some(Operation::MergePack(path)) => display(crate::device_pack::export_merged(&path)),
         Some(Operation::ValidatePack(path)) => display(crate::device_pack::validate_file(&path)),
         Some(Operation::CheckPack) => display(crate::device_pack::check_channel()),
         Some(Operation::VerifyPack(path, previous)) => {
@@ -110,7 +113,7 @@ pub(super) fn run(args: Vec<String>) -> ExitCode {
             }
         }
         None => {
-            eprintln!("Usage: x-battery-adapt.exe [version | device-report [--probe] | mcp | pack-check | pack-validate FILE | pack-verify FILE | template-table | query-table | template-check FILE | template-replay FILE HEX | template-try FILE --listen]");
+            eprintln!("Usage: x-battery-adapt.exe [version | device-report [--probe] | mcp | pack-check | pack-merge NEW_FILE | pack-validate FILE | pack-verify FILE | template-table | query-table | template-check FILE | template-replay FILE HEX | template-try FILE --listen]");
             ExitCode::FAILURE
         }
     }

@@ -1,0 +1,27 @@
+{
+  "queries": {
+    "jabra-04-u1-0b0e": [
+      {"pid":"24C7","name":"Jabra Link 380"},
+      {"pid":"24C8","name":"Jabra Link 380"},
+      {"pid":"24C9","name":"Jabra Link 380"},
+      {"pid":"24CA","name":"Jabra Link 380"},
+      {"pid":"24E9","name":"Jabra Link 380"}
+    ],
+    "jabra-04-u5-0b0e": [
+      {"pid":"2E57","name":"Jabra Link 390"},
+      {"pid":"2E50","name":"Jabra Link 390"},
+      {"pid":"2E51","name":"Jabra Link 390"},
+      {"pid":"2E56","name":"Jabra Link 390"}
+    ],
+    "jabra-08-u1-0b0e": [
+      {"pid":"2517","name":"Jabra Evolve2 65 Flex"},
+      {"pid":"2518","name":"Jabra Evolve2 65 Flex"},
+      {"pid":"2519","name":"Jabra Evolve2 65 Flex"}
+    ],
+    "jabra-08-u5-0b0e": [
+      {"pid":"2546","name":"Jabra Evolve3 75"},
+      {"pid":"2547","name":"Jabra Evolve3 75"},
+      {"pid":"2548","name":"Jabra Evolve3 75"}
+    ]
+  }
+}

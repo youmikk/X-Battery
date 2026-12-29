@@ -1,0 +1,22 @@
+{
+  "queries": {
+    "rawm-usb-1915": [
+      {"pid":"232C","name":"RAWM SA-MH01"},
+      {"pid":"2348","name":"RAWM Wireless Mouse"},
+      {"pid":"2349","name":"RAWM Wireless Mouse"},
+      {"pid":"2352","name":"RAWM Wireless Mouse"}
+    ],
+    "rawm-wireless-1915": [
+      {"pid":"232A","name":"RAWM SA-MH01"},
+      {"pid":"232B","name":"RAWM Wireless Mouse"},
+      {"pid":"2328","name":"RAWM Wireless Mouse"},
+      {"pid":"2335","name":"RAWM Wireless Mouse"},
+      {"pid":"2336","name":"RAWM Wireless Mouse"},
+      {"pid":"233B","name":"RAWM Wireless Mouse"},
+      {"pid":"233C","name":"RAWM Wireless Mouse"},
+      {"pid":"2346","name":"RAWM Wireless Mouse"},
+      {"pid":"2347","name":"RAWM Wireless Mouse"},
+      {"pid":"234B","name":"RAWM Wireless Mouse"}
+    ]
+  }
+}

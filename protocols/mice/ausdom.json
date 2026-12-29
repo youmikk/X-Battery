@@ -1,0 +1,29 @@
+{
+  "queries": {
+    "ajazz-hechi-363c": [
+      {"pid":"EA00","name":"AUSDOM M06 Pro"},
+      {"pid":"EA01","name":"AUSDOM M06 Pro"},
+      {"pid":"EA03","name":"AUSDOM M05 Pro"},
+      {"pid":"FD01","name":"AUSDOM G03 SE"},
+      {"pid":"FD02","name":"AUSDOM G03 SE"},
+      {"pid":"FD05","name":"AUSDOM G03 GT"},
+      {"pid":"FD06","name":"AUSDOM G03 GT"},
+      {"pid":"FD07","name":"AUSDOM G02"},
+      {"pid":"FD08","name":"AUSDOM G02"},
+      {"pid":"FD09","name":"AUSDOM G02 Max"},
+      {"pid":"FD0A","name":"AUSDOM G02 Max"},
+      {"pid":"FF92","name":"AUSDOM G04 AIR Nearlink"},
+      {"pid":"FF93","name":"AUSDOM G04 AIR"},
+      {"pid":"FF94","name":"AUSDOM G03 AIR"},
+      {"pid":"FF95","name":"AUSDOM G03 AIR"},
+      {"pid":"FF98","name":"AUSDOM G03 Pro"},
+      {"pid":"FF99","name":"AUSDOM G03 Pro"},
+      {"pid":"FF9A","name":"AUSDOM G04 Pro"},
+      {"pid":"FF9B","name":"AUSDOM G04 Pro"},
+      {"pid":"FF9C","name":"AUSDOM G04 Ultra"},
+      {"pid":"FF9D","name":"AUSDOM G04 Ultra"},
+      {"pid":"FF9E","name":"AUSDOM G03 Ultra"},
+      {"pid":"FF9F","name":"AUSDOM G03 Ultra"}
+    ]
+  }
+}

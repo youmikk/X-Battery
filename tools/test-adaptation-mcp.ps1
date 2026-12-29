@@ -38,11 +38,17 @@ try {
     $client.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
     $client.StandardInput.WriteLine('{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
     $tools = (Read-AdaptationReply $client).result.tools
-    if ($tools.Count -ne 1 -or $tools[0].name -ne 'inspect_hid') { throw 'Unexpected tool set' }
+    if (($tools.name -join ',') -ne 'inspect_hid,lookup_template,replay_battery') { throw 'Unexpected tool set' }
+    $client.StandardInput.WriteLine('{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"lookup_template","arguments":{"vid":"363C","pid":"ED00"}}}')
+    $model = (Read-AdaptationReply $client).result.content[0].text | ConvertFrom-Json
+    if ($model.template.path -ne 'protocols/mice/ajazz.json') { throw 'Offline lookup failed' }
+    $client.StandardInput.WriteLine('{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"replay_battery","arguments":{"template":{"schema":2,"revision":1,"devices":[{"vid":"248A","name":"Example","pid":"F001","protocol":"gm5se","usages":["0001"],"input_len":9}]},"frame":"09 43 00 00 00 00 00 00 00"}}}')
+    $battery = (Read-AdaptationReply $client).result.content[0].text | ConvertFrom-Json
+    if ($battery.percent -ne 67) { throw 'Offline replay failed' }
     [IO.File]::WriteAllText($marker, "off`n", [Text.Encoding]::ASCII)
     $client.StandardInput.WriteLine('{"jsonrpc":"2.0","id":3,"method":"ping"}')
     Assert-AccessDenied $client
-    Write-Host 'MCP default denial, handshake, tool list and revocation passed'
+    Write-Host 'MCP default denial, handshake, tool list, offline lookup, replay and revocation passed'
 } finally {
     if ($client) {
         if (!$client.HasExited) { $client.StandardInput.Close() }

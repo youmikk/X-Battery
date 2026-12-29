@@ -1,0 +1,11 @@
+{
+  "queries": {
+    "ninjutso-standard-1915": [
+      {"pid":"AC11","name":"Sprime PM1 (USB)"},
+      {"pid":"AC12","name":"Sprime PM1 (USB)"},
+      {"pid":"AC13","name":"Sprime PM1 (USB)"},
+      {"pid":"AC1C","name":"Sprime PM1"},
+      {"pid":"AD8C","name":"Sprime PM1"}
+    ]
+  }
+}

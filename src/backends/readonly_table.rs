@@ -1,6 +1,6 @@
 //! 表驱动通用只读外设电量后端（`ReadonlyTable`）。
 //!
-//! 已迁移的精确型号见 protocols/query-models.json 和 protocols/passive.json。
+//! 已迁移的精确型号按类型和品牌登记在 protocols/ 下，构建时合并。
 //! 其余协议和厂商通配项留在 TABLE，精确型号优先。
 //! 部分只读协议帧与 VID/PID 映射参考自 GPL-3.0 项目 `s0ng1v/Octans`（Copyright s0ng1v, GPL-3.0-only），
 //! 并按 X-Battery 规范以 Rust 独立实现严格帧头/校验和与只读门禁。
@@ -2006,7 +2006,7 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "SteelSeries Rival 650 Wireless", vid: 0x1038, pid: 0x1726, usage_page: 0xffc0, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::SteelSeriesRivalMouse { cmd: 0xaa } },
     ProtoEntry { name: "SteelSeries Rival 650 Wireless", vid: 0x1038, pid: 0x172b, usage_page: 0xffc0, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::SteelSeriesRivalMouse { cmd: 0xaa } },
     ProtoEntry { name: "SteelSeries Sensei Pro / Rival Pro", vid: 0x1038, pid: 0x1880, usage_page: 0xffc0, usage: 0x0001, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::SteelSeriesRivalMouse { cmd: 0x92 } },
-    // VT9 主动 Feature 接口。被动 Input 表项见 protocols/passive.json。
+    // VT9 主动 Feature 接口。被动 Input 表项见 protocols/mice/rapoo.json。
     ProtoEntry { name: "Rapoo VT9 PRO Dual 8K", vid: 0x24ae, pid: 0x1221, usage_page: 0xff0b, usage: 0x0104, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Feature2A },
     // 联想拯救者 Legion M7 / M5 / M5 Pro（依据官方 Legion Edge DLL 520B Feature 0x09 协议）
     ProtoEntry { name: "Lenovo Legion M7", vid: 0x17ef, pid: 0x6166, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LenovoLegion520 { wireless: true } },
@@ -2027,7 +2027,7 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "AM Infinity 8K Mouse", vid: 0x3151, pid: 0x5007, usage_page: 0xffff, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AmInfinity8k },
     ProtoEntry { name: "Press Play ICARUS V2 Nearlink", vid: 0x7768, pid: 0x6434, usage_page: 0xffb2, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::PressPlayIcarusV2 },
     ProtoEntry { name: "Logitech G930", vid: 0x046d, pid: 0x0a1f, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::LogitechG930 },
-    // Quantum 350 / 360 / 610。HIDv3 见 query-models.json。
+    // Quantum 350 / 360 / 610。HIDv3 见 protocols/headsets/jbl.json。
     ProtoEntry { name: "JBL Quantum 350 Wireless", vid: 0x0ecb, pid: 0x206b, usage_page: 0x0001, usage: 0x0000, mi: Some(3), family: DeviceFamily::Headset, proto: ProtoKind::JblQuantum350 },
     ProtoEntry { name: "JBL Quantum 360 Wireless", vid: 0x0ecb, pid: 0x2115, usage_page: 0x0001, usage: 0x0001, mi: Some(5), family: DeviceFamily::Headset, proto: ProtoKind::JblQuantum350 },
     ProtoEntry { name: "JBL Quantum 610 Wireless", vid: 0x0ecb, pid: 0x205c, usage_page: 0, usage: 0, mi: Some(5), family: DeviceFamily::Headset, proto: ProtoKind::JblQuantum350 },

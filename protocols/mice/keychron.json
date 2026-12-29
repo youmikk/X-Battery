@@ -1,0 +1,14 @@
+{
+  "queries": {
+    "nordic-ff0a-3434": [
+      {"pid":"D03C","name":"Keychron M3 4K"},
+      {"pid":"D037","name":"Keychron M3 Mini 4K"},
+      {"pid":"D041","name":"Keychron M3 Mini 4K"},
+      {"pid":"D045","name":"Keychron M3 Mini 4K"},
+      {"pid":"D046","name":"Keychron M6 4K"}
+    ],
+    "nordic-ffc1-3434": [
+      {"pid":"D049","name":"Keychron Wireless Mouse 8K"}
+    ]
+  }
+}
