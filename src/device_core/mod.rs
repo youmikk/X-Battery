@@ -67,7 +67,24 @@ pub(crate) struct DeviceSnapshot {
 }
 
 pub(crate) fn rog_sample_lifetime(settings: &Settings) -> Duration {
-    Duration::from_secs(settings.refresh_interval_sec.saturating_mul(3).max(180))
+    Duration::from_secs(settings.refresh_interval_sec.saturating_mul(3))
+        .max(crate::backends::BackendId::Rog.sample_lifetime())
+}
+
+pub(crate) fn target_sample_lifetime(target: &Target, settings: &Settings) -> Duration {
+    if target.backend == crate::backends::BackendId::Rog {
+        rog_sample_lifetime(settings)
+    } else {
+        target.sample_lifetime()
+    }
+}
+
+pub(crate) fn backend_sample_lifetime(backend: crate::backends::BackendId, settings: &Settings) -> Duration {
+    if backend == crate::backends::BackendId::Rog {
+        rog_sample_lifetime(settings)
+    } else {
+        backend.sample_lifetime()
+    }
 }
 
 impl DeviceSnapshot {

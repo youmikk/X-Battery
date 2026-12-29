@@ -471,6 +471,89 @@ fn refresh_group_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backends::rog::Rog;
+
+    #[test]
+    fn generic_rog_read_rejects_reused_addresses_and_changed_identity() {
+        let mut receiver = link("omni");
+        receiver.report_id = 3;
+        receiver.mode = "Wireless24G".into();
+        receiver.read_only = true;
+        receiver.battery_only_pid = Some(hid::PID_HARPE_AIM_LAB);
+        let target = Rog::discovery_target(&receiver);
+        let mut changed = receiver.clone();
+        changed.battery_only_pid = None;
+        for links in [vec![changed.clone()], vec![receiver.clone(), changed]] {
+            assert!(Rog::read_from_links(&links, &target, |_| panic!("ambiguous pairing")).is_err());
+        }
+        let links = [link("wired")];
+        let target = Rog::discovery_target(&links[0]);
+        let known = Rog::read_from_links(&links, &target, |l| Ok(outcome(l, "mouse-a", 42, false))).unwrap();
+        assert!(known.target.verified_identity);
+        assert!(Rog::read_from_links(&links, &known.target, |l| Ok(outcome(l, "mouse-b", 78, false))).is_err());
+        assert!(Rog::read_from_links(&links, &known.target, |l| Ok(outcome(l, "mouse-a", 41, false))).is_ok());
+    }
+
+    #[test]
+    fn compare_worker_and_rog_replay_before_migration() {
+        // Same synthetic readings through both actual schedulers. Compare only light reads
+        // on read-only endpoints so the mailbox never exercises a hardware write.
+        let mut first = link("first");
+        first.read_only = true;
+        let mut second = link("second");
+        second.read_only = true;
+        let sample = |l: &hid::Link| {
+            let percent = if l.iface.path == "first" { 42 } else { 78 };
+            Ok(outcome(l, &format!("mouse-{}", l.iface.path), percent, false))
+        };
+        let run = |links: Vec<hid::Link>, physical: BTreeMap<String, String>| {
+            let rog = shared();
+            let workers = shared();
+            lock_shared(&rog).cfg.refresh_interval_sec = 100;
+            lock_shared(&workers).cfg.refresh_interval_sec = 100;
+            let expected_groups = grouped_links(&links, &physical).len();
+            let calls = Mutex::new(Vec::new());
+            refresh_parallel_with(&rog, scan(links.clone()), &physical, false, 0, |l, detail| {
+                assert!(!detail);
+                calls.lock().unwrap().push(l.device_key());
+                sample(l)
+            }, || {});
+            let mut worker_calls = Vec::new();
+            let groups = super::super::device_workers::replay_rog(&workers,
+                links.iter().map(Rog::discovery_target).collect(), |target, detail| {
+                    assert!(!detail);
+                    Rog::read_from_links(&links, target, |l| {
+                        worker_calls.push(l.device_key());
+                        sample(l)
+                    })
+                });
+            let readings = |state: &Shared| state.devices.iter().map(|(key, d)|
+                (key.clone(), d.reading.percent())).collect::<BTreeMap<_, _>>();
+            let expected = readings(&lock_shared(&rog));
+            assert_eq!(expected.len(), links.len());
+            assert_eq!(readings(&lock_shared(&workers)), expected);
+            assert_eq!(worker_calls, calls.into_inner().unwrap());
+            for shared in [rog, workers] {
+                let mut state = lock_shared(&shared);
+                for device in state.devices.values() {
+                    assert_eq!(device.lifetime(&state.cfg), Duration::from_secs(300));
+                }
+                let oldest = state.devices.values().map(|d| d.battery_at.unwrap()).min().unwrap();
+                let latest = state.devices.values().map(|d| d.battery_at.unwrap()).max().unwrap();
+                state.expire_readings_at(oldest + Duration::from_secs(299));
+                assert_eq!(readings(&state), expected);
+                state.expire_readings_at(latest + Duration::from_secs(300));
+                assert!(readings(&state).values().all(Option::is_none));
+            }
+            (expected_groups, groups)
+        };
+        assert_eq!(run(vec![first.clone()], BTreeMap::new()), (1, 1));
+        // Generic collection grouping alone would allow concurrent reads on the same receiver.
+        let physical = BTreeMap::from([("first".into(), "receiver".into()), ("second".into(), "receiver".into())]);
+        assert_eq!(run(vec![second.clone(), first.clone()], physical), (1, 2));
+        second.all_interfaces.push(first.iface.clone());
+        assert_eq!(run(vec![second, first], BTreeMap::new()), (1, 2));
+    }
 
     fn refresh_with(
         shared: &Arc<Mutex<Shared>>, scan: Result<hid::LinkScan, String>, full: bool, generation: u64,

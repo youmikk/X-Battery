@@ -127,26 +127,34 @@ fn valid_mac(identity: &crate::proto::Identity) -> Option<&str> {
     mac.device_id().map(|_| identity.mouse_mac.trim())
 }
 
-impl DeviceBackend for Rog {
-    fn discover(&self, api: &HidApi, _: &[HidInterface]) -> Result<Vec<Target>, String> {
-        Ok(crate::hid::open_links(api)?
-            .iter()
-            .map(|link| {
-                let mut target = Target::new(BackendId::Rog, &link.iface, link.report_id);
-                target.key = link.device_key();
-                target
-            })
-            .collect())
+impl Rog {
+    pub(crate) fn discovery_target(link: &crate::hid::Link) -> Target {
+        let mut target = Target::new(BackendId::Rog, &link.iface, link.report_id);
+        target.key = link.device_key();
+        target
     }
 
-    fn read(&self, api: &HidApi, target: &Target, detail: bool) -> Result<Snapshot, String> {
-        let link = crate::hid::open_links(api)?
-            .into_iter()
-            .find(|link| {
-                target.hid().is_ok_and(|i| link.iface.path == i.path) && link.report_id == target.address
-            })
-            .ok_or("ROG 设备已断开")?;
-        let outcome = fetch(&link, detail)?;
+    pub(crate) fn read_from_links(
+        links: &[crate::hid::Link], target: &Target,
+        read: impl FnOnce(&crate::hid::Link) -> Result<crate::snapshot::FetchOutcome, String>,
+    ) -> Result<Snapshot, String> {
+        let original = target.hid()?;
+        let mut candidates = links.iter().filter(|link| {
+            link.iface.path == original.path && link.report_id == target.address
+        });
+        let link = candidates.next().ok_or("ROG 设备已断开")?;
+        // A new OMNI pairing can reuse both the HID path and report ID.
+        if candidates.next().is_some() || original.vendor_id != link.iface.vendor_id
+            || original.product_id != link.iface.product_id || original.serial != link.iface.serial
+            || (!target.verified_identity && target.key != link.device_key())
+        {
+            return Err("ROG 接收器或配对信息已变化，请刷新后再试".into());
+        }
+        let outcome = read(link)?;
+        let key = identity_key(link, &outcome.snapshot.identity);
+        if target.verified_identity && (outcome.snapshot.identity.device_id().is_none() || key != target.key) {
+            return Err("无法确认所选设备，请刷新后再试".into());
+        }
         let state = &outcome.snapshot.state;
         let connected = outcome.snapshot.battery().is_some();
         let mut target = target.clone();
@@ -155,7 +163,7 @@ impl DeviceBackend for Rog {
             target.name = name;
             target.family = crate::device::family_of(&target.name);
         }
-        target.key = identity_key(&link, &outcome.snapshot.identity);
+        target.key = key;
         target.verified_identity = outcome.snapshot.identity.device_id().is_some();
         let dpi = if target.family == DeviceFamily::Mouse
             && outcome.snapshot.parsed_frame("12:04:02")
@@ -179,10 +187,21 @@ impl DeviceBackend for Rog {
             target,
             connected,
             battery_unavailable: false, battery_at: Some(std::time::Instant::now()), polling_rate: Default::default(),
- sensor_mode: Default::default(),
+            sensor_mode: Default::default(),
             dpi,
             battery: outcome.snapshot.battery(),
         })
+    }
+
+}
+
+impl DeviceBackend for Rog {
+    fn discover(&self, api: &HidApi, _: &[HidInterface]) -> Result<Vec<Target>, String> {
+        Ok(crate::hid::open_links(api)?.iter().map(Self::discovery_target).collect())
+    }
+
+    fn read(&self, api: &HidApi, target: &Target, detail: bool) -> Result<Snapshot, String> {
+        Self::read_from_links(&crate::hid::open_links(api)?, target, |link| fetch(link, detail))
     }
 
     fn set_dpi(&self, api: &HidApi, target: &Target, dpi: u16) -> Result<(), String> {

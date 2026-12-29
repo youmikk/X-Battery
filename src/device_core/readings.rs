@@ -56,7 +56,7 @@ impl DeviceSnapshot {
     pub(crate) fn lifetime(&self, cfg: &Settings) -> Duration {
         self.basic
             .as_ref()
-            .map(|s| s.target.sample_lifetime())
+            .map(|s| super::target_sample_lifetime(&s.target, cfg))
             .unwrap_or_else(|| rog_sample_lifetime(cfg))
     }
 

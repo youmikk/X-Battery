@@ -259,7 +259,8 @@ impl Batch<'_> {
                         .iter()
                         .any(|target| target.same_channel(&snapshot.target)));
             let parts = poll.headset_parts.remove(&key);
-            let record = merge_sample(snapshot, self.devices.get(&key), parts, battery_only, now);
+            let lifetime = super::target_sample_lifetime(&snapshot.target, self.cfg);
+            let record = merge_sample(snapshot, self.devices.get(&key), parts, battery_only, now, lifetime);
             self.devices.insert(key, record);
         }
         effects
@@ -408,7 +409,7 @@ impl Batch<'_> {
                 {
                     continue;
                 }
-                status.observe(connection, None, now, basic.target.sample_lifetime());
+                status.observe(connection, None, now, super::target_sample_lifetime(&basic.target, self.cfg));
                 if backend == BackendId::AulaSc580Se && !status.connected {
                     basic.dpi = Default::default();
                 }
@@ -516,6 +517,7 @@ impl Batch<'_> {
         now: Instant,
         effects: &mut Vec<Change>,
     ) -> bool {
+        let lifetime = super::backend_sample_lifetime(backend, self.cfg);
         let previous = self
             .devices
             .values()
@@ -549,7 +551,7 @@ impl Batch<'_> {
                     basic.disable_writes();
                 }
                 if let Some(status) = &mut device.basic_status {
-                    status.observe(None, None, now, backend.sample_lifetime());
+                    status.observe(None, None, now, lifetime);
                     device.reading.quality = status.quality;
                 }
             }
@@ -561,7 +563,7 @@ impl Batch<'_> {
                 self.devices.remove(&previous.key);
             } else if let Some(device) = self.devices.get_mut(&previous.key) {
                 if let Some(status) = &mut device.basic_status {
-                    status.observe(Some(false), None, now, backend.sample_lifetime());
+                    status.observe(Some(false), None, now, lifetime);
                 }
                 device.reading.connected = false;
                 device.reading.quality = crate::device::ReadingQuality::Stale;
@@ -581,6 +583,7 @@ fn merge_sample(
     parts: Option<crate::device::HeadsetParts>,
     battery_only: bool,
     now: Instant,
+    lifetime: Duration,
 ) -> DeviceSnapshot {
     let backend = snapshot.target.backend;
     let key = snapshot.target.key.clone();
@@ -619,7 +622,7 @@ fn merge_sample(
         snapshot.battery.as_ref(),
         snapshot.battery_at,
         now,
-        snapshot.target.sample_lifetime(),
+        lifetime,
     );
     // A late report must not attach its earbud levels to a newer aggregate.
     if backend == BackendId::Bluetooth
@@ -628,7 +631,7 @@ fn merge_sample(
         && status.battery == snapshot.battery
     {
         status.headset_parts = parts
-            .and_then(|p| p.fresh(now, snapshot.target.sample_lifetime()))
+            .and_then(|p| p.fresh(now, lifetime))
             .map(Box::new);
     }
     if backend == BackendId::Bluetooth

@@ -298,6 +298,7 @@ fn publish(shared: &Arc<Mutex<Shared>>, mailbox: &Mailbox, target: &Target,
         }
         Err(_) => {
             let now = Instant::now();
+            let lifetime = crate::device_core::backend_sample_lifetime(target.backend, &state.cfg);
             for device in state.devices.values_mut().filter(|device| device.basic.as_ref()
                 .is_some_and(|snapshot| snapshot.target.same_channel(target))) {
                 if let Some(snapshot) = &mut device.basic {
@@ -308,7 +309,7 @@ fn publish(shared: &Arc<Mutex<Shared>>, mailbox: &Mailbox, target: &Target,
                 }
                 if !detail {
                     if let Some(status) = &mut device.basic_status {
-                        status.observe(None, None, now, target.backend.sample_lifetime());
+                        status.observe(None, None, now, lifetime);
                         device.reading.quality = status.quality;
                     }
                 }
@@ -364,6 +365,30 @@ pub(super) fn pending_readings(state: &Shared) -> Vec<crate::device::DeviceReadi
         }
     }
     pending
+}
+
+/// Exercise the actual grouped workers synchronously, without starting a HID session.
+#[cfg(test)]
+pub(super) fn replay_rog(
+    shared: &Arc<Mutex<Shared>>, targets: Vec<Target>,
+    mut read: impl FnMut(&Target, bool) -> Result<Snapshot, String>,
+) -> usize {
+    let backend = BackendId::Rog;
+    let groups = groups(&targets);
+    let presence = crate::backends::Poll {
+        present_channels: Some(targets.iter().map(Target::channel_key).collect()), ..Default::default()
+    };
+    lock_shared(shared).source_discoveries.insert(backend, BackendScan { targets, presence });
+    for (group, targets) in &groups {
+        let mailbox = Mailbox::default();
+        mailbox.send(Request { targets: targets.clone(), sequence: 1 });
+        let completion_key = (backend, group.clone());
+        run_with(backend, group, &mailbox, shared, &Signal::new(60), &mut read,
+            |_| panic!("read-only replay"), || {
+                if lock_shared(shared).source_completed.get(&completion_key) == Some(&1) { mailbox.stop(); }
+            });
+    }
+    groups.len()
 }
 
 #[cfg(test)]
