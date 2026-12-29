@@ -63,6 +63,14 @@ try {
             manifest=$large.manifest; signature=$large.signature
         }
         [IO.File]::WriteAllText("$dir/capacity.json", ($recipe | ConvertTo-Json), $utf8)
+        # Public receiver evidence, disposable signer. Do not use the distribution key.
+        $brand = Get-Content -Raw -LiteralPath (Join-Path $repo 'protocols/mice/rapoo.json') | ConvertFrom-Json
+        $candidate = @($brand.updates.devices | Where-Object { $_.vid -eq '24AE' -and $_.pid -eq '1235' })
+        if ($candidate.Count -ne 1) { throw 'Expected one Rapoo combo mouse rule' }
+        $sourceData = [ordered]@{schema=2;revision=2;devices=$candidate} | ConvertTo-Json -Compress -Depth 6
+        $sample = New-SignedBundle $signer $utf8.GetBytes($sourceData) '1.6.0' '3.0.0' | ConvertFrom-Json
+        $fixture = [ordered]@{public=[Convert]::ToBase64String($pub);bundle=$sample}
+        [IO.File]::WriteAllText("$dir/rapoo-1235.json", ($fixture | ConvertTo-Json -Depth 4), $utf8)
         return
     }
     if ($Initialize) {

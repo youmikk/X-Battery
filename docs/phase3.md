@@ -47,6 +47,8 @@
 
 ### 验收范围
 
+首个被动更新候选是雷柏二合一接收器 `24AE:1235` 的鼠标。依据 [BatteryHub #1048](https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1048) 和[持有者对照 A HUB 的确认](https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1048#issuecomment-7379561253)，VT1 Pro Max 在此接收器上约每 3 秒广播一次。仅匹配 `FF00:0002`、Input 7 字节，使用通用鼠标名称，不推定其他配对型号。实测帧 `BB B0 71 60 09 01 09` 离线解码为 9%。不推断充电，不读写 DPI，不认领键盘。这个接收器与独立的 VT1 PRO `24AE:1230` 不同。候选仍需 X-Battery 实机验证。测试包只使用一次性签名密钥，正式版会拒绝其签名。
+
 离线测试用独立的临时签名身份验证篡改、冲突、版本区间、重复安装、并发锁、替换中断、回退和恢复。测试私钥不保留。[首发工作流](https://github.com/youmikk/X-Battery/actions/runs/52327291796)已发布 r1，新版已验证公网返回 `stable-v2` 缺失时可匿名下载和验签 `r1`。缓存隔离、安装刷新和离线回退已用模拟分发及签名样本验证。两种实际安装形态的在线安装和硬件刷新需用首个正式新增型号包验收。
 
 ## ROG 调度

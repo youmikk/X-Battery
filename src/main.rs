@@ -56,6 +56,7 @@ const USAGE: &str = r#"x-battery.exe —— X-Battery 外设电量与 ROG 鼠标
   x-battery.exe device-report --probe         只读探测电量/DPI并导出同次运行的脱敏报告
   x-battery.exe mcp                           本地适配助手（需在设置中开启）
   x-battery.exe template-check FILE           验证被动试配模板
+  x-battery.exe template-export VID:PID FILE  导出更新库中的单个被动试配模板
   x-battery.exe template-replay FILE HEX      离线回放一帧
   x-battery.exe template-try FILE --listen    仅监听匹配的唯一接口
   x-battery.exe template-table / query-table  导出设备兼容表

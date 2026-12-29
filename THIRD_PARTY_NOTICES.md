@@ -200,3 +200,7 @@ SOFTWARE.
 - G-Helper: https://github.com/seerge/g-helper at `ddece35f5cb3b19b46ad88db1e06d3db036f511f`, GPL-3.0, `Azoth.cs`, `AsusKeyboard.cs` and `PeripheralsProvider.cs`. Used for OMNI pairing, keyboard collection identity and Azoth battery fields.
 
 The local Rust adapters, descriptor admission, scheduling and lifecycle integration are independently implemented. Protocol fixtures are reconstructed synthetic tests, not complete recorded captures or this project's hardware acceptance. No implementation from zbndev/rapoo_battery was imported. See docs/PROTOCOLS.md for scope and validation limits.
+
+## Rapoo 2-in-1 mouse receiver
+
+- Wireless-Device-Battery-Monitor (BatteryHub), GPL-3.0-or-later, https://github.com/ferloom/Wireless-Device-Battery-Monitor/blob/c023afc9ad0bcd4cea747b6e31e39ff00ea09537/src/drivers/rapoo.rs and https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1048 document the 24AE:1235 combo receiver, its seven-byte FF00:0002 mouse report, three-second cadence and owner-confirmed battery level. X-Battery reuses its existing passive decoder. No upstream driver code is included.

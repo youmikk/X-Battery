@@ -1630,7 +1630,7 @@ fn try_template(env: &UiEnv) {
             Ok((None, _)) => text("未获得电量", "No battery value").into(),
             Err(e) => e,
         };
-        let _ = tx.send(format!("{} · {result}", &target[..9]));
+        let _ = tx.send(format!("{} · {result}", target.split_whitespace().next().unwrap_or_default()));
     }) { return env.say(e.to_string()); }
     env.canvas.with_ui_mut(|ui| {
         ui.trial_result = None;

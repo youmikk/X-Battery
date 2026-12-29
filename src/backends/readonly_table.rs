@@ -5328,9 +5328,13 @@ fn parse_logitech_g930(raw: &[u8]) -> Option<Parsed> {
     Some(estimated_battery(pct, None))
 }
 
-fn read_passive(i: &HidInterface, mut parse: impl FnMut(&[u8]) -> Option<Parsed>) -> Result<Parsed, String> {
+fn read_passive(i: &HidInterface, parse: impl FnMut(&[u8]) -> Option<Parsed>) -> Result<Parsed, String> {
+    read_passive_for(i, Duration::from_millis(500), parse)
+}
+
+fn read_passive_for(i: &HidInterface, budget: Duration, mut parse: impl FnMut(&[u8]) -> Option<Parsed>) -> Result<Parsed, String> {
     let mut dev = HidDevice::open_read_only(i)?;
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = Instant::now() + budget;
     for _ in 0..32 {
         let Some(left) = deadline.checked_duration_since(Instant::now()) else { break; };
         let Some(frame) = dev.read_report(left.as_millis().max(1) as u32) else { break; };

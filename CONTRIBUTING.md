@@ -52,7 +52,15 @@ $probe = './target/release/x-battery.exe'
 
 例如，运行 `& $probe template-replay ./protocols/example-gm5-trial.json "09 43 00 00 00 00 00 00 00" | Out-Host` 应得到 67%。示例中的 F001 为模拟 PID。
 
-持有者确认目标设备和监听操作后，退出正式版并只保留一台目标设备。运行 `& $probe template-try ./trial.json --listen | Out-Host`。程序只在唯一匹配接口上以只读方式等待最多 500 毫秒、32 帧，不发查询、不保存原始帧。超时可能是设备没在窗口内广播，请在有状态变化时重试。记录官方读数和实测结果，切勿据一次超时断定不支持。
+如果测试版来自包含被动新增记录的分支，可以直接从该 EXE 导出一份试配文件。下面的例子使用[上游实测帧](https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1048)，预期为 9%，充电状态未知。导出只读取编译时合并的 `updates.devices`，不会覆盖文件、安装设备包或访问设备。不能导出主动查询。
+
+~~~powershell
+& $probe template-export 24AE:1235 ./combo.json | Out-Host
+& $probe template-check ./combo.json | Out-Host
+& $probe template-replay ./combo.json "BB B0 71 60 09 01 09" | Out-Host
+~~~
+
+持有者确认目标设备和监听操作后，可以在设置中选择刚导出的 JSON，或退出正式版并只保留一台目标设备，运行 `& $probe template-try ./combo.json --listen | Out-Host`。程序只在唯一匹配接口上监听最多 32 帧。7 字节 `vt9` 的 `FF00:0002` 接口等待预算为 3.5 秒，其他试配为 0.5 秒。不发查询、不保存原始帧。超时可能是设备没在窗口内广播，请在有状态变化时重试。记录官方读数和实测结果，切勿据一次超时断定不支持。
 
 ### 批量检查固定查询型号
 

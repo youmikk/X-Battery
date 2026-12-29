@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ("xb-mcp-" + [Guid]::NewGuid().ToString('N'))
 $dir = [IO.Directory]::CreateDirectory((Join-Path $root 'rog-mouse-ctl'))
 $marker = Join-Path $dir.FullName 'mcp-access.txt'
+$combo = Join-Path $root 'combo.json'
 
 function Start-AdaptationMcp {
     $info = [Diagnostics.ProcessStartInfo]::new((Resolve-Path -LiteralPath $Exe).Path, 'mcp')
@@ -31,6 +32,14 @@ try {
     $sample = Join-Path $PSScriptRoot '../protocols/example-trial.json'
     $result = & $Exe template-replay $sample 'BB B0 00 00 00 01 49' | Out-String
     if ($LASTEXITCODE -or ($result | ConvertFrom-Json).percent -ne 73) { throw 'Integrated replay failed' }
+    & $Exe template-export 24AE:1235 $combo | Out-Host
+    if ($LASTEXITCODE) { throw 'Passive addition export failed' }
+    $single = Get-Content -Raw -LiteralPath $combo | ConvertFrom-Json
+    if ($single.devices.Count -ne 1 -or $single.devices[0].pid -ne '1235' -or $single.queries) {
+        throw 'Exported unexpected rules'
+    }
+    $result = & $Exe template-replay $combo 'BB B0 71 60 09 01 09' | Out-String
+    if ($LASTEXITCODE -or ($result | ConvertFrom-Json).percent -ne 9) { throw 'Combo receiver replay failed' }
     $client = Start-AdaptationMcp
     Assert-AccessDenied $client
     $client.Dispose()
@@ -58,6 +67,7 @@ try {
         $client.Dispose()
     }
     [IO.File]::Delete($marker)
+    [IO.File]::Delete($combo)
     [IO.Directory]::Delete($dir.FullName)
     [IO.Directory]::Delete($root)
 }

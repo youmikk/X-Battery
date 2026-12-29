@@ -27,6 +27,8 @@
 
 ## 检查与发布
 
+无需修改渠道版本即可验证被动新增记录。用本次构建的主程序运行 `template-export 24AE:1235 combo.json`，再按[贡献指南](../CONTRIBUTING.md#免编译试配)检查、回放或经确认后监听。此项只针对构建时合并的被动更新记录。新记录未签名、安装前不会加入普通扫描，导出不会触发发布。
+
 1. 在仓库根目录运行 `cargo test --locked --test catalog`。构建时自动扫描四个目录，生成内置表、来源索引和单份累计更新数据。中间文件位于 Cargo 的 `OUT_DIR`，无需提交。不要修改生成文件。
 2. 运行 `cargo test --locked --bin x-battery device_pack::` 和 `cargo test --locked --bin x-battery readonly_table::templates::` 检查运行时接口条件及兼容表。调整内置记录后，用重新编译的主程序运行 `template-table` 和 `query-table` 更新对应文档。
 3. 贡献者只提交相关品牌文件与验证证据。维护者发布时才将 [channel-v1.json](channel-v1.json) 改为只含递增修订号的对象，例如 `{"revision":2}`。已有的 r1 空基线保留原始字节。每次发布保留此前全部追加记录。发布前核对[旧客户端版本范围](../docs/phase3.md#多厂商数据兼容)。

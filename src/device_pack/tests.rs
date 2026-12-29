@@ -85,6 +85,49 @@ fn signed_capacity_boundary_installs_and_reloads_offline() {
 }
 
 #[test]
+fn signed_combo_mouse_rule_matches_staged_data_after_install_and_restart() {
+    use crate::autostart::AutoStartPath::{Registry, WinRt};
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../protocols/fixtures/rapoo-1235.json")).unwrap();
+    let bundle = serde_json::to_vec(&fixture["bundle"]).unwrap();
+    assert_eq!(verify::verify(&bundle, verify::PUBLIC, APP).unwrap_err(), Error::Signature);
+    let staged: serde_json::Value = serde_json::from_str(MERGED).unwrap();
+    let rules = Rules::load(MERGED, staged["revision"].as_u64().unwrap() as u32).unwrap();
+    let mouse = crate::hid::HidInterface {
+        vendor_id: 0x24ae, product_id: 0x1235, usage_page: 0xff00, usage: 2,
+        input_len: 7, output_len: 7, feature_len: 0, path: "synthetic-combo".into(),
+        product: "Rapoo Gaming Device".into(), serial: String::new(),
+    };
+    let sample = [0xbb, 0xb0, 0x71, 0x60, 0x09, 0x01, 0x09];
+    with_repo(|temp| {
+        for kind in [Registry, WinRt] {
+            let repo = Repository {
+                dir: cache_path(&temp.dir, kind).unwrap(),
+                key: fixture["public"].as_str().unwrap(), app: APP,
+            };
+            let initial = repo.startup();
+            assert!(initial.rules.replay_match(&mouse, &sample).is_none());
+            repo.install(&bundle, &initial).unwrap();
+            let live = repo.startup();
+            assert_eq!(live.revision, 2);
+            assert!(rules.extends(&live.rules));
+            assert_eq!(live.rules.replay_match(&mouse, &sample), Some(("Rapoo 2-in-1 Mouse", 9)));
+            for other in [
+                crate::hid::HidInterface { input_len: 10, ..mouse.clone() },
+                crate::hid::HidInterface { product_id: 0x1230, ..mouse.clone() },
+                crate::hid::HidInterface { usage: 0xe, ..mouse.clone() },
+            ] {
+                assert!(live.rules.replay_match(&other, &sample).is_none());
+            }
+            assert!(live.rules.replay_match(&mouse, &sample[..6]).is_none());
+            fs::write(repo.dir.join(format!("{}.json", verify::hash(&bundle).unwrap())), b"broken").unwrap();
+            assert_eq!(repo.startup().revision, BASE);
+            assert!(repo.startup().rules.replay_match(&mouse, &sample).is_none());
+        }
+    });
+}
+
+#[test]
 fn signed_multi_vendor_update_survives_restart_and_falls_back_to_legacy() {
     // Both synthetic revisions share one disposable test key.
     let fixture: serde_json::Value =

@@ -54,5 +54,17 @@
         "0002"
       ]
     }
-  ]
+  ],
+  "updates": {
+    "devices": [
+      {
+        "vid": "24AE",
+        "pid": "1235",
+        "name": "Rapoo 2-in-1 Mouse",
+        "protocol": "vt9",
+        "usages": ["0002"],
+        "input_len": 7
+      }
+    ]
+  }
 }

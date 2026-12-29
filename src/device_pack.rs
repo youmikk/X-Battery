@@ -12,6 +12,7 @@ use std::sync::{mpsc, Arc, OnceLock, RwLock};
 use storage::Repository;
 
 const BASE: u32 = 1;
+pub(crate) const MERGED: &str = include_str!(concat!(env!("OUT_DIR"), "/device-channel.json"));
 pub(crate) const PAYLOAD_LIMIT: usize = 1024 * 1024;
 pub(crate) const MODEL_LIMIT: usize = 4096;
 
@@ -101,7 +102,7 @@ pub(crate) fn rules() -> Arc<Rules> {
 pub(crate) fn export_merged(path: &str) -> Result<String, String> {
     use std::io::Write;
     // Export the same snapshot that was validated with the compiled profiles.
-    let data = include_str!(concat!(env!("OUT_DIR"), "/device-channel.json"));
+    let data = MERGED;
     let (revision, count) = Rules::validate_source(data)?;
     if (revision == BASE) != (count == 0) {
         return Err("Increment the channel revision before signing new models".into());

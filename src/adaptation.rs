@@ -14,6 +14,7 @@ enum Operation {
     ValidatePack(String),
     VerifyPack(String, Option<String>),
     CheckPack,
+    ExportTrial(String, String),
     Trial(String, TrialMode),
 }
 
@@ -28,6 +29,9 @@ fn parse(args: &[String]) -> Option<Operation> {
         [cmd, path] if cmd == "pack-verify" => Some(Operation::VerifyPack(path.clone(), None)),
         [cmd, path, flag, old] if cmd == "pack-verify" && flag == "--previous" => {
             Some(Operation::VerifyPack(path.clone(), Some(old.clone())))
+        }
+        [cmd, id, path] if cmd == "template-export" && !path.starts_with("--") => {
+            Some(Operation::ExportTrial(id.clone(), path.clone()))
         }
         [cmd, path] if cmd == "template-check" => {
             Some(Operation::Trial(path.clone(), TrialMode::Check))
@@ -91,6 +95,7 @@ pub(super) fn run(args: &[String]) -> ExitCode {
             display(crate::device_pack::verify_file(&path, previous.as_deref()))
         }
         Some(Operation::Trial(path, mode)) => display(templates::run(&path, mode)),
+        Some(Operation::ExportTrial(id, path)) => display(templates::TrialFile::export(&id, &path)),
         Some(Operation::Mcp) => match mcp::serve() {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
@@ -116,6 +121,8 @@ mod tests {
             "template-try file",
             "template-try file --write",
             "template-check file --listen",
+            "template-export 24AE:1235 --listen",
+            "template-export 24AE:1235 file --listen",
         ] {
             assert_eq!(
                 parse(&cmd.split_whitespace().map(String::from).collect::<Vec<_>>()),

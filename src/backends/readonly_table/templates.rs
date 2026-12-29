@@ -21,7 +21,7 @@ struct Pack<'a> {
     queries: Option<Vec<queries::Addition<'a>>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Model<'a> {
     vid: Option<&'a str>,
@@ -32,7 +32,7 @@ struct Model<'a> {
     input_len: Option<u16>,
 }
 
-#[derive(Clone, Copy, Deserialize, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Deserialize, serde::Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Protocol {
     Vt9,
@@ -353,11 +353,24 @@ impl Rules {
             return query_entry(api, i, &entry);
         }
         let rule = self.find(i).ok_or(UNAVAILABLE)?;
-        read_passive(i, |frame| rule.decode(frame))
+        rule.listen_on(i)
     }
 }
 
 impl Rule {
+    fn listen_budget(&self) -> Duration {
+        // Rapoo 7-byte BB B0 receivers can broadcast just once every three seconds.
+        if self.protocol == Protocol::Vt9 && self.len == 7 && self.usage == 2 {
+            Duration::from_millis(3500)
+        } else {
+            Duration::from_millis(500)
+        }
+    }
+
+    fn listen_on(&self, i: &HidInterface) -> Result<Parsed, String> {
+        read_passive_for(i, self.listen_budget(), |frame| self.decode(frame))
+    }
+
     fn matches(&self, i: &HidInterface) -> bool {
         let profile = self.protocol.profile();
         (

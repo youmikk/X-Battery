@@ -94,6 +94,27 @@ pub(crate) enum TrialMode {
 pub(crate) struct TrialFile(Rule);
 
 impl TrialFile {
+    fn extract(source: &str, id: &str) -> Result<String, String> {
+        let (vid, pid) = id.split_once(':').ok_or("请指定 VID:PID")?;
+        let (vid, pid) = (hex(vid)?, hex(pid)?);
+        let pack = parse(source)?;
+        let row = pack.devices.into_iter().find(|row| {
+            row.vid.is_some_and(|v| hex(v) == Ok(vid)) && hex(row.pid) == Ok(pid)
+        }).ok_or("未找到该型号的被动更新记录")?;
+        let single = serde_json::json!({"schema":2,"revision":1,"devices":[row]});
+        let text = serde_json::to_string_pretty(&single).map_err(|e| e.to_string())?;
+        Trial::new(&text)?;
+        Ok(text)
+    }
+
+    pub(crate) fn export(id: &str, path: &str) -> Result<String, String> {
+        use std::io::Write;
+        let text = Self::extract(crate::device_pack::MERGED, id)?;
+        let mut file = std::fs::File::create_new(path).map_err(|e| e.to_string())?;
+        file.write_all(text.as_bytes()).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+        Ok(format!("已导出 {id} 单接口被动试配模板，未访问设备或安装设备包"))
+    }
+
     pub(crate) fn load(path: &std::path::Path) -> Result<Self, String> {
         use std::io::Read;
         let mut data = String::new();
@@ -114,8 +135,8 @@ impl TrialFile {
             .mi
             .map_or_else(String::new, |m| format!(" MI_{m:02X}"));
         format!(
-            "{:04X}:{:04X}  {:04X}:{:04X}{mi}  Input {}",
-            profile.vid, trial.pid, profile.page, trial.usage, trial.len
+            "{:04X}:{:04X}  {:04X}:{:04X}{mi}  Input {} · {} ms",
+            profile.vid, trial.pid, profile.page, trial.usage, trial.len, trial.listen_budget().as_millis()
         )
     }
 
@@ -124,7 +145,7 @@ impl TrialFile {
         let i = self.0.select(&all)?;
         let lock = channel::lock(&channel::collection_group(i));
         let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
-        read_passive(i, |frame| self.0.decode(frame))
+        self.0.listen_on(i)
     }
 
     pub(crate) fn listen_once(self) -> Result<(Option<u8>, Option<bool>), String> {
@@ -159,6 +180,27 @@ mod tests {
         {"vid":"248A","name":"Mouse","pid":"F001","protocol":"gm5se","usages":["0001"],"input_len":9},
         {"vid":"2F68","name":"Keyboard","pid":"F001","protocol":"k330w","usages":["0002"],"input_len":65}
     ]}"#;
+
+    #[test]
+    fn combo_receiver_trial_replays_the_owners_frame_and_skips_other_collections() {
+        let text = TrialFile::extract(crate::device_pack::MERGED, "24ae:1235").unwrap();
+        let trial = Trial::new(&text).unwrap();
+        let mouse = iface(RAPOO, 0x1235, 0xff00, 2, 1, (7, 7, 0));
+        let sibling = iface(RAPOO, 0x1235, 0xff00, 2, 1, (10, 10, 0));
+        let keyboard = iface(RAPOO, 0x1235, 1, 6, 1, (7, 0, 0));
+        let collections = [sibling, keyboard, mouse.clone()];
+        assert_eq!(trial.select(&collections).unwrap().input_len, 7);
+        assert!(trial.select(&[mouse.clone(), mouse]).is_err());
+        // ferloom/Wireless-Device-Battery-Monitor #1048, 24AE:1235 at 9%.
+        assert_eq!(trial.replay("BB B0 71 60 09 01 09").unwrap(), exact_battery(9, None, None));
+        assert_eq!(trial.listen_budget(), Duration::from_millis(3500));
+        assert_eq!(Trial::new(GM5).unwrap().listen_budget(), Duration::from_millis(500));
+        for id in ["24AE:123", "24AE:1235:12", "1235", "24AE:1200", "363C:ED00", "0000:1235"] {
+            assert!(TrialFile::extract(crate::device_pack::MERGED, id).is_err());
+        }
+        let one = TrialFile::extract(MULTI, "248A:F001").unwrap();
+        assert_eq!(Trial::new(&one).unwrap().protocol, Protocol::Gm5se);
+    }
 
     #[test]
     fn mixed_pack_extends_legacy_and_separates_same_pid_across_vendors() {
