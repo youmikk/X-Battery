@@ -444,6 +444,7 @@ impl BackendId {
 #[derive(Clone, Debug)]
 pub enum Endpoint {
     Hid(HidInterface),
+    Rog(std::sync::Arc<rog::ReceiverEndpoint>),
     XInput { slot: u8, usb_id: Option<(u16, u16)> },
 }
 
@@ -483,6 +484,7 @@ impl Target {
     pub fn hid(&self) -> Result<&HidInterface, String> {
         match &self.endpoint {
             Endpoint::Hid(interface) => Ok(interface),
+            Endpoint::Rog(endpoint) => Ok(&endpoint.interface),
             Endpoint::XInput { .. } => Err("此设备没有 HID 控制接口".into()),
         }
     }
@@ -491,6 +493,7 @@ impl Target {
     pub fn hid_mut(&mut self) -> &mut HidInterface {
         match &mut self.endpoint {
             Endpoint::Hid(interface) => interface,
+            Endpoint::Rog(endpoint) => &mut std::sync::Arc::make_mut(endpoint).interface,
             Endpoint::XInput { .. } => panic!("expected HID test target"),
         }
     }
@@ -498,11 +501,13 @@ impl Target {
     pub fn channel_key(&self) -> String {
         match &self.endpoint {
             Endpoint::Hid(interface) => interface.path.clone(),
+            Endpoint::Rog(endpoint) => endpoint.interface.path.clone(),
             Endpoint::XInput { slot, .. } => format!("xinput:{slot}"),
         }
     }
 
     pub fn unverified_key(&self) -> String {
+        if let Endpoint::Rog(endpoint) = &self.endpoint { return endpoint.link_key.clone(); }
         self.hid().map_or_else(|_| self.key.clone(), |i| Self::new(self.backend, i, self.address).key)
     }
 
@@ -520,6 +525,9 @@ impl Target {
             (Endpoint::Hid(a), Endpoint::Hid(b)) if self.backend == BackendId::Razer =>
                 razer::collection_group(a) == razer::collection_group(b),
             (Endpoint::Hid(a), Endpoint::Hid(b)) => a.path.eq_ignore_ascii_case(&b.path),
+            (Endpoint::Rog(a), Endpoint::Rog(b)) => a.link_key == b.link_key
+                && a.group == b.group && a.read_only == b.read_only
+                && a.interface.path.eq_ignore_ascii_case(&b.interface.path),
             (Endpoint::XInput { slot: a, .. }, Endpoint::XInput { slot: b, .. }) => a == b,
             _ => false,
         }
@@ -545,8 +553,13 @@ impl Target {
             BackendId::EndgameWe => "Read-only protocol table",
             _ => backend.name(),
         };
+        let key = crate::device::stable_key(&format!("{key_prefix}:{identity}:{address}"));
+        Self::from_hid(backend, interface, address, key, Endpoint::Hid(interface.clone()))
+    }
+
+    fn from_hid(backend: BackendId, interface: &HidInterface, address: u8, key: String, endpoint: Endpoint) -> Self {
         Self {
-            key: crate::device::stable_key(&format!("{key_prefix}:{identity}:{address}")),
+            key,
             name: interface.product.clone(),
             family: match (interface.usage_page, interface.usage) {
                 (1, 2) => DeviceFamily::Mouse,
@@ -555,7 +568,7 @@ impl Target {
                 _ => crate::device::family_of(&interface.product),
             },
             backend,
-            endpoint: Endpoint::Hid(interface.clone()),
+            endpoint,
             address,
             verified_identity: false,
             battery_source: BatterySource::Device,
@@ -792,6 +805,7 @@ pub fn read_target(target: &Target, detail: bool) -> Result<Snapshot, String> {
 }
 
 pub fn communication_group(target: &Target) -> String {
+    if let Endpoint::Rog(endpoint) = &target.endpoint { return endpoint.group.to_string(); }
     target.hid().map(channel::collection_group).unwrap_or_else(|_| target.channel_key())
 }
 

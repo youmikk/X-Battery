@@ -1,7 +1,57 @@
 //! ROG 深度适配沿用现有协议，独立于其他品牌的电量与 DPI 能力。
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub struct Rog;
+
+/// Routing survives promotion of the card key to a verified device identity.
+#[derive(Clone, Debug)]
+pub struct ReceiverEndpoint {
+    pub(super) interface: HidInterface,
+    pub(super) group: Arc<str>,
+    pub(super) link_key: String,
+    pub(super) read_only: bool,
+}
+
+pub(crate) type EndpointRank = (bool, bool, String, u8);
+
+pub(crate) fn endpoint_rank(link: &crate::hid::Link, preferred: &BTreeSet<String>) -> EndpointRank {
+    (preferred.is_empty() || !preferred.contains(&link.device_key()), link.mode != "Wired",
+        link.iface.path.to_ascii_lowercase(), link.report_id)
+}
+
+pub(crate) fn collection(interface: &HidInterface) -> String {
+    channel::collection_group(interface)
+}
+
+/// A sibling collection can bridge two otherwise distinct channel sets.
+/// Merge the entire connected component before dispatching any reads.
+pub(crate) fn grouped_links<'a>(
+    links: &'a [crate::hid::Link], physical: &BTreeMap<String, String>,
+) -> Vec<(String, Vec<&'a crate::hid::Link>)> {
+    let mut groups: Vec<(BTreeSet<String>, Vec<&crate::hid::Link>)> = Vec::new();
+    for link in links {
+        let mut channels = std::iter::once(&link.iface).chain(&link.all_interfaces).map(|interface| {
+            physical.get(&interface.path.to_ascii_lowercase())
+                .map(|group| format!("physical:{group}"))
+                .unwrap_or_else(|| collection(interface))
+        }).collect::<BTreeSet<_>>();
+        let mut members = vec![link];
+        let mut index = 0;
+        while index < groups.len() {
+            if !groups[index].0.is_disjoint(&channels) {
+                let (related, links) = groups.remove(index);
+                channels.extend(related);
+                members.extend(links);
+            } else { index += 1; }
+        }
+        groups.push((channels, members));
+    }
+    groups.into_iter().map(|(channels, members)| {
+        (channels.into_iter().next().expect("every link has a primary interface"), members)
+    }).collect()
+}
 
 pub(crate) fn identity_key(link: &crate::hid::Link, identity: &crate::proto::Identity) -> String {
     identity.device_id().map(|id| crate::device::stable_key(&format!("device:{id}")))
@@ -128,17 +178,29 @@ fn valid_mac(identity: &crate::proto::Identity) -> Option<&str> {
 }
 
 impl Rog {
-    pub(crate) fn discovery_target(link: &crate::hid::Link) -> Target {
-        let mut target = Target::new(BackendId::Rog, &link.iface, link.report_id);
-        target.key = link.device_key();
-        target
+    pub(crate) fn discovery_targets(
+        links: &[crate::hid::Link], physical: &BTreeMap<String, String>,
+    ) -> Vec<Target> {
+        let mut targets = Vec::with_capacity(links.len());
+        let preferred = BTreeSet::new();
+        for (group, mut links) in grouped_links(links, physical) {
+            links.sort_by_key(|link| endpoint_rank(link, &preferred));
+            let group: Arc<str> = group.into();
+            for link in links {
+                let key = link.device_key();
+                let endpoint = Endpoint::Rog(Arc::new(ReceiverEndpoint {
+                    interface: link.iface.clone(), group: Arc::clone(&group),
+                    link_key: key.clone(), read_only: link.read_only,
+                }));
+                targets.push(Target::from_hid(BackendId::Rog, &link.iface, link.report_id, key, endpoint));
+            }
+        }
+        targets
     }
 
-    pub(crate) fn read_from_links(
-        links: &[crate::hid::Link], target: &Target,
-        read: impl FnOnce(&crate::hid::Link) -> Result<crate::snapshot::FetchOutcome, String>,
-    ) -> Result<Snapshot, String> {
-        let original = target.hid()?;
+    pub(crate) fn resolve<'a>(links: &'a [crate::hid::Link], target: &Target) -> Result<&'a crate::hid::Link, String> {
+        let Endpoint::Rog(saved) = &target.endpoint else { return Err("请重新发现 ROG 设备".into()); };
+        let original = &saved.interface;
         let mut candidates = links.iter().filter(|link| {
             link.iface.path == original.path && link.report_id == target.address
         });
@@ -146,10 +208,19 @@ impl Rog {
         // A new OMNI pairing can reuse both the HID path and report ID.
         if candidates.next().is_some() || original.vendor_id != link.iface.vendor_id
             || original.product_id != link.iface.product_id || original.serial != link.iface.serial
-            || (!target.verified_identity && target.key != link.device_key())
+            || saved.link_key != link.device_key() || saved.read_only != link.read_only
+            || (!target.verified_identity && target.key != saved.link_key)
         {
             return Err("ROG 接收器或配对信息已变化，请刷新后再试".into());
         }
+        Ok(link)
+    }
+
+    pub(crate) fn read_from_links(
+        links: &[crate::hid::Link], target: &Target,
+        read: impl FnOnce(&crate::hid::Link) -> Result<crate::snapshot::FetchOutcome, String>,
+    ) -> Result<Snapshot, String> {
+        let link = Self::resolve(links, target)?;
         let outcome = read(link)?;
         let key = identity_key(link, &outcome.snapshot.identity);
         if target.verified_identity && (outcome.snapshot.identity.device_id().is_none() || key != target.key) {
@@ -197,7 +268,9 @@ impl Rog {
 
 impl DeviceBackend for Rog {
     fn discover(&self, api: &HidApi, _: &[HidInterface]) -> Result<Vec<Target>, String> {
-        Ok(crate::hid::open_links(api)?.iter().map(Self::discovery_target).collect())
+        let mut physical = BTreeMap::new();
+        let scan = crate::hid::scan_links_with_discovery(api, |_, groups| physical.clone_from(groups))?;
+        Ok(Self::discovery_targets(&scan.links, &physical))
     }
 
     fn read(&self, api: &HidApi, target: &Target, detail: bool) -> Result<Snapshot, String> {
@@ -212,15 +285,11 @@ impl DeviceBackend for Rog {
         {
             return Err("DPI 不在设备报告的可用范围内".into());
         }
-        let link = crate::hid::open_links(api)?
-            .into_iter()
-            .find(|link| {
-                target.hid().is_ok_and(|i| link.iface.path == i.path) && link.report_id == target.address
-            })
-            .ok_or("ROG 设备已断开")?;
+        let links = crate::hid::open_links(api)?;
+        let link = Self::resolve(&links, target)?;
         if link.read_only { return Err("接收器配对信息未确认，当前链路只允许读取".into()); }
-        let current = fetch(&link, true)?;
-        if identity_key(&link, &current.snapshot.identity) != target.key {
+        let current = fetch(link, true)?;
+        if identity_key(link, &current.snapshot.identity) != target.key {
             return Err("无法确认所选设备，请刷新后再试".into());
         }
         if !current.snapshot.parsed_frame("12:04:02")

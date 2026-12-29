@@ -54,8 +54,10 @@ fn groups(targets: &[Target]) -> BTreeMap<String, Vec<Target>> {
     let mut groups = BTreeMap::<String, Vec<Target>>::new();
     for target in targets {
         let targets = groups.entry(crate::backends::communication_group(target)).or_default();
-        if !targets.iter().any(|other| other.address == target.address
-            && other.channel_key().eq_ignore_ascii_case(&target.channel_key())) { targets.push(target.clone()); }
+        if !targets.iter().any(|other| {
+            if target.backend == BackendId::Rog { return target.same_channel(other); }
+            other.address == target.address && other.channel_key().eq_ignore_ascii_case(&target.channel_key())
+        }) { targets.push(target.clone()); }
     }
     groups
 }
@@ -367,11 +369,11 @@ pub(super) fn pending_readings(state: &Shared) -> Vec<crate::device::DeviceReadi
     pending
 }
 
-/// Exercise the actual grouped workers synchronously, without starting a HID session.
+/// Run one request per receiver on separate workers, without starting a HID session.
 #[cfg(test)]
 pub(super) fn replay_rog(
     shared: &Arc<Mutex<Shared>>, targets: Vec<Target>,
-    mut read: impl FnMut(&Target, bool) -> Result<Snapshot, String>,
+    read: impl Fn(&Target, bool) -> Result<Snapshot, String> + Sync,
 ) -> usize {
     let backend = BackendId::Rog;
     let groups = groups(&targets);
@@ -379,15 +381,19 @@ pub(super) fn replay_rog(
         present_channels: Some(targets.iter().map(Target::channel_key).collect()), ..Default::default()
     };
     lock_shared(shared).source_discoveries.insert(backend, BackendScan { targets, presence });
-    for (group, targets) in &groups {
-        let mailbox = Mailbox::default();
-        mailbox.send(Request { targets: targets.clone(), sequence: 1 });
-        let completion_key = (backend, group.clone());
-        run_with(backend, group, &mailbox, shared, &Signal::new(60), &mut read,
-            |_| panic!("read-only replay"), || {
-                if lock_shared(shared).source_completed.get(&completion_key) == Some(&1) { mailbox.stop(); }
+    std::thread::scope(|scope| {
+        for (group, targets) in &groups {
+            scope.spawn(|| {
+                let mailbox = Mailbox::default();
+                mailbox.send(Request { targets: targets.clone(), sequence: 1 });
+                let completion_key = (backend, group.clone());
+                run_with(backend, group, &mailbox, shared, &Signal::new(60), &read,
+                    |_| panic!("read-only replay"), || {
+                        if lock_shared(shared).source_completed.get(&completion_key) == Some(&1) { mailbox.stop(); }
+                    });
             });
-    }
+        }
+    });
     groups.len()
 }
 

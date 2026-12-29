@@ -1,5 +1,6 @@
 use super::*;
 use crate::backends::BackendId;
+use crate::backends::rog::{collection as communication_group, endpoint_rank, grouped_links, EndpointRank};
 use crate::device::{DeviceFamily, DeviceReading, ReadingQuality};
 use std::collections::BTreeSet;
 
@@ -27,8 +28,6 @@ pub(super) fn run(
     refresh_parallel_with(shared, scan, &physical_groups, full, generation,
         crate::backends::rog::fetch, || notice.notice())
 }
-
-type EndpointRank = (bool, bool, String, u8);
 
 struct RefreshCycle<'scan> {
     // Readers are scoped to this scan. Keep even the sibling interface lists
@@ -68,8 +67,7 @@ impl<'scan> RefreshCycle<'scan> {
     }
 
     fn rank(&self, link: &hid::Link) -> EndpointRank {
-        (!self.preferred.contains(&link.device_key()), link.mode != "Wired",
-            link.iface.path.to_ascii_lowercase(), link.report_id)
+        endpoint_rank(link, &self.preferred)
     }
 
     fn accepts(&self, link: &hid::Link, identity: &proto::Identity, detail: bool, measured: bool) -> bool {
@@ -113,33 +111,6 @@ impl std::ops::Drop for GroupCompletion<'_> {
     fn drop(&mut self) { self.cycle.complete(self.links.drain(..)); }
 }
 
-fn communication_group(interface: &hid::HidInterface) -> String {
-    crate::backends::communication_group(&crate::backends::Target::new(BackendId::Rog, interface, 0))
-}
-
-fn grouped_links<'a>(links: &'a [hid::Link], physical: &BTreeMap<String, String>) -> Vec<Vec<&'a hid::Link>> {
-    let mut groups: Vec<(BTreeSet<String>, Vec<&hid::Link>)> = Vec::new();
-    for link in links {
-        let mut channels = std::iter::once(&link.iface).chain(&link.all_interfaces).map(|interface| {
-            physical.get(&interface.path.to_ascii_lowercase())
-                .map(|group| format!("physical:{group}"))
-                .unwrap_or_else(|| communication_group(interface))
-        }).collect::<BTreeSet<_>>();
-        let mut members = vec![link];
-        let mut index = 0;
-        while index < groups.len() {
-            if !groups[index].0.is_disjoint(&channels) {
-                let (related, links) = groups.remove(index);
-                channels.extend(related);
-                members.extend(links);
-                index = 0;
-            } else { index += 1; }
-        }
-        groups.push((channels, members));
-    }
-    groups.into_iter().map(|(_, members)| members).collect()
-}
-
 fn refresh_parallel_with(
     shared: &Arc<Mutex<Shared>>,
     scan: Result<hid::LinkScan, String>,
@@ -156,7 +127,7 @@ fn refresh_parallel_with(
     notify();
     let groups = grouped_links(cycle.links, physical);
     std::thread::scope(|scope| {
-        for links in groups {
+        for (_, links) in groups {
             let cycle = &cycle;
             let fetch = &fetch;
             let notify = &notify;
@@ -480,18 +451,74 @@ mod tests {
         receiver.mode = "Wireless24G".into();
         receiver.read_only = true;
         receiver.battery_only_pid = Some(hid::PID_HARPE_AIM_LAB);
-        let target = Rog::discovery_target(&receiver);
+        let target = Rog::discovery_targets(std::slice::from_ref(&receiver), &BTreeMap::new()).remove(0);
         let mut changed = receiver.clone();
         changed.battery_only_pid = None;
         for links in [vec![changed.clone()], vec![receiver.clone(), changed]] {
             assert!(Rog::read_from_links(&links, &target, |_| panic!("ambiguous pairing")).is_err());
         }
         let links = [link("wired")];
-        let target = Rog::discovery_target(&links[0]);
+        let target = Rog::discovery_targets(&links, &BTreeMap::new()).remove(0);
         let known = Rog::read_from_links(&links, &target, |l| Ok(outcome(l, "mouse-a", 42, false))).unwrap();
         assert!(known.target.verified_identity);
+        assert_eq!(known.target.unverified_key(), target.key);
+        assert!(target.same_channel(&known.target));
+        for replacement in [
+            hid::Link { read_only: true, ..links[0].clone() },
+            hid::Link { battery_only_pid: Some(hid::PID_HARPE_AIM_LAB), ..links[0].clone() },
+        ] {
+            assert!(Rog::resolve(&[replacement], &known.target).is_err());
+        }
         assert!(Rog::read_from_links(&links, &known.target, |l| Ok(outcome(l, "mouse-b", 78, false))).is_err());
         assert!(Rog::read_from_links(&links, &known.target, |l| Ok(outcome(l, "mouse-a", 41, false))).is_ok());
+    }
+
+    #[test]
+    fn receiver_workers_serialize_bridged_channels_but_other_receivers_can_reply() {
+        let mut left = link("left");
+        left.mode = "Wireless24G".into();
+        let right = link("right");
+        let mut bridge = link("bridge");
+        bridge.all_interfaces.extend([interface("LEFT"), interface("right")]);
+        let mut slot = link("right");
+        slot.report_id = 2;
+        let mut links = vec![left, right, slot, bridge, link("independent")];
+        for link in &mut links { link.read_only = true; }
+        let targets = Rog::discovery_targets(&links, &BTreeMap::new());
+        let calls = Mutex::new(Vec::new());
+        let active = AtomicBool::new(false);
+        let (started, wait_start) = std::sync::mpsc::channel();
+        let wait_start = Mutex::new(wait_start);
+        let (send, receive) = std::sync::mpsc::channel();
+        let receive = Mutex::new(receive);
+        let state = shared();
+        let count = super::super::device_workers::replay_rog(&state, targets, |target, detail| {
+            assert!(!detail);
+            Rog::read_from_links(&links, target, |link| {
+                let path = link.iface.path.as_str();
+                if path == "independent" {
+                    wait_start.lock().unwrap().recv_timeout(Duration::from_secs(3)).unwrap();
+                    send.send(()).unwrap();
+                } else {
+                    assert!(!active.swap(true, Ordering::SeqCst));
+                    calls.lock().unwrap().push((path.to_string(), link.report_id));
+                    if path == "bridge" {
+                        started.send(()).unwrap();
+                        receive.lock().unwrap().recv_timeout(Duration::from_secs(3)).unwrap();
+                    }
+                    active.store(false, Ordering::SeqCst);
+                }
+                Ok(outcome(link, &format!("mouse-{path}-{}", link.report_id), 65, false))
+            })
+        });
+        assert_eq!(count, 2);
+        assert_eq!(calls.into_inner().unwrap(), [
+            ("bridge".into(), 1), ("right".into(), 1), ("right".into(), 2), ("left".into(), 1),
+        ]);
+        let state = lock_shared(&state);
+        assert_eq!(state.source_completed.len(), 2);
+        assert_eq!(state.devices.len(), 5);
+        assert!(state.devices.values().all(|d| d.reading.percent() == Some(65)));
     }
 
     #[test]
@@ -518,12 +545,12 @@ mod tests {
                 calls.lock().unwrap().push(l.device_key());
                 sample(l)
             }, || {});
-            let mut worker_calls = Vec::new();
+            let worker_calls = Mutex::new(Vec::new());
             let groups = super::super::device_workers::replay_rog(&workers,
-                links.iter().map(Rog::discovery_target).collect(), |target, detail| {
+                Rog::discovery_targets(&links, &physical), |target, detail| {
                     assert!(!detail);
                     Rog::read_from_links(&links, target, |l| {
-                        worker_calls.push(l.device_key());
+                        worker_calls.lock().unwrap().push(l.device_key());
                         sample(l)
                     })
                 });
@@ -532,7 +559,7 @@ mod tests {
             let expected = readings(&lock_shared(&rog));
             assert_eq!(expected.len(), links.len());
             assert_eq!(readings(&lock_shared(&workers)), expected);
-            assert_eq!(worker_calls, calls.into_inner().unwrap());
+            assert_eq!(worker_calls.into_inner().unwrap(), calls.into_inner().unwrap());
             for shared in [rog, workers] {
                 let mut state = lock_shared(&shared);
                 for device in state.devices.values() {
@@ -548,11 +575,11 @@ mod tests {
             (expected_groups, groups)
         };
         assert_eq!(run(vec![first.clone()], BTreeMap::new()), (1, 1));
-        // Generic collection grouping alone would allow concurrent reads on the same receiver.
+        // Both schedulers serialize different interfaces of the same physical receiver.
         let physical = BTreeMap::from([("first".into(), "receiver".into()), ("second".into(), "receiver".into())]);
-        assert_eq!(run(vec![second.clone(), first.clone()], physical), (1, 2));
+        assert_eq!(run(vec![second.clone(), first.clone()], physical), (1, 1));
         second.all_interfaces.push(first.iface.clone());
-        assert_eq!(run(vec![second, first], BTreeMap::new()), (1, 2));
+        assert_eq!(run(vec![first, second], BTreeMap::new()), (1, 1));
     }
 
     fn refresh_with(

@@ -219,8 +219,8 @@ pub(crate) fn append_probe_result(
     reading: Option<&backends::Snapshot>,
 ) {
     let source = match &target.endpoint {
-        backends::Endpoint::Hid(i) => format!("{:04X}:{:04X}", i.vendor_id, i.product_id),
         backends::Endpoint::XInput { slot, .. } => format!("slot={}", slot + 1),
+        _ => target.hid().map(|i| format!("{:04X}:{:04X}", i.vendor_id, i.product_id)).unwrap_or_default(),
     };
     let _ = writeln!(
         output,
