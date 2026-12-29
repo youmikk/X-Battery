@@ -134,6 +134,8 @@ node tools/adaptation-contribute.mjs download example refs/remotes/upstream/v2
 node tools/adaptation-contribute.mjs pr example refs/remotes/upstream/v2 target/verification.json
 ~~~
 
+如果首次推送时 Fork 尚未启用 Actions，请在自己的 Fork 打开 Actions 并启用，进入 Regression checks → Run workflow，明确选择刚才的 `adapt/型号` 分支。完成后运行 download。它只接受该 Fork、该分支和相同 SHA 的推送或手动构建，拒绝来自 PR 的产物。
+
 先检查终端列出的每次提交、身份和实际差异。回车取消，输入「导出补丁」仅在 target 下另存净差异。请勿代替持有者输入确认词。未确认的 build 和 pr 不联网。确认后会核对个人账号、官方基线和 Fork 来源，必要时创建公开 Fork。新建 Fork 可能尚未就绪，请先在 GitHub 查看进度。同名分支指向其他提交时请换用新的适配分支。已有相同 PR 时返回其链接。工具不会启用 Actions、强推、替你运行下载的程序或自动合并。构建没启动时先核对 Fork 的 Actions 权限，已有同一提交不会重复推送触发构建。上传中断后先查看远端状态，已成功的步骤不会自动撤销。
 
 ## 维护者验证

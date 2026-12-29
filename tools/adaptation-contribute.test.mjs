@@ -107,7 +107,7 @@ test('cloud only, PR refused, wrong account, changed target, same branch and exi
   assert.equal(client.writes.length,2);
 });
 
-test('cloud download checks the latest push run, repository, commit and checksum', t=>{
+test('cloud download checks the latest push or manual run, repository, commit and checksum', t=>{
   const dir = mkdtempSync(join(tmpdir(),'xb-download-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const run = {id:9,head_sha:sha,head_branch:branch,head_repository:fork,event:'push',conclusion:'success'};
@@ -120,7 +120,10 @@ test('cloud download checks the latest push run, repository, commit and checksum
       writeFileSync(join(path,'x-battery.exe.sha256'),hash+'  x-battery.exe\n');
     }};
   assert.match(download(build,client,dir),/x-battery\.exe$/);
-  for (const changes of [{head_sha:baseSha},{conclusion:'failure'},{event:'pull_request'}]) {
+  const manual = {...run,event:'workflow_dispatch'};
+  assert.match(download(build,{...client,runs:()=>[manual]},dir),/x-battery\.exe$/);
+  for (const changes of [{head_sha:baseSha},{conclusion:'failure'},{event:'pull_request'},
+    {event:'workflow_dispatch',head_branch:'main'},{head_repository:{full_name:official}}]) {
     assert.throws(()=>download(build,{...client,runs:()=>[{...run,...changes}]},dir));
   }
   payload = 'bad';

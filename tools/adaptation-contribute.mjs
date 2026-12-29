@@ -77,7 +77,8 @@ export function contribute(plan, answer, reread, client) {
     client.push(repo,sha,branch);
   }
   check(client.head(repo,branch) === sha);
-  if (!pr) return '查看同一提交的构建 https://github.com/' + repo + '/actions';
+  if (!pr) return '请检查 ' + sha + ' 的构建 https://github.com/' + repo + '/actions/workflows/checks.yml'
+    + '\n若首次推送时 Actions 未启用，请自行启用并在 Run workflow 中选择 ' + branch + '。不必重复推送。';
   unchanged();
   check(client.head(upstream,base) === baseSha && client.head(repo,branch) === sha);
   const created = client.open({...pr,head:owner+':'+branch,base});
@@ -110,7 +111,7 @@ export function github(exec=run) {
         'push','--no-follow-tags','--recurse-submodules=no',
         'https://github.com/'+name+'.git',sha+':refs/heads/'+branch]);
     },
-    runs:(name,branch,sha)=>api('repos/'+name+'/actions/workflows/checks.yml/runs?event=push&branch='
+    runs:(name,branch,sha)=>api('repos/'+name+'/actions/workflows/checks.yml/runs?branch='
       +encodeURIComponent(branch)+'&head_sha='+sha).workflow_runs,
     download:(name,id,sha,dir)=>exec('gh',['run','download',String(id),'--repo','github.com/'+name,
       '--name','x-battery-'+sha,'--dir',dir]),
@@ -122,8 +123,8 @@ export function download(plan, client, target) {
   check(client.login() === owner);
   verifyFork(plan,client.repo(repo));
   check(client.head(repo,branch) === sha);
-  const [build] = client.runs(repo,branch,sha);
-  check(build?.head_sha === sha && build.head_branch === branch && build.event === 'push'
+  const build = client.runs(repo,branch,sha).find(run=>['push','workflow_dispatch'].includes(run.event));
+  check(build?.head_sha === sha && build.head_branch === branch
     && build.conclusion === 'success' && build.head_repository?.full_name === repo
     && Number.isSafeInteger(build.id));
   mkdirSync(target,{recursive:true});
