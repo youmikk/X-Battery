@@ -52,9 +52,9 @@ fn block(io: &mut impl Transport, request: &[u8; 32], short_replies: bool) -> Op
                 // unpadded lengths, so an exact-length status=1/marker=0 reply cannot
                 // be a stale answer from the preceding query even if it finished <1ms.
                 return Some(d[4..expected_short].to_vec());
-            } else if !short_replies && busy && d[1] == 0 && d.len() >= expected_short {
-                return Some(d[4..expected_short].to_vec());
-            } else if short_replies && busy && d.len() >= 31 && d[1] == 0 {
+            } else if busy && d[1] == 0
+                && d.len() >= if short_replies { 31 } else { expected_short }
+            {
                 return Some(d[4..expected_short].to_vec());
             }
             io.wait(3);

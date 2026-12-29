@@ -112,7 +112,7 @@ fn query_vt9_battery(io: &mut impl Transport, short_replies: bool) -> Option<Bat
             [REPORT, rest @ ..] if reply.len() == 32 || rest.len() == 3 => rest,
             _ => &reply,
         };
-        let Some(&status) = data.first() else { return None; };
+        let &status = data.first()?;
         if status != 1 {
             if status != 0xa5 { seen_busy = true; }
             continue;
