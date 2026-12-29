@@ -21,10 +21,13 @@ pub enum SettingsSection {
     Data = 2,
     About = 3,
     Display = 4,
+    Desktop,
+    Tray,
+    Support,
 }
 
 impl SettingsSection {
-    const COUNT: usize = Self::Display as usize + 1;
+    pub(crate) const COUNT: usize = Self::Support as usize + 1;
 }
 
 impl Page {
@@ -208,7 +211,9 @@ pub enum Act {
     ToggleDeviceTaskbar,
     ToggleArea(u64, crate::settings::DisplayArea),
     ToggleDesktop,
-    ShowTraySettings(bool),
+    ToggleAdaptation,
+    CopyAdaptationPrompt,
+    TryTemplate,
     DesktopStyle(crate::settings::WidgetStyle),
     ResetDesktopPosition,
     ResetDesktopScale,
@@ -280,6 +285,7 @@ pub enum Act {
     /// 设置页「关于」：检查更新入口。
     CheckUpdate,
     DevicePack(bool),
+    DiscardDevicePack,
     UpdateNow,
     RestartUpdatedApp,
     CloseUpdateDialog,
@@ -481,7 +487,9 @@ pub struct Ui {
     settings_scroll: [f32; SettingsSection::COUNT],
     settings_content_h: [f32; SettingsSection::COUNT],
     pub home_excluded: bool,
-    pub display_tray: bool,
+    pub adaptation_expanded: bool,
+    pub trial: Option<std::sync::mpsc::Receiver<String>>,
+    pub trial_result: Option<String>,
     pub selected_device: Option<String>,
     pub tray_device_keys: Vec<String>,
     pub taskbar_monitor_options: Vec<crate::settings::TaskbarMonitor>,
@@ -624,7 +632,9 @@ impl Default for Ui {
             settings_scroll: [0.0; SettingsSection::COUNT],
             settings_content_h: [0.0; SettingsSection::COUNT],
             home_excluded: false,
-            display_tray: false,
+            adaptation_expanded: false,
+            trial: None,
+            trial_result: None,
             selected_device: None,
             tray_device_keys: Vec::new(),
             taskbar_monitor_options: Vec::new(),
@@ -746,10 +756,21 @@ impl Ui {
     pub fn open_display_settings(&mut self, from: Page) {
         self.open_settings(from);
         self.select_settings_section(SettingsSection::Display);
-        self.display_tray = false;
         *self.scroll_mut(Page::Settings) = 0.0;
         self.set_open_drop(None);
         self.cancel_edit();
+    }
+
+    pub fn poll_trial(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let Some(pending) = &self.trial else { return false };
+        self.trial_result = Some(match pending.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => crate::ui::feedback::text("试配中断", "Trial interrupted").into(),
+            Ok(result) => result,
+        });
+        self.trial = None;
+        true
     }
 
     pub fn select_settings_section(&mut self, section: SettingsSection) {
@@ -1455,6 +1476,28 @@ mod drag_tests {
             Act::CloseUpdateDialog, Act::CancelUpdate, Act::DismissUpdate, Act::EnableAutoStartPrompt, Act::DismissAutoStartPrompt, Act::HideNoBatteryFromTaskbar, Act::DismissNoBatteryTaskbarPrompt, Act::ToggleOnboardingAutoStart, Act::ToggleOnboardingMinimize, Act::ToggleOnboardingTaskbar, Act::SelectOnboardingTaskbarPos(crate::settings::TaskbarPosition::Right), Act::SelectOnboardingTrayStyle(crate::settings::TrayIconStyle::AppIcon), Act::SetTrayIconStyle(crate::settings::TrayIconStyle::AppIcon), Act::ApplyOnboarding, Act::SkipOnboarding, Act::ExitToStoreUpdate, Act::ReviewStore] {
             assert!(!action.needs_device());
         }
+    }
+
+    #[test]
+    fn trial_finishes_once_even_after_leaving_device_support() {
+        let mut ui = Ui::default();
+        assert!(!ui.adaptation_expanded && !ui.mcp_access);
+        let (tx, rx) = std::sync::mpsc::channel();
+        ui.select_settings_section(SettingsSection::Support);
+        ui.trial = Some(rx);
+        assert!(!ui.poll_trial());
+        ui.select_settings_section(SettingsSection::Display);
+        tx.send("67%".into()).unwrap();
+        assert!(ui.poll_trial());
+        assert_eq!(ui.trial_result.as_deref(), Some("67%"));
+        assert!(!ui.poll_trial());
+        assert_eq!(ui.settings_section, SettingsSection::Display);
+        let (tx, rx) = std::sync::mpsc::channel();
+        ui.trial = Some(rx);
+        drop(tx);
+        assert!(ui.poll_trial());
+        assert!(ui.trial.is_none());
+        assert_ne!(ui.trial_result.as_deref(), Some("67%"));
     }
 
     #[test]

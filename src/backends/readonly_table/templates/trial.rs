@@ -3,7 +3,7 @@ use super::*;
 pub(crate) fn table() -> Result<String, String> {
     use std::fmt::Write;
     let pack = parse(SOURCE)?;
-    let mut out = format!("# 被动电量模板 · 修订 {}\n\n由 `x-battery-adapt.exe template-table` 生成。仅表示已登记，不代表逐型号实测。MI 为任意时仍须匹配其余条件。\n\n| 型号 | VID:PID | Usage Page | Usage | MI | 协议 | Input 字节 |\n| --- | --- | --- | --- | --- | --- | --- |\n",pack.revision);
+    let mut out = format!("# 被动电量模板 · 修订 {}\n\n由 `x-battery.exe template-table` 生成。仅表示已登记，不代表逐型号实测。MI 为任意时仍须匹配其余条件。\n\n| 型号 | VID:PID | Usage Page | Usage | MI | 协议 | Input 字节 |\n| --- | --- | --- | --- | --- | --- | --- |\n",pack.revision);
     for row in pack.devices {
         let p = row.protocol.profile();
         let protocol = match row.protocol {
@@ -75,7 +75,6 @@ impl Rule {
     }
 }
 
-#[cfg(feature = "adaptation")]
 pub(crate) fn replay_sample(template: &str, frame: &str) -> Result<serde_json::Value, String> {
     let trial = Trial::new(template)?;
     match trial.replay(frame)? {
@@ -84,7 +83,6 @@ pub(crate) fn replay_sample(template: &str, frame: &str) -> Result<serde_json::V
     }
 }
 
-#[cfg(feature = "adaptation")]
 #[derive(Debug, PartialEq)]
 pub(crate) enum TrialMode {
     Check,
@@ -92,33 +90,57 @@ pub(crate) enum TrialMode {
     Listen,
 }
 
-#[cfg(feature = "adaptation")]
+/// Keep the validated rule in memory between preview and consent.
+pub(crate) struct TrialFile(Rule);
+
+impl TrialFile {
+    pub(crate) fn load(path: &std::path::Path) -> Result<Self, String> {
+        use std::io::Read;
+        let mut data = String::new();
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        if !file.metadata().is_ok_and(|m| m.is_file()) {
+            return Err("请选择普通 JSON 文件".into());
+        }
+        file.take(TRIAL_LIMIT as u64 + 1)
+            .read_to_string(&mut data)
+            .map_err(|e| e.to_string())?;
+        Trial::new(&data).map(Self)
+    }
+
+    pub(crate) fn target(&self) -> String {
+        let trial = &self.0;
+        let profile = trial.protocol.profile();
+        let mi = profile
+            .mi
+            .map_or_else(String::new, |m| format!(" MI_{m:02X}"));
+        format!(
+            "{:04X}:{:04X}  {:04X}:{:04X}{mi}  Input {}",
+            profile.vid, trial.pid, profile.page, trial.usage, trial.len
+        )
+    }
+
+    fn listen(&self) -> Result<Parsed, String> {
+        let all = crate::diagnostics::device::inventory()?;
+        let i = self.0.select(&all)?;
+        let lock = channel::lock(&channel::collection_group(i));
+        let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        read_passive(i, |frame| self.0.decode(frame))
+    }
+
+    pub(crate) fn listen_once(self) -> Result<(Option<u8>, Option<bool>), String> {
+        match self.listen()? {
+            Parsed::Battery(b) => Ok((b.percent, b.charging)),
+            Parsed::Offline => Err(UNAVAILABLE.into()),
+        }
+    }
+}
+
 pub(crate) fn run(path: &str, mode: TrialMode) -> Result<String, String> {
-    use std::io::Read;
-    let mut data = String::new();
-    std::fs::File::open(path)
-        .and_then(|f| f.take(TRIAL_LIMIT as u64 + 1).read_to_string(&mut data))
-        .map_err(|e| e.to_string())?;
-    let trial = Trial::new(&data)?;
+    let trial = TrialFile::load(path.as_ref())?;
     let parsed = match mode {
-        TrialMode::Check => {
-            let profile = trial.protocol.profile();
-            let mi = profile
-                .mi
-                .map_or_else(String::new, |m| format!(" MI_{m:02X}"));
-            return Ok(format!(
-                "模板有效 {:04X}:{:04X} {:04X}:{:04X}{mi} Input {}，未访问设备",
-                profile.vid, trial.pid, profile.page, trial.usage, trial.len
-            ));
-        }
-        TrialMode::Replay(raw) => trial.replay(&raw)?,
-        TrialMode::Listen => {
-            let all = crate::diagnostics::device::inventory()?;
-            let i = trial.select(&all)?;
-            let lock = channel::lock(&channel::collection_group(i));
-            let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
-            read_passive(i, |frame| trial.decode(frame))?
-        }
+        TrialMode::Check => return Ok(format!("模板有效 {}，未访问设备", trial.target())),
+        TrialMode::Replay(raw) => trial.0.replay(&raw)?,
+        TrialMode::Listen => trial.listen()?,
     };
     let Parsed::Battery(b) = parsed else {
         return Err(UNAVAILABLE.into());
@@ -307,7 +329,40 @@ mod tests {
             table().unwrap(),
             include_str!("../../../../docs/passive.md").replace("\r\n", "\n")
         );
-        assert_eq!(compile(SOURCE).unwrap().len(), 12);
+        let mut expected = compile(SOURCE).unwrap();
+        assert_eq!(expected.len(), 12);
+        expected.extend(queries::compile().unwrap());
+        expected.sort_by_key(|e| (e.vid, e.pid));
+        assert_eq!(builtins().len(), expected.len());
+        eprintln!(
+            "Built-in interface table: {} entries, {} bytes, mapped read-only",
+            builtins().len(),
+            std::mem::size_of_val(builtins())
+        );
+        for (a, b) in builtins().iter().zip(expected) {
+            assert_eq!(
+                (
+                    a.vid,
+                    a.pid,
+                    a.name,
+                    a.usage_page,
+                    a.usage,
+                    a.mi,
+                    a.family,
+                    a.proto
+                ),
+                (
+                    b.vid,
+                    b.pid,
+                    b.name,
+                    b.usage_page,
+                    b.usage,
+                    b.mi,
+                    b.family,
+                    b.proto
+                )
+            );
+        }
     }
 
     #[test]

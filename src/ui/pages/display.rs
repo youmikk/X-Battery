@@ -161,37 +161,16 @@ pub(super) fn settings_display(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut C
             Act::RestoreDevice(id),
         );
     }
-    c.y = card.bottom() + 10.;
-    let seg_w = c.w.min(295.);
-    segmented(
-        p,
-        ui,
-        R::new(c.x, c.y, seg_w, 34.),
-        &[
-            text("桌面小组件", "Desktop widget"),
-            text("托盘与任务栏", "Tray and taskbar"),
-        ],
-        usize::from(ui.display_tray),
-        |i| Act::ShowTraySettings(i == 1),
-    );
-    if c.w >= 660. {
-        p.text(
-            text(
-                "勾选仅影响显示，不影响提醒和历史记录。",
-                "These choices do not affect alerts or history.",
-            ),
-            R::new(c.x + seg_w + 10., c.y, c.w - seg_w - 12., 34.),
-            12.,
-            false,
-            t.text2,
-            Align::Right,
-        );
-    }
-    c.y += 44.;
-    if ui.display_tray {
-        super::settings::tray_and_taskbar(p, ui, d, c);
-        return;
-    }
+    c.y = card.bottom() + 12.;
+    p.text(text("显示位置不影响提醒与历史记录。", "Visibility does not affect alerts or history."),
+        R::new(c.x, c.y, c.w, 22.), 12., false, t.text2, Align::Left);
+    c.y += 22.;
+}
+
+pub(super) fn settings_desktop(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
+    let cfg = d.cfg;
+    let t = p.t;
+    c.h2(p, text("桌面小组件", "Desktop widget"), true);
 
     let mut prefs = cfg.desktop.clone();
     ui.preview_desktop(&mut prefs);

@@ -386,8 +386,8 @@ pub fn draw_frame(
         |p: &mut Painter| {
             if ui.page == Page::Settings {
                 let mut settings_frame = frame;
-                settings_frame.content.y = crate::ui::layout::SETTINGS_BODY_TOP;
-                settings_frame.content.h = (a.view_h - settings_frame.content.y).max(0.0);
+                settings_frame.content = frame.settings_columns().1;
+                settings_frame.width = settings_frame.content.w;
                 settings_frame.viewport.y = settings_frame.content.y;
                 settings_frame.viewport.h = settings_frame.content.h;
                 p.with_clip(R::new(0.0, scroll + settings_frame.content.y, a.view_w,
@@ -2097,7 +2097,7 @@ mod animation_tests {
             });
             fixture.canvas.with_ui_mut(|ui| {
                 ui.open_display_settings(ui.page);
-                ui.display_tray = true;
+                ui.select_settings_section(SettingsSection::Tray);
             });
             fixture.canvas.repaint_now();
             let has_tray_drop = fixture.canvas.with_ui(|ui| {
@@ -2122,6 +2122,11 @@ mod animation_tests {
         fixture.canvas.repaint_now();
         fixture.canvas.with_ui_mut(|ui| {
             assert_eq!(ui.hots.iter().filter(|h| matches!(h.act, Act::ToggleArea(..))).count(), 8);
+            assert!(!ui.hots.iter().any(|h| h.act == Act::ToggleDesktop));
+            ui.select_settings_section(SettingsSection::Desktop);
+        });
+        fixture.canvas.repaint_now();
+        fixture.canvas.with_ui_mut(|ui| {
             assert!(ui.hots.iter().any(|h| h.act == Act::ToggleDesktop));
             ui.select_settings_section(SettingsSection::Battery);
         });
@@ -2129,6 +2134,52 @@ mod animation_tests {
         fixture.canvas.with_ui(|ui| {
             assert!(!ui.hots.iter().any(|h| matches!(h.act, Act::ToggleDesktop | Act::Toggle(Pref::TaskbarWidget) | Act::SetTrayIconStyle(_))));
         });
+    }
+
+    #[test]
+    fn settings_navigation_and_advanced_tools_work_at_minimum_and_wide_sizes() {
+        use crate::ui::widget::{Act, Page, Pref, SettingsSection};
+        let fixture = TestCanvas::new();
+        let canvas = &fixture.canvas;
+        canvas.with_ui_mut(|u| u.page = Page::Settings);
+        fixture.paint_pages();
+        for (width, height) in [(720, 520), (1100, 740)] {
+            fixture.owner.set_size(width, height);
+            canvas.refit();
+            canvas.repaint_now();
+            let nav = canvas.with_ui(|u| u.chrome.iter().filter_map(|h| {
+                if let Act::SettingsSection(section) = h.act { Some(section) } else { None }
+            }).collect::<Vec<_>>());
+            assert_eq!(nav.len(), SettingsSection::COUNT);
+            for (idx, section) in nav.iter().enumerate() {
+                assert!(!nav[..idx].contains(section));
+                canvas.with_ui_mut(|u| u.select_settings_section(*section));
+                canvas.repaint_now();
+                canvas.with_ui(|u| {
+                    let button = u.chrome.iter().find(|h| h.act == Act::SettingsSection(*section)).unwrap();
+                    assert!(button.rect.bottom() <= height as f32);
+                    assert_eq!(u.hit(button.rect.cx(), button.rect.cy(), 200.), Some(button.act));
+                    for h in &u.hots {
+                        assert!(h.rect.x >= button.rect.right() && h.rect.right() <= width as f32,
+                            "{section:?} {:?} at {width}", h.act);
+                    }
+                });
+            }
+            for expanded in [true, false] {
+                canvas.with_ui_mut(|u| {
+                    u.select_settings_section(SettingsSection::Support);
+                    u.adaptation_expanded = expanded;
+                });
+                canvas.repaint_now();
+                canvas.with_ui(|u| {
+                    let has = |action| u.hots.iter().any(|h| h.act == action);
+                    assert!(has(Act::DeviceFeedback) && has(Act::ToggleAdaptation));
+                    assert_eq!(has(Act::CopyAdaptationPrompt), expanded);
+                    assert_eq!(has(Act::TryTemplate), expanded);
+                    assert_eq!(has(Act::Toggle(Pref::McpAccess)), expanded);
+                });
+            }
+        }
     }
 
     #[test]
@@ -2153,8 +2204,7 @@ mod animation_tests {
         fixture.canvas.with_ui_mut(|ui| {
             ui.sync_devices(&readings);
             ui.page = Page::Settings;
-            ui.settings_section = SettingsSection::Display;
-            ui.display_tray = true;
+            ui.settings_section = SettingsSection::Tray;
         });
         let estimate = crate::history::Estimate::default();
         let audio = crate::audio::Snapshot::default();

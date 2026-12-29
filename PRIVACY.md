@@ -22,6 +22,12 @@ X-Battery 是用于读取外设电量并调整支持的鼠标参数的 Windows �
 
 软件问题可通过应用内反馈提交，并自行选择是否附带脱敏诊断摘要。`device-report` 等命令行报告仍可使用；本地日志和导出的报告不会自动上传。
 
+### 本地试配和可选的 MCP 访问
+
+选择 JSON 试配文件后，软件在本机检查模板。确认后仅监听匹配的接口一次，不安装或上传文件。复制适配提示词会使用系统剪贴板。在设备反馈中选择设备后复制时，提示词可能包含数字设备标识、接口类型及报告长度。
+
+MCP 默认关闭。开启后，配置的客户端可以启动主程序的标准输入输出接口，读取匹配的数字接口信息、查询内置模板或回放客户端提供的样本。固定电量查询和分步采集每次都需要本机确认。此入口仅返回数字标识、电量、充电状态、步骤和传输计数等结果，原始采集帧用完即清。客户端可按其自身设置向外部服务传输信息。关闭开关后拒绝后续请求，不会撤回已经提供给客户端的信息。
+
 ### 手动检查设备适配库
 
 仅在您主动检查设备适配库时，程序才会从 GitHub Container Registry 匿名获取签名数据包。GitHub 及其下载服务会处理 IP 地址、应用版本等必要的请求信息。程序不发送设备清单、序列号、电量或反馈内容。确认安装后，设备包保存在本机缓存中，供离线使用及故障回退。检查和安装都不需要登录 GitHub。详情请参阅 [GitHub 隐私声明](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)。
@@ -75,6 +81,12 @@ The following data stays on your computer:
 - In-app feedback history, requests awaiting confirmation, and reply keys, encrypted with Windows DPAPI in `feedback-history.dat` in the settings directory and protected for the current Windows user. Reply keys are not written to logs, diagnostics, or public issues.
 
 Software issues can be submitted through in-app feedback, with an optional privacy-safe diagnostic summary. Command-line reports such as `device-report` remain available; local logs and exported reports are not uploaded automatically.
+
+### Local trials and optional MCP access
+
+The app checks trial JSON locally. After confirmation it listens once on the matching interface without installing or uploading the file. Copying a setup prompt uses the system clipboard. When copied from device feedback with a selected device, it may include numeric device IDs, interface types and report lengths.
+
+MCP is off by default. When enabled, a configured client can start the app's standard input/output interface to inspect matching numeric interface data, look up built-in models or replay a sample the client supplies. A fixed battery query or guided capture requires local confirmation each time. These two operations return numeric identifiers, battery and charge status, step or transfer counts. Raw captured frames are discarded after use. Clients may send results to external services according to their own settings. Disabling access blocks subsequent requests and cannot recall previously shared data.
 
 ### Manual device library checks
 

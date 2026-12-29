@@ -2676,6 +2676,10 @@ fn adaptation_prompt(model: &Model) -> String {
     prompt
 }
 
+pub(crate) fn copy_adaptation_prompt(owner: nwg::ControlHandle) -> bool {
+    copy_report(owner, &adaptation_prompt(&Model::default()))
+}
+
 fn copy_report(owner: nwg::ControlHandle, content: &str) -> bool {
     use winapi::um::winbase::{GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
     let wide: Vec<u16> = content.encode_utf16().chain(Some(0)).collect();

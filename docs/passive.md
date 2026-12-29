@@ -1,6 +1,6 @@
 # 被动电量模板 · 修订 1
 
-由 `x-battery-adapt.exe template-table` 生成。仅表示已登记，不代表逐型号实测。MI 为任意时仍须匹配其余条件。
+由 `x-battery.exe template-table` 生成。仅表示已登记，不代表逐型号实测。MI 为任意时仍须匹配其余条件。
 
 | 型号 | VID:PID | Usage Page | Usage | MI | 协议 | Input 字节 |
 | --- | --- | --- | --- | --- | --- | --- |

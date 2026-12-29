@@ -100,12 +100,12 @@ try {
     $signer.Dispose()
     $out = Join-Path $repo 'dist/device-packs'
     [void][IO.Directory]::CreateDirectory($out)
-    $probe = Join-Path $repo 'dist/adaptation/x-battery-adapt.exe'
+    $probe = Join-Path $repo 'dist/x-battery.exe'
     $temp = Join-Path $out ("pending-" + [guid]::NewGuid().ToString('N') + ".json")
     try {
         [IO.File]::WriteAllText($temp, $bundle, $utf8)
-        & $probe pack-verify $temp
-        if ($LASTEXITCODE) { throw 'Pack failed verification. Rebuild the adaptation tool and check the input.' }
+        & $probe pack-verify $temp | Out-Host
+        if ($LASTEXITCODE) { throw 'Pack failed verification. Rebuild x-battery.exe and check the input.' }
         [IO.File]::Move($temp, "$out/rapoo-passive-v1.json", $true)
     } finally { [IO.File]::Delete($temp) }
     Write-Host "Verified local output: $out/rapoo-passive-v1.json"

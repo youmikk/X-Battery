@@ -43,24 +43,20 @@ jobs:
         run: cargo test --release --locked -- --test-threads=1
       - name: Build application
         run: cargo build --release --locked
-      - name: Test read-only adaptation commands and MCP
-        run: |
-          cargo test --locked --features adaptation --bin x-battery adaptation:: -- --test-threads=1
-          if ($LASTEXITCODE) { throw 'Adaptation tests failed' }
-          cargo build --locked --features adaptation --bin x-battery
-          if ($LASTEXITCODE) { throw 'Adaptation build failed' }
-          ./tools/test-adaptation-mcp.ps1 -Exe ./target/debug/x-battery.exe
-      - name: Build isolated adaptation probe
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/adapt/'))
+      - name: Test integrated CLI and MCP
         shell: pwsh
-        run: ./tools/build-adaptation.ps1
+        run: |
+          $exe = './target/release/x-battery.exe'
+          ./tools/test-adaptation-mcp.ps1 -Exe $exe
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$exe.sha256", "$sha  x-battery.exe`n", [Text.Encoding]::ASCII)
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/adapt/'))
         with:
-          name: x-battery-adapt-${{ github.sha }}
+          name: x-battery-${{ github.sha }}
           path: |
-            dist/adaptation/x-battery-adapt.exe
-            dist/adaptation/x-battery-adapt.exe.sha256
+            target/release/x-battery.exe
+            target/release/x-battery.exe.sha256
           if-no-files-found: error
           retention-days: 7
 

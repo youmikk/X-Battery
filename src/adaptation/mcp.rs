@@ -1,4 +1,5 @@
-//! Opt-in, local stdio transport. No GUI, raw HID, network, file or shell tools.
+//! Local stdio transport. Hardware queries require native per-call consent.
+mod live;
 use crate::diagnostics::device::{inventory, InterfaceInfo};
 use crate::hid::HidInterface;
 use serde_json::{json, Value};
@@ -8,6 +9,8 @@ const MAX_LINE: u64 = 65536;
 const NAME: &str = "inspect_hid";
 const LOOKUP: &str = "lookup_template";
 const REPLAY: &str = "replay_battery";
+const PROBE: &str = "query_battery";
+const CAPTURE: &str = "capture_battery";
 const VERSION: &str = "2025-06-18";
 
 #[derive(Default, PartialEq)]
@@ -27,7 +30,10 @@ fn tools() -> Value {
         {"name":LOOKUP,"description":"Look up a VID and PID in the compiled brand templates offline. No device scan. An unknown template can still have a dedicated driver.","inputSchema":ids,"annotations":annotations},
         {"name":REPLAY,"description":"Offline only. Decode one user-provided hex report using an inline passive trial template for a new PID. Does not open files or devices.",
          "inputSchema":{"type":"object","properties":{"template":{"type":"object","description":"One passive trial JSON document, schema 1 or 2."},"frame":{"type":"string","maxLength":12288}},
-            "required":["template","frame"],"additionalProperties":false},"annotations":annotations}
+            "required":["template","frame"],"additionalProperties":false},"annotations":annotations},
+        {"name":PROBE,"description":"Ask the device owner locally before one fixed battery query on a unique built-in CompX17 interface. May wake the device.","inputSchema":ids},
+        {"name":CAPTURE,"description":"Request one locally confirmed guided CompX17 battery sample. Return only battery and transfer counts. Raw data is discarded.",
+         "inputSchema":{"type":"object","properties":{"vid":id,"pid":id,"step":{"type":"integer","minimum":0,"maximum":4,"description":"0 normal, 1 charging, 2 unplugged, 3 off, 4 reconnected"}},"required":["vid","pid","step"],"additionalProperties":false}}
     ])
 }
 
@@ -109,10 +115,12 @@ fn dispatch(
         "tools/list" => json!({"tools":tools()}),
         "tools/call" => {
             let args = &params["arguments"];
-            if args.as_object().is_none_or(|a| a.len() != 2) {
+            let name = params["name"].as_str();
+            let count = if name == Some(CAPTURE) { 3 } else { 2 };
+            if args.as_object().is_none_or(|a| a.len() != count) {
                 return invalid();
             }
-            match params["name"].as_str() {
+            match name {
                 Some(REPLAY) => {
                     let Some(frame) = args["frame"].as_str() else {
                         return invalid();
@@ -126,12 +134,25 @@ fn dispatch(
                             .map_err(|_| "Invalid passive trial template or report"),
                     )
                 }
-                Some(name @ (NAME | LOOKUP)) => {
+                Some(name @ (NAME | LOOKUP | PROBE | CAPTURE)) => {
                     let (Some(vid), Some(pid)) = (hex_id(&args["vid"]), hex_id(&args["pid"]))
                     else {
                         return invalid();
                     };
-                    if name == LOOKUP {
+                    if matches!(name, PROBE | CAPTURE) {
+                        let step = if name == CAPTURE {
+                            let Some(n) = args["step"]
+                                .as_u64()
+                                .filter(|n| *n < crate::capture::STEPS.len() as u64)
+                            else {
+                                return invalid();
+                            };
+                            Some(n as usize)
+                        } else {
+                            None
+                        };
+                        tool_result(live::request(vid, pid, step, scan))
+                    } else if name == LOOKUP {
                         tool_result(Ok(lookup(vid, pid)))
                     } else {
                         tool_result(
@@ -151,7 +172,7 @@ fn dispatch(
 
 pub(super) fn serve() -> io::Result<()> {
     if !crate::mcp_access::enabled() {
-        eprintln!("MCP 已关闭。请在 X-Battery 设置 → 数据与存储中开启。 / Enable MCP in Settings → Data & storage.");
+        let _ = writeln!(io::stderr().lock(), "MCP 已关闭。请在设置 → 设备适配 → 本地适配中开启。 / Enable MCP in Settings → Device support → Local testing.");
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let mut input = io::stdin().lock();
@@ -258,6 +279,9 @@ mod tests {
             call(NAME, json!({})),
             call(NAME, json!({"vid":"+123","pid":"9999"})),
             call(NAME, json!({"vid":"24AE","pid":"187B","probe":true})),
+            call(PROBE, json!({"vid":"3537","pid":"2106","confirmed":true})),
+            call(CAPTURE, json!({"vid":"3537","pid":"2106","step":5})),
+            call(CAPTURE, json!({"vid":"3537","pid":"2106","frame":"00"})),
         ] {
             assert_eq!(
                 dispatch(&mut stage, invalid, never).unwrap()["error"]["code"],

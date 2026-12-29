@@ -234,13 +234,19 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
                 env.toggle_multi_tray_device(&format!("{id:016x}"));
             }
         }
-        Act::ShowTraySettings(show) => {
-            env.canvas.with_ui_mut(|ui| {
-                ui.set_open_drop(None);
-                ui.display_tray = show;
-            });
+        Act::ToggleAdaptation => {
+            env.canvas.with_ui_mut(|ui| ui.adaptation_expanded = !ui.adaptation_expanded);
             env.canvas.repaint_now();
         }
+        Act::CopyAdaptationPrompt => {
+            use crate::ui::feedback::{copy_adaptation_prompt, text};
+            env.say(if copy_adaptation_prompt(env.window.handle) {
+                text("适配提示词已复制", "Prompt copied")
+            } else {
+                text("无法复制到剪贴板", "Could not copy to clipboard")
+            });
+        }
+        Act::TryTemplate => try_template(env),
         Act::ToggleArea(id, area) => {
             let key = format!("{id:016x}");
             if env.set_cfg(|cfg| cfg.toggle_area(area, &key)).is_ok() {
@@ -712,6 +718,10 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
         }
 
         Act::OpenRepo => open_url(env, "https://github.com/youmikk/X-Battery"),
+        Act::DiscardDevicePack => {
+            env.canvas.with_ui_mut(|ui| ui.device_pack.discard());
+            env.canvas.repaint_now();
+        }
         Act::DevicePack(install) => {
             env.canvas.with_ui_mut(|ui| ui.device_pack.start(install));
             env.canvas.repaint_now();
@@ -1586,6 +1596,47 @@ pub(super) fn toggle_pref(env: &UiEnv, p: Pref) {
             env.submit(Cmd::Snap(if cur == 0 { 1 } else { 0 }));
         }
     }
+}
+
+fn try_template(env: &UiEnv) {
+    use crate::ui::feedback::text;
+    use crate::backends::readonly_table::templates::TrialFile;
+    if env.canvas.with_ui(|ui| ui.trial.is_some()) { return; }
+    let mut fd = nwg::FileDialog::default();
+    let title = text("本地试配", "Local trial");
+    if let Err(e) = nwg::FileDialog::builder().action(nwg::FileDialogAction::Open)
+        .title(title).filters("JSON (*.json)").build(&mut fd) {
+        return env.say(e.to_string());
+    }
+    if !fd.run(Some(env.window)) { return; }
+    let Ok(path) = fd.get_selected_item() else { return };
+    let trial = match TrialFile::load(&PathBuf::from(path)) {
+        Ok(t) => t,
+        Err(e) => return env.say(e),
+    };
+    let Some(hwnd) = env.window.handle.hwnd() else { return };
+    let target = trial.target();
+    let question = text("仅监听此接口一次？不会发送指令、安装模板或上传数据。",
+        "Listen once on this interface? No commands, installation or upload.");
+    if !ask_confirm_owned(hwnd as _, title, &format!("{target}\n\n{question}")) { return; }
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Err(e) = std::thread::Builder::new().name("template-trial".into()).spawn(move || {
+        let result = match trial.listen_once() {
+            Ok((Some(p), state)) => format!("{p}%{}", match state {
+                Some(true) => text(" · 充电中", " · Charging"),
+                Some(false) => text(" · 未充电", " · Not charging"),
+                None => "",
+            }),
+            Ok((None, _)) => text("未获得电量", "No battery value").into(),
+            Err(e) => e,
+        };
+        let _ = tx.send(format!("{} · {result}", &target[..9]));
+    }) { return env.say(e.to_string()); }
+    env.canvas.with_ui_mut(|ui| {
+        ui.trial_result = None;
+        ui.trial = Some(rx);
+    });
+    env.canvas.repaint_now();
 }
 
 /// 打开文件对话框，然后把备份/还原交给后台线程。

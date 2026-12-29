@@ -5,7 +5,7 @@ const SOURCE: &str = include_str!(concat!(env!("OUT_DIR"), "/query-models.json")
 
 // Preserve the legacy interface masks for built-ins only. Signed additions must
 // narrow these to one concrete collection and pass capacities_match as well.
-fn profile(id: &str) -> Result<ProtoEntry<'static>, String> {
+pub(super) const PROFILES: &[(&str, ProtoEntry<'static>)] = {
     use DeviceFamily::*;
     use ProtoKind::*;
     macro_rules! profile {
@@ -25,7 +25,10 @@ fn profile(id: &str) -> Result<ProtoEntry<'static>, String> {
             )
         };
     }
-    const PROFILES: &[(&str, ProtoEntry<'static>)] = include!("profiles.in");
+    include!("profiles.in")
+};
+
+fn profile(id: &str) -> Result<ProtoEntry<'static>, String> {
     PROFILES
         .iter()
         .find(|(key, _)| *key == id)
@@ -52,6 +55,7 @@ fn groups() -> Result<Vec<Group<'static>>, String> {
     serde_json::from_str(SOURCE).map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
 pub(super) fn compile() -> Result<Vec<ProtoEntry<'static>>, String> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -197,10 +201,9 @@ impl Query {
     }
 }
 
-#[cfg(any(test, feature = "adaptation"))]
 pub(crate) fn query_table() -> Result<String, String> {
     use std::fmt::Write;
-    let mut out=String::from("# 固定电量查询模板\n\n由 `x-battery-adapt.exe query-table` 生成。列出已登记的精确 VID/PID，不代表逐台实测。仅内置的分组不能通过签名包新增型号。可追加的分组仍须满足接口、产品名称、报告长度和冲突检查。\n\n| 协议配置 | VID | Page | Usage | MI | 设备 | 独立包 | 登记数 |\n| --- | --- | --- | --- | --- | --- | --- | ---: |\n");
+    let mut out=String::from("# 固定电量查询模板\n\n由 `x-battery.exe query-table` 生成。列出已登记的精确 VID/PID，不代表逐台实测。仅内置的分组不能通过签名包新增型号。可追加的分组仍须满足接口、产品名称、报告长度和冲突检查。\n\n| 协议配置 | VID | Page | Usage | MI | 设备 | 独立包 | 登记数 |\n| --- | --- | --- | --- | --- | --- | --- | ---: |\n");
     let groups = groups()?;
     for group in &groups {
         let p = profile(group.profile)?;

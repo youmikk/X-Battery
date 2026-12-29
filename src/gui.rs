@@ -2682,6 +2682,9 @@ pub fn run(
             }
             if msg == 0x0113 && wp == STORE_TIMER {
                 if !session_ending_min.get() {
+                    if canvas_min.with_ui_mut(|ui| ui.poll_trial()) {
+                        canvas_min.invalidate();
+                    }
                     if let Some(installed) = canvas_min.with_ui_mut(|ui| ui.device_pack.poll()) {
                         if installed { signal_min.request_refresh(); }
                         canvas_min.invalidate();
@@ -3247,6 +3250,7 @@ pub fn run(
                         u.set_open_drop(None);
                         if wp == dw::SETTINGS {
                             u.open_display_settings(Page::Home);
+                            u.select_settings_section(crate::ui::widget::SettingsSection::Desktop);
                         } else {
                             u.page = Page::Home;
                         }

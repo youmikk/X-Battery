@@ -44,19 +44,19 @@ jobs:
         run: |
           cargo test --locked --test catalog
           if ($LASTEXITCODE) { throw 'Brand merge tests failed' }
-          cargo test --locked --features adaptation --bin x-battery device_pack:: -- --test-threads=1
+          cargo test --locked --bin x-battery device_pack:: -- --test-threads=1
           if ($LASTEXITCODE) { throw 'Device pack tests failed' }
-          cargo test --locked --features adaptation --bin x-battery readonly_table::templates:: -- --test-threads=1
+          cargo test --locked --bin x-battery readonly_table::templates:: -- --test-threads=1
           if ($LASTEXITCODE) { throw 'Template tests failed' }
-          cargo build --locked --features adaptation --bin x-battery
+          cargo build --locked --bin x-battery
           if ($LASTEXITCODE) { throw 'Verifier build failed' }
-          New-Item -ItemType Directory -Force dist/adaptation | Out-Null
-          Copy-Item -LiteralPath target/debug/x-battery.exe -Destination dist/adaptation/x-battery-adapt.exe
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item -LiteralPath target/debug/x-battery.exe -Destination dist/x-battery.exe
       - name: Merge and check cumulative brand additions
         run: |
-          ./dist/adaptation/x-battery-adapt.exe pack-merge ./dist/merged-channel.json
+          ./dist/x-battery.exe pack-merge ./dist/merged-channel.json | Out-Host
           if ($LASTEXITCODE) { throw 'Brand data failed validation' }
-          ./dist/adaptation/x-battery-adapt.exe pack-validate ./dist/merged-channel.json
+          ./dist/x-battery.exe pack-validate ./dist/merged-channel.json | Out-Host
           if ($LASTEXITCODE) { throw 'Invalid channel data' }
       - name: Sign and verify
         env:

@@ -1,8 +1,7 @@
 //! X-Battery：多品牌外设电量监控与 ROG 鼠标参数控制。
 
-#![cfg_attr(not(any(test, feature = "adaptation")), windows_subsystem = "windows")]
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 
-#[cfg(feature = "adaptation")]
 mod adaptation;
 
 mod autostart;
@@ -55,6 +54,14 @@ const USAGE: &str = r#"x-battery.exe —— X-Battery 外设电量与 ROG 鼠标
   x-battery.exe devices                       多品牌只读设备与电量列表
   x-battery.exe device-report                 输出不含序列号与接口路径的适配报告
   x-battery.exe device-report --probe         只读探测电量/DPI并导出同次运行的脱敏报告
+  x-battery.exe mcp                           本地适配助手（需在设置中开启）
+  x-battery.exe template-check FILE           验证被动试配模板
+  x-battery.exe template-replay FILE HEX      离线回放一帧
+  x-battery.exe template-try FILE --listen    仅监听匹配的唯一接口
+  x-battery.exe template-table / query-table  导出设备兼容表
+  x-battery.exe pack-validate FILE            检查设备包数据
+  x-battery.exe pack-check / pack-verify FILE 检查设备库或验证签名
+  x-battery.exe pack-merge NEW_FILE           导出构建时合并的设备包数据
   x-battery.exe info [--fresh]                读全部信息（一次读全，默认吃 30 秒缓存）
   x-battery.exe backup [文件]                 备份全部设备设置（默认 %USERPROFILE%\Documents\rog-mouse-ctl\backups\）
   x-battery.exe restore <文件> [--save]       从备份还原（能量块最后单独重写并断言）
@@ -105,14 +112,15 @@ const USAGE: &str = r#"x-battery.exe —— X-Battery 外设电量与 ROG 鼠标
 "#;
 
 fn main() -> ExitCode {
-    #[cfg(feature = "adaptation")]
-    if !cfg!(test) {
-        return adaptation::run(std::env::args().skip(1).collect());
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // MCP owns redirected stdio. Never attach a console or initialize the GUI.
+    if adaptation::handles(&args) {
+        if args[0] != "mcp" { win32::attach_console(); }
+        return adaptation::run(&args);
     }
     // CLI 复用父控制台或重定向句柄，双击启动无需控制台。
     win32::attach_console();
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|argument| argument == store::restart::HELPER_ARG) {
         return match store::restart::helper(&args) {
             Ok(()) => ExitCode::SUCCESS,
@@ -186,10 +194,11 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if cmd == "device-report" {
-        return match if args.iter().any(|arg| arg == "--probe") { diagnostics::device::collect_probe() } else { diagnostics::device::collect() } {
-            Ok(report) => { print!("{report}"); ExitCode::SUCCESS }
-            Err(error) => { eprintln!("{error}"); ExitCode::FAILURE }
-        };
+        // Also accept the old --probe device-report ordering, but no extra flags.
+        if args == ["--probe", "device-report"] {
+            return adaptation::run(&["device-report".into(), "--probe".into()]);
+        }
+        return ExitCode::FAILURE;
     }
     if cmd == "devices" {
         return match backends::read_all(true) {

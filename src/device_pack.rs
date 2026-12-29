@@ -68,7 +68,7 @@ fn repository() -> Repository<'static> {
 fn active() -> &'static RwLock<Catalog> {
     static CURRENT: OnceLock<RwLock<Catalog>> = OnceLock::new();
     CURRENT.get_or_init(|| {
-        RwLock::new(if cfg!(test) || crate::paths::PROBE_BUILD {
+        RwLock::new(if cfg!(test) || crate::paths::in_adaptation() {
             Catalog::builtin(false)
         } else {
             repository().startup()
@@ -83,7 +83,6 @@ pub(crate) fn rules() -> Arc<Rules> {
     snapshot().rules
 }
 
-#[cfg(feature = "adaptation")]
 pub(crate) fn export_merged(path: &str) -> Result<String, String> {
     use std::io::Write;
     // Export the same snapshot that was validated with the compiled profiles.
@@ -101,7 +100,6 @@ pub(crate) fn export_merged(path: &str) -> Result<String, String> {
     ))
 }
 
-#[cfg(feature = "adaptation")]
 pub(crate) fn validate_file(path: &str) -> Result<String, String> {
     let bytes = storage::read_file(path.as_ref(), PAYLOAD_LIMIT).map_err(|e| e.label())?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "Invalid UTF-8")?;
@@ -114,7 +112,6 @@ pub(crate) fn validate_file(path: &str) -> Result<String, String> {
     ))
 }
 
-#[cfg(feature = "adaptation")]
 pub(crate) fn verify_file(path: &str, previous: Option<&str>) -> Result<String, String> {
     let bytes = storage::read_file(path.as_ref(), verify::LIMIT).map_err(|e| e.label())?;
     let cat =
@@ -134,7 +131,6 @@ pub(crate) fn verify_file(path: &str, previous: Option<&str>) -> Result<String, 
     ))
 }
 
-#[cfg(feature = "adaptation")]
 pub(crate) fn check_channel() -> Result<String, String> {
     let bytes = registry::download().map_err(|e| e.label())?;
     let cat =
@@ -190,6 +186,10 @@ pub(crate) struct Controller {
     result: Option<Result<bool, Error>>,
 }
 impl Controller {
+    pub(crate) fn discard(&mut self) {
+        self.candidate = None;
+    }
+
     pub(crate) fn start(&mut self, install: bool) {
         if self.pending.is_some() || self.candidate.is_some() != install {
             return;

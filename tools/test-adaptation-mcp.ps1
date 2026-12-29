@@ -28,6 +28,9 @@ function Assert-AccessDenied($Child) {
 
 $client = $null
 try {
+    $sample = Join-Path $PSScriptRoot '../protocols/example-trial.json'
+    $result = & $Exe template-replay $sample 'BB B0 00 00 00 01 49' | Out-String
+    if ($LASTEXITCODE -or ($result | ConvertFrom-Json).percent -ne 73) { throw 'Integrated replay failed' }
     $client = Start-AdaptationMcp
     Assert-AccessDenied $client
     $client.Dispose()
@@ -38,7 +41,7 @@ try {
     $client.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
     $client.StandardInput.WriteLine('{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
     $tools = (Read-AdaptationReply $client).result.tools
-    if (($tools.name -join ',') -ne 'inspect_hid,lookup_template,replay_battery') { throw 'Unexpected tool set' }
+    if (($tools.name -join ',') -ne 'inspect_hid,lookup_template,replay_battery,query_battery,capture_battery') { throw 'Unexpected tool set' }
     $client.StandardInput.WriteLine('{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"lookup_template","arguments":{"vid":"363C","pid":"ED00"}}}')
     $model = (Read-AdaptationReply $client).result.content[0].text | ConvertFrom-Json
     if ($model.template.path -ne 'protocols/mice/ajazz.json') { throw 'Offline lookup failed' }

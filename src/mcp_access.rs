@@ -1,4 +1,4 @@
-//! The GUI and the separate stdio executable share only this per-user opt-in.
+//! The GUI and the stdio command share only this per-user opt-in.
 //! No permission is inferred from a client configuration or imported settings.
 use std::{
     io::Read,

@@ -115,6 +115,51 @@ fn query_profile(id: &str) -> Result<(u16, &'static str), String> {
 }
 
 impl Catalog {
+    // Generate only numeric identifiers, Rust-escaped string literals and fixed
+    // variant names. External signed data never enters the compiled table.
+    fn static_entries(&self) -> Result<String, String> {
+        let mut entries = Vec::new();
+        for row in &self.passive {
+            let proto = match row.protocol.as_str() {
+                "vt9" => "Vt9",
+                "v700" => "V700",
+                "gm5se" => "Gm5se",
+                "k330w" => "K330w",
+                _ => return Err("unknown passive protocol".into()),
+            };
+            let (vid, pid) = (hex(&row.vid)?, hex(&row.pid)?);
+            for usage in &row.usages {
+                let usage = hex(usage)?;
+                let entry = format!(
+                    "Protocol::{proto}.profile().entry({:?},{pid},{usage})",
+                    row.name
+                );
+                entries.push(((vid, pid), entry));
+            }
+        }
+        for (id, models) in &self.queries {
+            let idx = PROFILES
+                .iter()
+                .position(|p| p.0 == id)
+                .ok_or("unknown profile")?;
+            for row in models {
+                let pid = hex(&row.pid)?;
+                let entry = format!(
+                    "ProtoEntry {{name:{:?},pid:{pid},..queries::PROFILES[{idx}].1}}",
+                    row.name
+                );
+                entries.push(((PROFILES[idx].1, pid), entry));
+            }
+        }
+        entries.sort_by_key(|e| e.0);
+        let rows = entries
+            .into_iter()
+            .map(|(_, s)| s)
+            .collect::<Vec<_>>()
+            .join(",\n");
+        Ok(format!("&[\n{rows}\n]\n"))
+    }
+
     fn add(&mut self, path: &str, family: &str, raw: &str) -> Result<(), String> {
         let brand: Brand =
             serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
@@ -269,6 +314,7 @@ pub fn generate(root: &Path, out: &Path) -> Result<(), String> {
         .collect();
     let passive = json!({"schema":2,"revision":1,"devices":catalog.passive});
     for (file, text) in [
+        ("model-entries.in", catalog.static_entries()?),
         ("passive.json", passive.to_string()),
         ("query-models.json", json!(groups).to_string()),
         ("device-index.json", json!(catalog.index).to_string()),

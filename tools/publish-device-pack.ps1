@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_REPOSITORY -cne 'youmikk/X-Battery' -or $env:GITHUB_REF -cne 'refs/heads/v2' -or
     $env:GITHUB_EVENT_NAME -ne 'push' -or !$env:GHCR_TOKEN) { throw 'Not an authorized publishing run' }
 $repo = Split-Path $PSScriptRoot -Parent
-$probe = Join-Path $repo 'dist/adaptation/x-battery-adapt.exe'
+$probe = Join-Path $repo 'dist/x-battery.exe'
 $registry = 'ghcr.io/youmikk/x-battery-device-pack'
 $type = 'application/vnd.x-battery.device-pack.v1+json'
 $file = 'rapoo-passive-v1.json'
@@ -43,7 +43,7 @@ try {
             Write-Host "Already published $tag. Preserving the original signature."
             return
         }
-        & $probe pack-verify $file --previous stable-v1.json
+        & $probe pack-verify $file --previous stable-v1.json | Out-Host
         if ($LASTEXITCODE) { throw 'Update must be cumulative and newer' }
     } elseif ($tag -ne 'r1') { throw 'Missing signed baseline' }
     $existing = Read-Release $tag

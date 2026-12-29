@@ -1,12 +1,10 @@
-//! Optional console build. Do not dispatch normal UI, settings, update or raw commands.
+//! Explicit commands in the GUI executable. No arguments still launch the normal window.
 use crate::backends::readonly_table::templates::{self, TrialMode};
 use std::process::ExitCode;
 mod mcp;
 
 #[derive(Debug, PartialEq)]
 enum Operation {
-    Interactive,
-    Version,
     Inventory,
     Probe,
     Mcp,
@@ -21,8 +19,6 @@ enum Operation {
 
 fn parse(args: &[String]) -> Option<Operation> {
     match args {
-        [] => Some(Operation::Interactive),
-        [cmd] if cmd == "version" => Some(Operation::Version),
         [cmd] if cmd == "mcp" => Some(Operation::Mcp),
         [cmd] if cmd == "template-table" => Some(Operation::Table),
         [cmd] if cmd == "query-table" => Some(Operation::QueryTable),
@@ -58,20 +54,34 @@ fn report(probe: bool) -> ExitCode {
 }
 
 fn display(output: Result<String, String>) -> ExitCode {
+    use std::io::Write;
     match output {
         Ok(text) => {
-            println!("{text}");
-            ExitCode::SUCCESS
+            // A Windows GUI executable can outlive its parent shell's pipe.
+            let mut out = std::io::stdout().lock();
+            match writeln!(out, "{text}").and_then(|_| out.flush()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            }
         }
         Err(message) => {
-            eprintln!("{message}");
+            let _ = writeln!(std::io::stderr().lock(), "{message}");
             ExitCode::FAILURE
         }
     }
 }
 
-pub(super) fn run(args: Vec<String>) -> ExitCode {
-    match parse(&args) {
+pub(super) fn handles(args: &[String]) -> bool {
+    args.first().is_some_and(|cmd| {
+        matches!(cmd.as_str(), "mcp" | "device-report" | "query-table")
+            || cmd.starts_with("pack-")
+            || cmd.starts_with("template-")
+    })
+}
+
+pub(super) fn run(args: &[String]) -> ExitCode {
+    crate::paths::isolate_adaptation();
+    match parse(args) {
         Some(Operation::Table) => display(templates::table()),
         Some(Operation::QueryTable) => display(templates::query_table()),
         Some(Operation::MergePack(path)) => display(crate::device_pack::export_merged(&path)),
@@ -85,37 +95,9 @@ pub(super) fn run(args: Vec<String>) -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         },
-        Some(Operation::Version) => {
-            println!("X-Battery adaptation {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
-        }
         Some(Operation::Inventory) => report(false),
         Some(Operation::Probe) => report(true),
-        Some(Operation::Interactive) => {
-            println!("X-Battery 设备适配测试版 · 仅在本机显示结果");
-            println!("请先退出正式版。查询会访问所有已支持的设备，可能唤醒休眠设备。");
-            loop {
-                println!("输入 i 列出接口，p 查询电量和 DPI，回车退出。");
-                let mut line = String::new();
-                if std::io::stdin().read_line(&mut line).is_err() {
-                    return ExitCode::FAILURE;
-                }
-                match line.trim() {
-                    "p" => {
-                        let _ = report(true);
-                    }
-                    "i" => {
-                        let _ = report(false);
-                    }
-                    "" => return ExitCode::SUCCESS,
-                    _ => continue,
-                }
-            }
-        }
-        None => {
-            eprintln!("Usage: x-battery-adapt.exe [version | device-report [--probe] | mcp | pack-check | pack-merge NEW_FILE | pack-validate FILE | pack-verify FILE | template-table | query-table | template-check FILE | template-replay FILE HEX | template-try FILE --listen]");
-            ExitCode::FAILURE
-        }
+        None => display(Err("Invalid adaptation command. Run x-battery.exe --help.".into())),
     }
 }
 
@@ -140,7 +122,29 @@ mod tests {
                 None
             );
         }
-        assert_eq!(parse(&[]), Some(Operation::Interactive));
+        assert!(!handles(&[]));
+        assert_eq!(parse(&[]), None);
+        for arg in [
+            "version",
+            "--startup",
+            "--help",
+            "info",
+            "setdpi",
+            "devices",
+        ] {
+            assert!(!handles(&[arg.into()]));
+        }
+        for arg in [
+            "mcp",
+            "template-table",
+            "query-table",
+            "pack-check",
+            "template-check",
+            "pack-validate",
+            "device-report",
+        ] {
+            assert!(handles(&[arg.into()]));
+        }
         assert_eq!(parse(&["device-report".into()]), Some(Operation::Inventory));
         assert_eq!(
             parse(&["device-report".into(), "--probe".into()]),

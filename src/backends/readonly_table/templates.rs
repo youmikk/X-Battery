@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 
 const SOURCE: &str = include_str!(concat!(env!("OUT_DIR"), "/passive.json"));
 const RAPOO: u16 = 0x24ae;
-#[cfg(any(test, feature = "adaptation"))]
 const TRIAL_LIMIT: usize = 16 * 1024;
 
 #[derive(Deserialize)]
@@ -56,7 +55,7 @@ struct Profile {
 }
 
 impl Protocol {
-    fn profile(self) -> Profile {
+    const fn profile(self) -> Profile {
         match self {
             Self::Vt9 => Profile {
                 vid: RAPOO,
@@ -103,7 +102,7 @@ impl Protocol {
 }
 
 impl Profile {
-    fn entry<'a>(&self, name: &'a str, pid: u16, usage: u16) -> ProtoEntry<'a> {
+    const fn entry<'a>(&self, name: &'a str, pid: u16, usage: u16) -> ProtoEntry<'a> {
         ProtoEntry {
             name,
             vid: self.vid,
@@ -173,6 +172,7 @@ fn parse(source: &str) -> Result<Pack<'_>, String> {
     Ok(pack)
 }
 
+#[cfg(test)]
 fn compile(source: &'static str) -> Result<Vec<ProtoEntry<'static>>, String> {
     let mut entries = Vec::new();
     let pack = parse(source)?;
@@ -192,14 +192,11 @@ fn compile(source: &'static str) -> Result<Vec<ProtoEntry<'static>>, String> {
     Ok(entries)
 }
 
-pub(super) fn builtins() -> &'static [ProtoEntry<'static>] {
-    static CACHE: OnceLock<Vec<ProtoEntry>> = OnceLock::new();
-    CACHE.get_or_init(|| {
-        let mut entries = compile(SOURCE).unwrap_or_default();
-        entries.extend(queries::compile().unwrap_or_default());
-        entries.sort_by_key(|e| (e.vid, e.pid));
-        entries
-    })
+// Immutable mapped data. Scans never deserialize the catalog or retain a heap copy.
+fn builtins() -> &'static [ProtoEntry<'static>] {
+    static ENTRIES: &[ProtoEntry<'static>] =
+        include!(concat!(env!("OUT_DIR"), "/model-entries.in"));
+    ENTRIES
 }
 
 pub(super) fn entries(vid: u16, pid: u16) -> &'static [ProtoEntry<'static>] {
@@ -228,6 +225,30 @@ fn reserved(vid: u16, pid: u16) -> bool {
         }
 }
 
+// Only the exact built-in 17-byte CompX battery exchange is exposed to MCP.
+// A wildcard, a signed addition or a trial must never grant this capability.
+pub(crate) fn allows_mcp_query(i: &HidInterface) -> bool {
+    match_entry(i).is_some_and(|entry| {
+        matches!(entry.proto, ProtoKind::CompX17Output)
+            && entry.pid != 0
+            && entries(i.vendor_id, i.product_id)
+                .iter()
+                .any(|model| std::ptr::eq(model, entry))
+    })
+}
+
+pub(crate) fn mcp_battery(i: &HidInterface) -> Result<Battery, &'static str> {
+    if !allows_mcp_query(i) { return Err("Unsupported target"); }
+    let api = HidApi::load().map_err(|_| "HID unavailable")?;
+    let lock = channel::lock(&channel::collection_group(i));
+    let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+    let entry = match_entry(i).ok_or("Unsupported target")?;
+    match query_entry(&api, i, entry) {
+        Ok(Parsed::Battery(b)) => Ok(b),
+        _ => Err("Battery reading unavailable"),
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Rule {
     name: String,
@@ -244,7 +265,6 @@ pub(crate) struct Rules {
 }
 
 impl Rules {
-    #[cfg(feature = "adaptation")]
     pub(crate) fn validate_source(source: &str) -> Result<(u32, usize), String> {
         let pack = parse(source)?;
         Ok((pack.revision, Self::from_pack(pack)?.count()))
@@ -352,9 +372,6 @@ impl Rule {
     }
 }
 
-#[cfg(any(test, feature = "adaptation"))]
 mod trial;
-#[cfg(feature = "adaptation")]
 pub(crate) use queries::query_table;
-#[cfg(feature = "adaptation")]
-pub(crate) use trial::{replay_sample, run, table, TrialMode};
+pub(crate) use trial::{replay_sample, run, table, TrialFile, TrialMode};

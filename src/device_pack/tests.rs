@@ -160,6 +160,22 @@ fn manifest_signature_and_payload_are_bound_together() {
 }
 
 #[test]
+fn discarding_a_download_releases_it_without_installing_or_modifying_the_active_pack() {
+    with_repo(|repo| {
+        let (tx, rx) = mpsc::channel();
+        let mut controller = Controller { pending: Some(rx), ..Default::default() };
+        tx.send(check(SECOND.to_vec(), repo, &repo.startup())).unwrap();
+        assert_eq!(controller.poll(), Some(false));
+        assert_eq!(controller.view().2, Some(true));
+        controller.discard();
+        assert!(controller.candidate.is_none());
+        assert_eq!(controller.view().2, Some(false));
+        assert_eq!(repo.startup().revision, BASE);
+        assert_eq!(fs::read_dir(&repo.dir).unwrap().count(), 0);
+    });
+}
+
+#[test]
 fn signed_check_waits_for_explicit_install_and_survives_offline_restart() {
     with_repo(|repo| {
         let before = repo.startup();
