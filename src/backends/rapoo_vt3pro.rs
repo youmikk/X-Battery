@@ -1,4 +1,4 @@
-//! Listen for BB status. Only the VT9 Pro 1K also has a verified BA battery query.
+//! Listen for BB status. VT9 Pro 1K and VT1 PRO (24AE:1230) also use the verified BA query.
 use super::*;
 use crate::hid::HidDevice;
 use std::time::{Duration, Instant};
@@ -13,7 +13,7 @@ fn control(i: &HidInterface) -> bool {
         return (i.usage_page, i.usage, i.input_len, i.output_len, i.feature_len)
             == (0xff00, 0x0e, 32, 32, 0);
     }
-    i.vendor_id == 0x24ae && matches!(i.product_id, 0x1244 | 0x185a | 0x1205) && i.usage_page == 0xff00
+    i.vendor_id == 0x24ae && matches!(i.product_id, 0x1244 | 0x185a | 0x1205 | 0x1230) && i.usage_page == 0xff00
         && i.usage == 2 && i.input_len == LENGTH && i.output_len == LENGTH && i.feature_len == 0
 }
 
@@ -33,6 +33,7 @@ fn discover_with(interfaces: &[HidInterface], proof: impl Fn(&HidInterface) -> b
                 0x185a => "Rapoo VT9Pro",
                 0x187b => "Rapoo M350",
                 0x1205 => "Rapoo VT9 Pro 4K",
+                0x1230 => "Rapoo VT1 PRO",
                 _ => "Rapoo VT3 PRO MAX",
             }.into();
             target.family = DeviceFamily::Mouse;
@@ -81,7 +82,7 @@ impl DeviceBackend for RapooVt3Pro {
             return Err(UNAVAILABLE.into());
         }
         let mut dpi = Dpi::default();
-        if i.product_id == 0x185a {
+        if super::rapoo_legacy::supports_vt9_query(i.product_id) {
             let (battery, live) = super::rapoo_legacy::vt9_status(api, i).unwrap_or_default();
             dpi = live;
             if let Some(battery) = battery {
@@ -224,5 +225,35 @@ pub(crate) mod tests {
             assert_eq!(snapshot.battery.unwrap().percent, Some(76));
             assert!(!snapshot.dpi.writable && !snapshot.polling_rate.writable);
         }
+    }
+
+    #[test]
+    fn vt1pro_uses_only_the_seven_byte_collection_and_decodes_captured_status() {
+        let mut vt1 = interface("vt1pro");
+        vt1.product_id = 0x1230;
+        let mut transition = vt1.clone();
+        transition.input_len = 10;
+        transition.output_len = 10;
+        let mut command = vt1.clone();
+        command.usage = 0x0e;
+        command.input_len = 32;
+        command.output_len = 32;
+        let mut firmware = vt1.clone();
+        firmware.usage_page = 0xff0b;
+        firmware.usage = 0x0104;
+        firmware.input_len = 61;
+        firmware.output_len = 61;
+        firmware.feature_len = 61;
+        let targets = discover_with(&[vt1.clone(), transition, command, firmware], |_| true);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].name, "Rapoo VT1 PRO");
+        assert_eq!(targets[0].family, DeviceFamily::Mouse);
+        assert!(discover_with(&[vt1.clone(), vt1.clone()], |_| panic!("duplicate endpoint")).is_empty());
+        assert!(discover_with(&[vt1], |_| false).is_empty());
+        // Live passive capture on 24AE:1230 (FF00:0002, 7/7/0): 91% discharging.
+        let snapshot = read_with(&targets[0], |_| Some(vec![0xbb, 0xb0, 0x51, 0xd6, 0x06, 0x01, 0x5b])).unwrap();
+        let battery = snapshot.battery.unwrap();
+        assert_eq!((battery.percent, battery.charging), (Some(91), Some(false)));
+        assert!(!snapshot.dpi.writable && !snapshot.polling_rate.writable);
     }
 }

@@ -1,5 +1,5 @@
-//! Rapoo 24AE:1851 and 185A battery queries over Output BA and GET_REPORT(Input).
-//! Only the 185A sibling also supports two read-only DPI block requests.
+//! Rapoo 24AE:1851, 185A and 1230 battery queries over Output BA and GET_REPORT(Input).
+//! Only the 185A and 1230 siblings also support two read-only DPI block requests.
 mod vt9;
 #[cfg(test)]
 pub(crate) use vt9::tests::replay_dpi;
@@ -12,6 +12,10 @@ pub struct RapooLegacy;
 const REPORT: u8 = 0xba;
 const LENGTH: u16 = 32;
 const UNAVAILABLE: &str = "设备暂未响应，请唤醒或检查连接后重试";
+
+pub(super) fn supports_vt9_query(product_id: u16) -> bool {
+    matches!(product_id, 0x185a | 0x1230)
+}
 
 fn management(i: &HidInterface) -> bool {
     i.vendor_id == 0x24ae && i.product_id == 0x1851
@@ -67,13 +71,77 @@ fn battery(r: &[u8]) -> Option<Battery> {
         estimated_percent: None, voltage_mv: None, approximate: false, level: None })
 }
 
+fn vt9_battery(r: &[u8], short_replies: bool) -> Option<Battery> {
+    if let Some(b) = battery(r) {
+        return Some(b);
+    }
+    if !short_replies { return None; }
+    let data = match r {
+        [REPORT, rest @ ..] if rest.len() == 3 => rest,
+        _ if r.len() == 3 => r,
+        _ => return None,
+    };
+    if data[0] != 1 || !matches!(data[1], 1 | 2) || data[2] > 100 { return None; }
+    Some(Battery {
+        percent: Some(data[2]),
+        charging: Some(data[1] == 2),
+        estimated_percent: None,
+        voltage_mv: None,
+        approximate: false,
+        level: None,
+    })
+}
+
+fn query_vt9_battery(io: &mut impl Transport, short_replies: bool) -> Option<Battery> {
+    io.send(&request(), 250).ok()?;
+    if !short_replies {
+        io.wait(50);
+        let reply = io.receive(REPORT, 500).ok()?;
+        return vt9_battery(&reply, false)
+            .filter(|b| b.percent != Some(0) || b.charging == Some(true));
+    }
+    // 24AE:1230 returns 2-byte [0x02, 0x00] while busy (~50-100ms), then 3-byte [0x01, state, pct].
+    // Never resend the query; only poll GET_INPUT_REPORT up to a bounded deadline.
+    let deadline = Instant::now() + Duration::from_millis(400);
+    let mut seen_busy = false;
+    for attempt in 0..16 {
+        io.wait(if attempt == 0 { 25 } else { 20 });
+        let left = deadline.checked_duration_since(Instant::now())?;
+        let reply = io.receive(REPORT, left.as_millis().max(1) as u32).ok()?;
+        let data = match reply.as_slice() {
+            [REPORT, rest @ ..] if reply.len() == 32 || rest.len() == 3 => rest,
+            _ => &reply,
+        };
+        let Some(&status) = data.first() else { return None; };
+        if status != 1 {
+            if status != 0xa5 { seen_busy = true; }
+            continue;
+        }
+        // Before busy is observed, a lingering block response (marker 0, e.g. 8/20 bytes)
+        // from a previous config read is stale; wait for the battery reply.
+        if !seen_busy && data.get(1) == Some(&0) {
+            continue;
+        }
+        return vt9_battery(&reply, true)
+            .filter(|b| b.percent != Some(0) || b.charging == Some(true));
+    }
+    None
+}
+
 trait Transport {
     fn send(&mut self, packet: &[u8], timeout_ms: u32) -> Result<(), String>;
     fn receive(&mut self, report_id: u8, timeout_ms: u32) -> Result<Vec<u8>, String>;
     fn pause(&self) {}
+    fn wait(&self, _ms: u64) {}
 }
 
-struct NativeTransport { handle: Handle, capture_path: String, reply_bytes: Option<usize>, vt9: bool }
+struct NativeTransport {
+    handle: Handle,
+    capture_path: String,
+    reply_bytes: Option<usize>,
+    vt9: bool,
+    short_replies: bool,
+}
 
 impl NativeTransport {
     fn open(i: &HidInterface) -> Result<Self, String> {
@@ -83,9 +151,16 @@ impl NativeTransport {
         if handle.is_null() || handle == INVALID_HANDLE_VALUE {
             return Err(crate::tr!("暂时无法连接设备，请确认未被其他软件占用").into());
         }
-        Ok(Self { handle, capture_path: i.path.clone(), reply_bytes: None,
-            vt9: (i.vendor_id, i.product_id, i.usage_page, i.usage, i.input_len, i.output_len, i.feature_len)
-                == (0x24ae, 0x185a, 0xff00, 0xe, LENGTH, LENGTH, 0) })
+        let vt9 = supports_vt9_query(i.product_id)
+            && (i.vendor_id, i.usage_page, i.usage, i.input_len, i.output_len, i.feature_len)
+                == (0x24ae, 0xff00, 0xe, LENGTH, LENGTH, 0);
+        Ok(Self {
+            handle,
+            capture_path: i.path.clone(),
+            reply_bytes: None,
+            vt9,
+            short_replies: vt9 && i.product_id == 0x1230,
+        })
     }
 
     fn transfer(&mut self, timeout_ms: u32,
@@ -142,7 +217,12 @@ impl NativeTransport {
             result.as_ref().ok().copied(), false);
         let received = result?;
         self.reply_bytes = Some(received);
-        if !matches!(received, 31 | 32) { return Err(UNAVAILABLE.into()); }
+        let valid_len = if self.short_replies {
+            (2..=usize::from(LENGTH)).contains(&received)
+        } else {
+            matches!(received, 31 | 32)
+        };
+        if !valid_len { return Err(UNAVAILABLE.into()); }
         packet.truncate(received);
         Ok(packet)
     }
@@ -173,6 +253,7 @@ impl Transport for NativeTransport {
     }
 
     fn pause(&self) { std::thread::sleep(Duration::from_millis(250)); }
+    fn wait(&self, ms: u64) { std::thread::sleep(Duration::from_millis(ms)); }
 }
 
 fn read_with(t: &Target, transport: &mut impl Transport) -> Result<Snapshot, String> {
@@ -191,16 +272,17 @@ fn read_with(t: &Target, transport: &mut impl Transport) -> Result<Snapshot, Str
         sensor_mode: Default::default(),})
 }
 
-// #146: VT9 Pro 1K has a separate 32-byte command collection. Keep the
-// passive device identity and never route this through the 1851 discovery.
+// #146 / #180: VT9 Pro 1K and VT1 PRO have a separate 32-byte command collection. Keep the
+// passive device identity and never route them through the 1851 discovery.
 fn vt9_command<'a>(listener: &HidInterface, interfaces: &'a [HidInterface]) -> Option<&'a HidInterface> {
-    if (listener.vendor_id, listener.product_id, listener.usage_page, listener.usage,
-        listener.input_len, listener.output_len, listener.feature_len)
-        != (0x24ae, 0x185a, 0xff00, 2, 7, 7, 0) { return None; }
+    if !supports_vt9_query(listener.product_id)
+        || (listener.vendor_id, listener.usage_page, listener.usage,
+            listener.input_len, listener.output_len, listener.feature_len)
+            != (0x24ae, 0xff00, 2, 7, 7, 0) { return None; }
     let group = channel::collection_group(listener);
     let mut matches = interfaces.iter().filter(|i| {
         (i.vendor_id, i.product_id, i.usage_page, i.usage, i.input_len, i.output_len, i.feature_len)
-            == (0x24ae, 0x185a, 0xff00, 0xe, LENGTH, LENGTH, 0)
+            == (0x24ae, listener.product_id, 0xff00, 0xe, LENGTH, LENGTH, 0)
             && i.serial == listener.serial && channel::collection_group(i) == group
             && !i.path.eq_ignore_ascii_case(&listener.path)
     });
@@ -209,31 +291,28 @@ fn vt9_command<'a>(listener: &HidInterface, interfaces: &'a [HidInterface]) -> O
 }
 
 pub(super) fn vt9_status(api: &HidApi, listener: &HidInterface) -> Option<(Option<Battery>, Dpi)> {
+    if !supports_vt9_query(listener.product_id) { return None; }
     let lock = channel::lock(&channel::collection_group(listener));
     let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
     let scan = enumeration::scan(api).ok()?;
     scan.interfaces.iter().find(|s| s.path.eq_ignore_ascii_case(&listener.path)
         && s.serial == listener.serial && s.product == listener.product
         && (s.vendor_id,s.product_id,s.usage_page,s.usage,s.input_len,s.output_len,s.feature_len)
-            == (0x24ae,0x185a,0xff00,2,7,7,0))?;
+            == (0x24ae,listener.product_id,0xff00,2,7,7,0))?;
     let i = vt9_command(listener, &scan.interfaces)?;
     let d = descriptor::Descriptor::open(api, i)?;
     if !d.initialized_input_output_report(i, REPORT, LENGTH)
         && !d.only_input_output_report(i, REPORT, LENGTH) { return None; }
     let mut io = NativeTransport::open(i).ok()?;
+    let short_replies = io.short_replies;
     let started = Instant::now();
-    let result = (|| {
-        io.send(&request(), 250).ok()?;
-        std::thread::sleep(Duration::from_millis(50));
-        let reply = io.receive(REPORT, 500).ok()?;
-        battery(&reply).filter(|b| b.percent != Some(0) || b.charging == Some(true))
-    })();
+    let result = query_vt9_battery(&mut io, short_replies);
     trace::record(i, BackendId::RapooVt3Pro, "query-vt9", 0xaa, REPORT, LENGTH.into(),
         io.reply_bytes.unwrap_or(0), started, if result.is_some() { trace::Outcome::Ok }
         else if io.reply_bytes.is_some() { trace::Outcome::InvalidData } else { trace::Outcome::NoReply });
     let started = Instant::now();
     io.reply_bytes = None;
-    let dpi = vt9::read(&mut io);
+    let dpi = vt9::read(&mut io, short_replies);
     trace::record(i, BackendId::RapooVt3Pro, "query-config", 0xa4, REPORT, LENGTH.into(),
         io.reply_bytes.unwrap_or(0), started, if dpi.is_some() { trace::Outcome::Ok }
         else if io.reply_bytes.is_some() { trace::Outcome::InvalidData } else { trace::Outcome::NoReply });
@@ -275,21 +354,39 @@ mod tests {
 
     #[test]
     fn vt9_only_queries_its_own_unambiguous_command_collection() {
-        let mut command = interface("vt9");
-        command.product_id = 0x185a;
-        command.path = r"\\?\hid#vid_24ae&pid_185a&mi_01&col04#8&abc&0003#{hid}".into();
-        let mut listener = command.clone();
-        listener.path = command.path.replace("col04", "col05").replace("0003", "0004");
-        listener.usage = 2;
-        listener.input_len = 7;
-        listener.output_len = 7;
-        let mut other = command.clone();
-        other.path = other.path.replace("abc", "xyz");
-        assert!(vt9_command(&listener, &[other]).is_none());
-        assert!(vt9_command(&listener, std::slice::from_ref(&command)).is_some());
-        assert!(vt9_command(&listener, &[command.clone(), command.clone()]).is_none());
-        listener.product_id = 0x1205;
-        assert!(vt9_command(&listener, &[command]).is_none());
+        for pid in [0x185a, 0x1230] {
+            let mut command = interface("vt9");
+            command.product_id = pid;
+            command.path = format!(r"\\?\hid#vid_24ae&pid_{pid:04x}&mi_01&col04#8&abc&0003#{{hid}}");
+            let mut listener = command.clone();
+            listener.path = command.path.replace("col04", "col05").replace("0003", "0004");
+            listener.usage = 2;
+            listener.input_len = 7;
+            listener.output_len = 7;
+            let mut other = command.clone();
+            other.path = other.path.replace("abc", "xyz");
+            let mut mismatched = command.clone();
+            mismatched.product_id = if pid == 0x185a { 0x1230 } else { 0x185a };
+            mismatched.path = mismatched.path.replace(&format!("{pid:04x}"), &format!("{:04x}", mismatched.product_id));
+            assert!(vt9_command(&listener, &[other]).is_none());
+            assert!(vt9_command(&listener, &[mismatched]).is_none());
+            assert!(vt9_command(&listener, std::slice::from_ref(&command)).is_some());
+            assert!(vt9_command(&listener, &[command.clone(), command.clone()]).is_none());
+            assert!(!control(&command));
+        }
+        let mut unsupported = interface("unsupported");
+        unsupported.product_id = 0x1205;
+        unsupported.path = r"\\?\hid#vid_24ae&pid_1205&mi_01&col04#8&abc&0003#{hid}".into();
+        let mut unsupported_listener = unsupported.clone();
+        unsupported_listener.path = unsupported.path.replace("col04", "col05").replace("0003", "0004");
+        unsupported_listener.usage = 2;
+        unsupported_listener.input_len = 7;
+        unsupported_listener.output_len = 7;
+        assert!(vt9_command(&unsupported_listener, &[unsupported]).is_none());
+        let mut vt3 = unsupported_listener;
+        vt3.product_id = 0x1244;
+        assert!(!supports_vt9_query(0x1205) && !supports_vt9_query(0x1244) && !supports_vt9_query(0x1851));
+        assert!(vt9_command(&vt3, &[]).is_none());
     }
 
     fn interface(instance: &str) -> HidInterface {
@@ -312,6 +409,7 @@ mod tests {
             let capture = crate::hid::capture_test_support::CaptureGuard::start(&interface);
             let mut transport = std::mem::ManuallyDrop::new(NativeTransport {
                 handle: core::ptr::null_mut(), capture_path: interface.path.clone(), reply_bytes: None, vt9: false,
+                short_replies: false,
             });
             transport.send_with(&request(), 250, |_, packet, timeout| {
                 assert_eq!(packet, request());
@@ -343,6 +441,7 @@ mod tests {
             let capture = crate::hid::capture_test_support::CaptureGuard::start(&interface);
             let mut transport = std::mem::ManuallyDrop::new(NativeTransport {
                 handle: core::ptr::null_mut(), capture_path: interface.path.clone(), reply_bytes: None, vt9: false,
+                short_replies: false,
             });
             assert!(transport.send_with(&[0; 32], 250, |_, _, _| panic!("unsafe command")).is_err());
             let mut dpi = [0;32];
@@ -458,5 +557,91 @@ mod tests {
         let before = fake.sent.len();
         assert!(read_with(&wrong, &mut fake).is_err());
         assert_eq!(before, fake.sent.len());
+    }
+
+    #[test]
+    fn short_reply_transport_and_vt9_battery_polling_stay_isolated_to_vt1pro() {
+        use std::collections::VecDeque;
+        let iface = interface("vt1pro-short");
+        for (returned, expected_ok) in [
+            (Some(0), false), (Some(1), false), (Some(2), true), (Some(3), true),
+            (Some(8), true), (Some(20), true), (Some(32), true), (Some(33), false), (None, false),
+        ] {
+            let mut transport = std::mem::ManuallyDrop::new(NativeTransport {
+                handle: core::ptr::null_mut(),
+                capture_path: iface.path.clone(),
+                reply_bytes: None,
+                vt9: true,
+                short_replies: true,
+            });
+            let reply = transport.receive_with(REPORT, 500, |_, packet, _| {
+                let bytes = [1u8, 1, 0x5b];
+                packet[..bytes.len()].copy_from_slice(&bytes);
+                returned.ok_or_else(|| "cancelled".into())
+            });
+            assert_eq!(reply.is_ok(), expected_ok, "returned={returned:?}");
+        }
+
+        struct Scripted {
+            sent: usize,
+            reads: usize,
+            replies: VecDeque<Result<Vec<u8>, String>>,
+        }
+        impl Transport for Scripted {
+            fn send(&mut self, packet: &[u8], timeout_ms: u32) -> Result<(), String> {
+                assert_eq!(packet, request());
+                assert_eq!(timeout_ms, 250);
+                self.sent += 1;
+                Ok(())
+            }
+            fn receive(&mut self, report_id: u8, timeout_ms: u32) -> Result<Vec<u8>, String> {
+                assert_eq!(report_id, REPORT);
+                assert!((1..=500).contains(&timeout_ms));
+                self.reads += 1;
+                self.replies.pop_front().unwrap_or_else(|| Err("empty".into()))
+            }
+        }
+
+        // Skips lingering block reply (marker 0), polls through 2-byte busy, reads 3-byte 91%.
+        let mut io = Scripted {
+            sent: 0,
+            reads: 0,
+            replies: VecDeque::from([
+                Ok(vec![0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x01]),
+                Ok(vec![0x02, 0x00]),
+                Ok(vec![0x01, 0x01, 0x5b]),
+            ]),
+        };
+        let bat = query_vt9_battery(&mut io, true).unwrap();
+        assert_eq!((bat.percent, bat.charging), (Some(91), Some(false)));
+        assert_eq!((io.sent, io.reads), (1, 3));
+
+        // 0% while discharging is rejected.
+        let mut zero = Scripted {
+            sent: 0,
+            reads: 0,
+            replies: VecDeque::from([Ok(vec![0x02, 0x00]), Ok(vec![0x01, 0x01, 0x00])]),
+        };
+        assert!(query_vt9_battery(&mut zero, true).is_none());
+        assert_eq!(zero.sent, 1);
+
+        // Forever busy stops after 16 polls without resending BA A5 AA.
+        let mut busy = Scripted {
+            sent: 0,
+            reads: 0,
+            replies: VecDeque::from(vec![Ok(vec![0x02, 0x00]); 20]),
+        };
+        assert!(query_vt9_battery(&mut busy, true).is_none());
+        assert_eq!((busy.sent, busy.reads), (1, 16));
+
+        // Legacy 0x185a mode rejects 3-byte short replies.
+        let mut legacy = Scripted {
+            sent: 0,
+            reads: 0,
+            replies: VecDeque::from([Ok(vec![0x01, 0x01, 0x5b])]),
+        };
+        assert!(query_vt9_battery(&mut legacy, false).is_none());
+        assert!(vt9_battery(&[0x01, 0x01, 0x5b], false).is_none());
+        assert_eq!(vt9_battery(&[REPORT, 0x01, 0x02, 0x50], true).unwrap().charging, Some(true));
     }
 }
