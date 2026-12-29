@@ -7,11 +7,12 @@ $probe = Join-Path $repo 'dist/x-battery.exe'
 $registry = 'ghcr.io/youmikk/x-battery-device-pack'
 $type = 'application/vnd.x-battery.device-pack.v1+json'
 $file = 'rapoo-passive-v1.json'
+. (Join-Path $PSScriptRoot 'device-pack-channel.ps1')
 $auth = Join-Path $env:RUNNER_TEMP ('oras-' + [guid]::NewGuid().ToString('N') + '.json')
 function Read-Release([string]$Tag) {
     $lines = & oras manifest fetch --registry-config $auth "${registry}:$Tag" 2>&1
     if ($LASTEXITCODE) {
-        if (($lines -join ' ') -match '(?i)manifest unknown|name unknown|not found|404') { return $null }
+        if (($lines -join ' ') -match '(?i)manifest[_ ]unknown|\b404\b') { return $null }
         throw "Cannot inspect tag $Tag. $lines"
     }
     $manifest = ($lines -join '') | ConvertFrom-Json
@@ -35,31 +36,19 @@ try {
     $env:GHCR_TOKEN = $null
     if ($LASTEXITCODE) { throw 'GHCR login failed' }
     $bundle = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json
-    $metadata = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($bundle.manifest)) | ConvertFrom-Json
-    $tag = "r$($metadata.revision)"
-    $stable = Read-Release 'stable-v1'
-    if ($stable) {
-        if ($stable.manifest -ceq $bundle.manifest -and $stable.data -ceq $bundle.data) {
-            Write-Host "Already published $tag. Preserving the original signature."
-            return
-        }
-        & $probe pack-verify $file --previous stable-v1.json | Out-Host
+    Publish-VerifiedDeviceChannel -Bundle $bundle -ReadRelease ${function:Read-Release} -CheckPrevious {
+        param($previous)
+        & $probe pack-verify $file --previous "$previous.json" | Out-Host
         if ($LASTEXITCODE) { throw 'Update must be cumulative and newer' }
-    } elseif ($tag -ne 'r1') { throw 'Missing signed baseline' }
-    $existing = Read-Release $tag
-    if ($existing) {
-        if ($existing.manifest -cne $bundle.manifest -or $existing.data -cne $bundle.data) { throw "Refusing to replace $tag" }
-    } else {
+    } -PushRevision {
+        param($tag)
         & oras push --registry-config $auth --image-spec v1.1 --artifact-type $type --annotation 'org.opencontainers.image.source=https://github.com/youmikk/X-Battery' --annotation "org.opencontainers.image.version=$tag" "${registry}:$tag" "${file}:$type"
         if ($LASTEXITCODE) { throw 'Version push failed' }
-        $existing = Read-Release $tag
-        if (!$existing -or $existing.manifest -cne $bundle.manifest -or $existing.data -cne $bundle.data) { throw 'Version readback failed' }
+    } -Promote {
+        param($tag, $channel)
+        & oras tag --registry-config $auth "${registry}:$tag" $channel
+        if ($LASTEXITCODE) { throw 'Channel promotion failed' }
     }
-    & oras tag --registry-config $auth "${registry}:$tag" stable-v1
-    if ($LASTEXITCODE) { throw 'Channel promotion failed' }
-    $published = Read-Release 'stable-v1'
-    if (!$published -or $published.signature -cne $existing.signature) { throw 'Channel readback failed' }
-    Write-Host "Verified $tag and stable-v1"
 } finally {
     [IO.File]::Delete($auth)
     Pop-Location

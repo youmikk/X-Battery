@@ -42,6 +42,7 @@ jobs:
           rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
       - name: Test device pack and build offline verifier
         run: |
+          ./tools/test-device-pack-channel.ps1
           cargo test --locked --test catalog
           if ($LASTEXITCODE) { throw 'Brand merge tests failed' }
           cargo test --locked --bin x-battery device_pack:: -- --test-threads=1

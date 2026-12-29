@@ -4,6 +4,8 @@ use crate::store::{portable::registry_get, Failure};
 use serde::Deserialize;
 
 const REPOSITORY: &str = "youmikk/x-battery-device-pack";
+pub(super) const CHANNEL: &str = "stable-v2";
+const BASELINE: &str = "r1";
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const TYPE: &str = "application/vnd.x-battery.device-pack.v1+json";
 
@@ -27,26 +29,37 @@ struct Layer {
     digest: String,
 }
 
-fn fetch(
+pub(super) fn fetch(
     mut get: impl FnMut(&str, &str, usize, Option<&str>) -> Result<Vec<u8>, Failure>,
-) -> Result<Vec<u8>, Error> {
+) -> Result<(&'static str, Vec<u8>), Error> {
     let url = format!("https://ghcr.io/token?service=ghcr.io&scope=repository:{REPOSITORY}:pull");
     let raw = get(&url, "application/json", 16384, None).map_err(|_| Error::Network)?;
     let token: Token = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
     let root = format!("https://ghcr.io/v2/{REPOSITORY}");
-    let raw = get(
-        &format!("{root}/manifests/stable-v1"),
-        MANIFEST,
-        16384,
-        Some(&token.token),
-    )
-    .map_err(|e| {
-        if e == Failure::Windows(404) {
-            Error::Unpublished
-        } else {
-            Error::Network
-        }
-    })?;
+    let mut manifest_for = |tag: &str| {
+        get(
+            &format!("{root}/manifests/{tag}"),
+            MANIFEST,
+            16384,
+            Some(&token.token),
+        )
+    };
+    // Older clients keep their existing channel. Only an absent new tag may
+    // fall back to the signed empty revision. Never retry a malformed update.
+    let (channel, raw) = match manifest_for(CHANNEL) {
+        Ok(raw) => (CHANNEL, raw),
+        Err(Failure::Windows(404)) => (
+            BASELINE,
+            manifest_for(BASELINE).map_err(|e| {
+                if e == Failure::Windows(404) {
+                    Error::Unpublished
+                } else {
+                    Error::Network
+                }
+            })?,
+        ),
+        Err(_) => return Err(Error::Network),
+    };
     let manifest: Manifest = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
     let [layer] = manifest.layers.as_slice() else {
         return Err(Error::Invalid);
@@ -72,10 +85,21 @@ fn fetch(
     if bytes.len() != layer.size || verify::hash(&bytes)? != digest {
         return Err(Error::Invalid);
     }
-    Ok(bytes)
+    Ok((channel, bytes))
 }
-pub(super) fn download() -> Result<Vec<u8>, Error> {
-    fetch(registry_get)
+pub(super) fn download() -> Result<(&'static str, Vec<u8>), Error> {
+    let (channel, bytes) = fetch(registry_get)?;
+    if channel == BASELINE {
+        require_baseline(&bytes, verify::PUBLIC, crate::gui::APP_VERSION)?;
+    }
+    Ok((channel, bytes))
+}
+
+fn require_baseline(bytes: &[u8], key: &str, app: &str) -> Result<(), Error> {
+    if verify::verify(bytes, key, app)?.revision != super::BASE {
+        return Err(Error::Invalid);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -98,7 +122,7 @@ mod tests {
                     Ok(br#"{"token":"test"}"#.to_vec())
                 }
                 2 => {
-                    assert!(url.ends_with("/manifests/stable-v1"));
+                    assert!(url.ends_with("/manifests/stable-v2"));
                     assert_eq!(accept, MANIFEST);
                     assert_eq!(token, Some("test"));
                     Ok(serde_json::to_vec(&meta).unwrap())
@@ -114,7 +138,51 @@ mod tests {
                 _ => panic!("unexpected request"),
             }
         })
+        .map(|(_, bytes)| bytes)
     }
+    #[test]
+    fn only_a_missing_v2_manifest_can_use_the_signed_empty_baseline() {
+        let first = include_bytes!("../../protocols/fixtures/1.json");
+        let key = include_str!("../../protocols/fixtures/public.txt");
+        let mut requests = Vec::new();
+        let (channel, bytes) = fetch(|url, _, _, _| {
+            requests.push(url.to_string());
+            if url.contains("/token?") {
+                Ok(br#"{"token":"test"}"#.to_vec())
+            } else if url.ends_with("/manifests/stable-v2") {
+                Err(Failure::Windows(404))
+            } else if url.ends_with("/manifests/r1") {
+                let mut m = manifest();
+                m["layers"][0]["size"] = json!(first.len());
+                m["layers"][0]["digest"] =
+                    json!(format!("sha256:{}", verify::hash(first).unwrap()));
+                Ok(serde_json::to_vec(&m).unwrap())
+            } else {
+                assert!(url.contains("/blobs/sha256:"));
+                Ok(first.to_vec())
+            }
+        })
+        .unwrap();
+        assert_eq!(requests.len(), 4);
+        assert_eq!(channel, "r1");
+        require_baseline(&bytes, key, "1.6.0").unwrap();
+        assert_eq!(require_baseline(PACK, key, "1.6.0"), Err(Error::Invalid));
+        assert_eq!(
+            require_baseline(&bytes, verify::PUBLIC, "1.6.0"),
+            Err(Error::Signature)
+        );
+        for code in [403, 429, 500] {
+            let response = fetch(|url, _, _, _| {
+                if url.contains("/token?") {
+                    return Ok(br#"{"token":"test"}"#.to_vec());
+                }
+                assert!(url.ends_with("/manifests/stable-v2"));
+                Err(Failure::Windows(code))
+            });
+            assert_eq!(response, Err(Error::Network));
+        }
+    }
+
     #[test]
     fn fetches_only_the_bounded_layer_and_checks_digest() {
         let mut m = manifest();
@@ -147,7 +215,8 @@ mod tests {
             }
         })
         .unwrap();
-        assert_eq!(result.len(), verify::LIMIT);
+        assert_eq!(result.0, CHANNEL);
+        assert_eq!(result.1.len(), verify::LIMIT);
     }
 
     #[test]

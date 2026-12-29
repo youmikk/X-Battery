@@ -39,6 +39,9 @@ jobs:
       - name: Check package versions
         shell: pwsh
         run: ./tools/check-release.ps1 -SourceOnly
+      - name: Check device channel promotion offline
+        shell: pwsh
+        run: ./tools/test-device-pack-channel.ps1
       - name: Test application
         run: cargo test --release --locked -- --test-threads=1
       - name: Build application

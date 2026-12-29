@@ -58,12 +58,25 @@ impl Catalog {
     }
 }
 
-fn repository() -> Repository<'static> {
-    Repository {
-        dir: crate::paths::cache_dir().join("device-packs-v1"),
+fn cache_path(
+    root: &std::path::Path,
+    identity: crate::autostart::AutoStartPath,
+) -> Result<std::path::PathBuf, Error> {
+    use crate::autostart::AutoStartPath;
+    let flavor = match identity {
+        AutoStartPath::WinRt => "msix",
+        AutoStartPath::Registry => "portable",
+        AutoStartPath::Unknown => return Err(Error::Disk),
+    };
+    Ok(root.join("device-packs-v2").join(flavor))
+}
+
+fn repository() -> Result<Repository<'static>, Error> {
+    Ok(Repository {
+        dir: cache_path(&crate::paths::cache_dir(), crate::autostart::detect_path())?,
         key: verify::PUBLIC,
         app: crate::gui::APP_VERSION,
-    }
+    })
 }
 fn active() -> &'static RwLock<Catalog> {
     static CURRENT: OnceLock<RwLock<Catalog>> = OnceLock::new();
@@ -71,7 +84,9 @@ fn active() -> &'static RwLock<Catalog> {
         RwLock::new(if cfg!(test) || crate::paths::in_adaptation() {
             Catalog::builtin(false)
         } else {
-            repository().startup()
+            repository()
+                .map(|repo| repo.startup())
+                .unwrap_or_else(|_| Catalog::builtin(true))
         })
     })
 }
@@ -132,12 +147,12 @@ pub(crate) fn verify_file(path: &str, previous: Option<&str>) -> Result<String, 
 }
 
 pub(crate) fn check_channel() -> Result<String, String> {
-    let bytes = registry::download().map_err(|e| e.label())?;
+    let (channel, bytes) = registry::download().map_err(|e| e.label())?;
     let cat =
         verify::verify(&bytes, verify::PUBLIC, crate::gui::APP_VERSION).map_err(|e| e.label())?;
     let digest = verify::hash(&bytes).map_err(|e| e.label())?;
     Ok(format!(
-        "GHCR stable-v1 verified r{} ({} devices) sha256:{digest}",
+        "GHCR {channel} verified r{} ({} devices) sha256:{digest}",
         cat.revision,
         cat.rules.count()
     ))
@@ -167,14 +182,26 @@ fn check(bytes: Vec<u8>, repo: &Repository, live: &Catalog) -> Response {
 }
 
 fn run(candidate: Option<Candidate>) -> Response {
-    let repo = repository();
+    let repo = repository()?;
+    update(candidate, &repo, active(), || {
+        registry::download().map(|(_, bytes)| bytes)
+    })
+}
+
+fn update(
+    candidate: Option<Candidate>,
+    repo: &Repository,
+    current: &RwLock<Catalog>,
+    download: impl FnOnce() -> Result<Vec<u8>, Error>,
+) -> Response {
+    let live = || current.read().unwrap_or_else(|p| p.into_inner()).clone();
     if let Some(candidate) = candidate {
-        let installed = repo.install(&candidate.bytes, &snapshot())?;
-        *active().write().unwrap_or_else(|p| p.into_inner()) = installed;
+        let installed = repo.install(&candidate.bytes, &live())?;
+        *current.write().unwrap_or_else(|p| p.into_inner()) = installed;
         Ok(Outcome::Installed)
     } else {
-        let bytes = registry::download()?;
-        check(bytes, &repo, &snapshot())
+        let bytes = download()?;
+        check(bytes, repo, &live())
     }
 }
 
@@ -191,6 +218,14 @@ impl Controller {
     }
 
     pub(crate) fn start(&mut self, install: bool) {
+        self.start_with(install, run);
+    }
+
+    fn start_with(
+        &mut self,
+        install: bool,
+        operation: impl FnOnce(Option<Candidate>) -> Response + Send + 'static,
+    ) {
         if self.pending.is_some() || self.candidate.is_some() != install {
             return;
         }
@@ -201,7 +236,7 @@ impl Controller {
         if std::thread::Builder::new()
             .name("device-pack".into())
             .spawn(move || {
-                let _ = tx.send(run(candidate));
+                let _ = tx.send(operation(candidate));
             })
             .is_ok()
         {

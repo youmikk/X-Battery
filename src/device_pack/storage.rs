@@ -94,6 +94,16 @@ impl Repository<'_> {
 
     // Never replace an existing model in place. Older scans remain valid after the swap.
     pub(super) fn check(&self, bytes: &[u8], live: &Catalog) -> Result<Option<Catalog>, Error> {
+        self.prepare(bytes, live).map(|p| p.map(|(cat, _, _)| cat))
+    }
+
+    // Keep one verified disk snapshot for conflict checks and rollback selection.
+    // Installation always calls this again while holding the cross-process lock.
+    fn prepare(
+        &self,
+        bytes: &[u8],
+        live: &Catalog,
+    ) -> Result<Option<(Catalog, Index, Option<Slot>)>, Error> {
         let candidate = verify::verify(bytes, self.key, self.app)?;
         let index = self.index()?;
         let high = index
@@ -112,16 +122,19 @@ impl Repository<'_> {
             if !index.current.as_ref().is_some_and(|s| s.hash == digest) {
                 return Err(Error::Conflict);
             }
-            if !live.fallback && live.revision == high && self.select(&index).0.revision == high {
-                return Ok(None);
-            }
         }
-        if !candidate.rules.extends(&live.rules)
-            || !candidate.rules.extends(&self.select(&index).0.rules)
+        let (disk, previous) = self.select(&index);
+        if candidate.revision == high
+            && !live.fallback
+            && live.revision == high
+            && disk.revision == high
         {
+            return Ok(None);
+        }
+        if !candidate.rules.extends(&live.rules) || !candidate.rules.extends(&disk.rules) {
             return Err(Error::Conflict);
         }
-        Ok(Some(candidate))
+        Ok(Some((candidate, index, previous)))
     }
 
     pub(super) fn install(&self, bytes: &[u8], live: &Catalog) -> Result<Catalog, Error> {
@@ -135,13 +148,14 @@ impl Repository<'_> {
             .share_mode(0)
             .open(self.dir.join("install.lock"))
             .map_err(|_| Error::Disk)?;
-        let candidate = self.check(bytes, live)?.ok_or(Error::Older)?;
-        let index = self.index()?;
-        let (_, mut previous) = self.select(&index);
+        let (candidate, index, mut previous) = self.prepare(bytes, live)?.ok_or(Error::Older)?;
         let next = Slot {
             revision: candidate.revision,
             hash: verify::hash(bytes)?,
         };
+        // The staged bytes will be independently verified. Do not hold two
+        // copies of a large parsed catalog during that readback.
+        drop(candidate);
         if previous
             .as_ref()
             .is_some_and(|s| s.revision == next.revision)

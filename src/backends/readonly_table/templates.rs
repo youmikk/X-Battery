@@ -340,6 +340,13 @@ impl Rules {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn replay_match(&self, i: &HidInterface, frame: &[u8]) -> Option<(&str, u8)> {
+        let name = self.lookup(i)?.name;
+        let Parsed::Battery(battery) = self.find(i)?.decode(frame)? else { return None; };
+        Some((name, battery.percent?))
+    }
+
     pub(super) fn read(&self, api: &HidApi, i: &HidInterface) -> Result<Parsed, String> {
         if let Some(q) = self.queries.get(&(i.vendor_id, i.product_id)) {
             let entry = q.lookup(i).ok_or(UNAVAILABLE)?;

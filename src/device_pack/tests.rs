@@ -118,6 +118,135 @@ fn signed_multi_vendor_update_survives_restart_and_falls_back_to_legacy() {
 }
 
 #[test]
+fn portable_and_msix_install_independently_from_the_registry_and_refresh_once() {
+    use crate::autostart::AutoStartPath::{Registry, Unknown, WinRt};
+    use std::time::{Duration, Instant};
+
+    fn wait(c: &mut Controller) -> bool {
+        let started = Instant::now();
+        loop {
+            if let Some(refresh) = c.poll() {
+                assert_eq!(c.poll(), None);
+                return refresh;
+            }
+            assert!(started.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../protocols/fixtures/mixed.json")).unwrap();
+    let legacy = serde_json::to_vec(&fixture["r2"]).unwrap();
+    let mixed = serde_json::to_vec(&fixture["r3"]).unwrap();
+    let mouse = crate::hid::HidInterface {
+        vendor_id: 0x248a,
+        product_id: 0xf001,
+        usage_page: 0xff05,
+        usage: 1,
+        input_len: 9,
+        output_len: 0,
+        feature_len: 0,
+        path: r"\\?\hid#vid_248a&pid_f001&mi_02&col01#synthetic#{hid}".into(),
+        product: String::new(),
+        serial: String::new(),
+    };
+    let sample = [9, 67, 0, 0, 0, 0, 0, 0, 0];
+    with_repo(|root| {
+        assert_eq!(cache_path(&root.dir, Unknown), Err(Error::Disk));
+        let repo = |kind| Repository {
+            dir: cache_path(&root.dir, kind).unwrap(),
+            key: fixture["public"].as_str().unwrap(),
+            app: APP,
+        };
+        assert_ne!(repo(Registry).dir, repo(WinRt).dir);
+        for (kind, other) in [(Registry, WinRt), (WinRt, Registry)] {
+            let this = repo(kind);
+            let sibling = repo(other);
+            let before = sibling.startup().revision;
+            assert_eq!(this.startup().revision, BASE);
+            let old = this.install(&legacy, &this.startup()).unwrap();
+            let old_scan = old.rules.clone();
+            let state = Arc::new(RwLock::new(old));
+            let mut c = Controller::default();
+            let start = |c: &mut Controller, install: bool| {
+                let shared = state.clone();
+                let key = this.key.to_owned();
+                let dir = this.dir.clone();
+                let pack = mixed.clone();
+                c.start_with(install, move |candidate| {
+                    let repo = Repository { dir, key: &key, app: APP };
+                    update(candidate, &repo, &shared, || {
+                        assert!(!install, "installation must use cached signed bytes");
+                        registry::fetch(|url, _, _, _| {
+                            if url.ends_with("/manifests/stable-v2") {
+                                Ok(serde_json::to_vec(&serde_json::json!({
+                                    "schemaVersion":2,
+                                    "mediaType":"application/vnd.oci.image.manifest.v1+json",
+                                    "artifactType":"application/vnd.x-battery.device-pack.v1+json",
+                                    "layers":[{
+                                        "mediaType":"application/vnd.x-battery.device-pack.v1+json",
+                                        "size":pack.len(),"digest":format!("sha256:{}",verify::hash(&pack).unwrap())
+                                    }]
+                                })).unwrap())
+                            } else if url.contains("/blobs/") {
+                                Ok(pack.clone())
+                            } else {
+                                assert!(url.contains("/token?"));
+                                Ok(br#"{"token":"test"}"#.to_vec())
+                            }
+                        }).map(|(_, bytes)| bytes)
+                    })
+                });
+            };
+            start(&mut c, false);
+            c.start_with(false, |_| panic!("duplicate check"));
+            assert!(!wait(&mut c));
+            assert!(c.candidate.is_some());
+            assert_eq!(this.startup().revision, 2);
+            start(&mut c, true);
+            assert!(wait(&mut c));
+            assert_eq!(old_scan.replay_match(&mouse, &sample), None);
+            let live = state.read().unwrap().clone();
+            assert_eq!(
+                live.rules.replay_match(&mouse, &sample),
+                Some(("Mouse", 67))
+            );
+            assert_eq!(live.rules.replay_match(&mouse, &sample[..8]), None);
+            let mut other_endpoint = mouse.clone();
+            other_endpoint.path = mouse.path.replace("mi_02", "mi_01");
+            assert_eq!(live.rules.replay_match(&other_endpoint, &sample), None);
+            assert_eq!(this.startup().revision, 3);
+            assert_eq!(sibling.startup().revision, before);
+            assert!(matches!(
+                update(None, &this, &state, || Err(Error::Network)),
+                Err(Error::Network)
+            ));
+            assert_eq!(state.read().unwrap().revision, 3);
+        }
+        let corrupt = |kind, bytes: &[u8]| {
+            fs::write(
+                repo(kind)
+                    .dir
+                    .join(format!("{}.json", verify::hash(bytes).unwrap())),
+                b"broken",
+            )
+            .unwrap()
+        };
+        corrupt(Registry, &mixed);
+        assert_eq!(repo(Registry).startup().revision, 2);
+        assert_eq!(repo(WinRt).startup().revision, 3);
+        corrupt(Registry, &legacy);
+        assert_eq!(repo(Registry).startup().revision, BASE);
+        corrupt(WinRt, &mixed);
+        assert_eq!(repo(WinRt).startup().revision, 2);
+        assert!(matches!(
+            repo(WinRt).check(&legacy, &repo(WinRt).startup()),
+            Err(Error::Older)
+        ));
+    });
+}
+
+#[test]
 fn signed_baseline_never_installs_or_replaces_newer_data() {
     with_repo(|repo| {
         let live = repo.startup();
@@ -163,8 +292,12 @@ fn manifest_signature_and_payload_are_bound_together() {
 fn discarding_a_download_releases_it_without_installing_or_modifying_the_active_pack() {
     with_repo(|repo| {
         let (tx, rx) = mpsc::channel();
-        let mut controller = Controller { pending: Some(rx), ..Default::default() };
-        tx.send(check(SECOND.to_vec(), repo, &repo.startup())).unwrap();
+        let mut controller = Controller {
+            pending: Some(rx),
+            ..Default::default()
+        };
+        tx.send(check(SECOND.to_vec(), repo, &repo.startup()))
+            .unwrap();
         assert_eq!(controller.poll(), Some(false));
         assert_eq!(controller.view().2, Some(true));
         controller.discard();
