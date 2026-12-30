@@ -10,6 +10,18 @@ const DAY = 24 * HOUR;
 const MAX_ACTIVE_REQUESTS = 16;
 const MAX_ACTIVE_PER_IP = 2;
 const CAPTURE_DISPOSITION = 'attachment; filename="raw.jsonl"';
+const ACTIVE_PREFIX = "active:";
+const ACTIVE_SCAN_LIMIT = 250;
+const LEGACY_SCAN_LIMIT = 250;
+const RATE_SCAN_LIMIT = 500;
+const RATE_SCAN_INTERVAL = 30 * 60 * 1000;
+
+const activeKey = key => `${ACTIVE_PREFIX}${key}`;
+const needsMaintenance = record => Boolean(record) && (
+  ["uploading", "sending", "pending"].includes(record.state)
+  || record.state === "prepared"
+  || (record.state === "rejected" && record.attachments?.length)
+);
 
 export default {
   async fetch(request, env) {
@@ -196,6 +208,7 @@ export class FeedbackCoordinator {
       if (data.capture) attachments.push({ id: randomId(), kind: "capture", mimeType: data.capture.mimeType, digest: data.capture.digest });
       record = { kind: "issue", state: "uploading", fingerprint: data.fingerprint, owner, marker,
         attachments, createdAt: this.now(), nextCheckAt: 0, checks: 0 };
+      await this.storage.put(activeKey(recordKey), { recordKey });
       await this.storage.put(recordKey, record);
     }
     if (record.state === "uploading") {
@@ -273,6 +286,7 @@ export class FeedbackCoordinator {
         nextCheckAt: 0,
         checks: 0,
       };
+      await this.storage.put(activeKey(recordKey), { recordKey });
       await this.storage.put(recordKey, record);
     }
     if (record.state === "uploading") {
@@ -369,6 +383,13 @@ export class FeedbackCoordinator {
     }
     const { title, body, recoveryPage, ...minimal } = record;
     await this.storage.put(recordKey, { ...minimal, state: "complete", receipt, completedAt: this.now() });
+    await this.forgetActive(recordKey);
+  }
+
+  async forgetActive(recordKey) {
+    // The terminal record is already durable. A failed marker deletion is
+    // harmless: the next alarm sees the terminal record and removes it.
+    try { await this.storage.delete(activeKey(recordKey)); } catch { /* alarm retries cleanup */ }
   }
 
   async pending(recordKey, record) {
@@ -429,70 +450,137 @@ export class FeedbackCoordinator {
     return json(project(result));
   }
 
+  async migrateActiveRecords(more) {
+    // Rebuild once even on v1 stores: v1 could checkpoint a partially written page.
+    if (await this.storage.get("maintenance:active-v2")) return;
+    let complete = true;
+    for (const prefix of ["request:", "reply:"]) {
+      const cursorKey = `scan:legacy-v2:${prefix}`;
+      const cursor = await this.storage.get(cursorKey);
+      if (cursor === true) continue;
+      const rows = await this.storage.list({ prefix, limit: LEGACY_SCAN_LIMIT,
+        ...(cursor ? { startAfter: cursor } : {}) });
+      // Marker writes are idempotent. A failure must replay this same page.
+      for (const [key, record] of rows) {
+        if (needsMaintenance(record)) await this.storage.put(activeKey(key), { recordKey: key });
+      }
+      if (rows.size === LEGACY_SCAN_LIMIT) {
+        await this.storage.put(cursorKey, [...rows.keys()].at(-1));
+        more();
+        complete = false;
+      } else {
+        await this.storage.put(cursorKey, true);
+      }
+    }
+    if (complete) {
+      await this.storage.delete("scan:request");
+      await this.storage.delete("scan:reply");
+      await this.storage.put("maintenance:active-v2", true);
+    }
+  }
+
+  async cleanRates(now) {
+    // Other alarms (e.g. retrying a reply in five seconds) share the same timer.
+    const due = await this.storage.get("maintenance:rates-after");
+    const cursor = await this.storage.get("scan:rate");
+    if (due > now) return cursor ? due : now + HOUR;
+    const rows = await this.storage.list({ prefix: "rate:", limit: RATE_SCAN_LIMIT,
+      ...(cursor ? { startAfter: cursor } : {}) });
+    for (const [key, value] of rows) {
+      if (value.expiresAt < now) await this.storage.delete(key);
+    }
+    await this.storage.put("maintenance:rates-after", now + RATE_SCAN_INTERVAL);
+    if (rows.size === RATE_SCAN_LIMIT) {
+      await this.storage.put("scan:rate", [...rows.keys()].at(-1));
+      return now + RATE_SCAN_INTERVAL;
+    }
+    if (cursor) await this.storage.delete("scan:rate");
+    return now + HOUR;
+  }
+
   alarm() {
     return this.exclusive("maintenance", async () => {
       const now = this.now();
       let next = now + HOUR;
       try {
-        let ratePageFull = false;
-        try { ratePageFull = await this.exclusive("rates", async () => {
-          const rateCursor = await this.storage.get("scan:rate");
-          const expiredRates = await this.storage.list({ prefix: "rate:", limit: 1000,
-            ...(rateCursor ? { startAfter: rateCursor } : {}) });
-          if (expiredRates.size === 1000) await this.storage.put("scan:rate", [...expiredRates.keys()].at(-1));
-          else await this.storage.delete("scan:rate");
-          for (const [key, value] of expiredRates) {
-            if (value.expiresAt < now) await this.storage.delete(key);
-          }
-          return expiredRates.size === 1000;
-        }); } catch { next = Math.min(next, now + 60_000); }
-        if (ratePageFull) next = Math.min(next, now + 60_000);
+        try {
+          await this.migrateActiveRecords(() => { next = Math.min(next, now + 60_000); });
+        } catch {
+          next = Math.min(next, now + 60_000);
+        }
+        try {
+          next = Math.min(next, await this.cleanRates(now));
+        } catch {
+          next = Math.min(next, now + 60_000);
+        }
+
         let checked = 0;
-        for (const prefix of ["request:", "reply:"]) {
-          let rows;
-          try {
-            const cursor = await this.storage.get(`scan:${prefix}`);
-            rows = await this.storage.list({ prefix, limit: 250, ...(cursor ? { startAfter: cursor } : {}) });
-            if (rows.size === 250) {
-              await this.storage.put(`scan:${prefix}`, [...rows.keys()].at(-1));
-              next = Math.min(next, now + 60_000);
-            } else await this.storage.delete(`scan:${prefix}`);
-          } catch {
-            next = Math.min(next, now + 60_000);
+        let cleaned = 0;
+        const cursor = await this.storage.get("scan:active");
+        const rows = await this.storage.list({ prefix: ACTIVE_PREFIX, limit: ACTIVE_SCAN_LIMIT,
+          ...(cursor ? { startAfter: cursor } : {}) });
+        let last;
+        let resumeAfter;
+        for (const [markerKey, marker] of rows) {
+          const before = last;
+          last = markerKey;
+          const key = marker.recordKey;
+          if (typeof key !== "string" || (!key.startsWith("request:") && !key.startsWith("reply:"))) {
+            await this.storage.delete(markerKey);
             continue;
           }
-          for (const [key, snapshot] of rows) {
-            const scope = snapshot.kind === "reply" ? `issue:${snapshot.number}` : key;
-            if (this.queues.has(scope)) {
-              next = Math.min(next, now + 5_000);
-              continue;
-            }
-            try {
-              await this.exclusive(scope, async () => {
-                let record = await this.storage.get(key);
-                if (!record) return;
-                const retrying = record.state === "prepared" && record.retryAt !== undefined;
-                if (retrying || ["sending", "pending"].includes(record.state)) {
-                  const due = retrying ? record.retryAt : record.nextCheckAt;
-                  if (due <= now && checked < 3) {
-                    checked++;
-                    if (retrying) await this.send(key, record);
-                    else await this.reconcile(key, record);
-                  } else next = Math.min(next, Math.max(now + 5_000, due));
+          const scope = key.startsWith("reply:") ? `issue:${key.split(":")[1]}` : key;
+          if (this.queues.has(scope)) {
+            next = Math.min(next, now + 5_000);
+            continue;
+          }
+          try {
+            await this.exclusive(scope, async () => {
+              let record = await this.storage.get(key);
+              if (!record || !needsMaintenance(record)) {
+                await this.storage.delete(activeKey(key));
+                return;
+              }
+              const retrying = record.state === "prepared" && record.retryAt !== undefined;
+              if (retrying || ["sending", "pending"].includes(record.state)) {
+                const due = retrying ? record.retryAt : record.nextCheckAt;
+                if (due <= now && checked < 3) {
+                  checked++;
+                  if (retrying) await this.send(key, record);
+                  else await this.reconcile(key, record);
+                } else {
+                  if (due <= now) resumeAfter ??= before;
+                  next = Math.min(next, Math.max(now + 5_000, due));
                 }
-                if (!retrying && ["uploading", "prepared", "rejected"].includes(record.state) && record.createdAt + DAY < now
-                  && (record.state !== "rejected" || record.attachments?.length)) {
+              }
+              if (!retrying && ["uploading", "prepared", "rejected"].includes(record.state)) {
+                const cleanupAt = record.createdAt + DAY;
+                if (cleanupAt < now && cleaned < 3) {
+                  cleaned++;
                   const { title, body, ...minimal } = record;
                   record = { ...minimal, state: "rejected" };
                   await this.storage.put(key, record);
                   for (const attachment of record.attachments ?? []) await this.env.ATTACHMENTS.delete(`attachments/${attachment.id}`);
                   await this.storage.put(key, { ...record, attachments: [] });
+                  await this.storage.delete(activeKey(key));
+                } else {
+                  if (cleanupAt < now) resumeAfter ??= before;
+                  next = Math.min(next, Math.max(now + 5_000, cleanupAt));
                 }
-              });
-            } catch (error) {
-              next = Math.min(next, now + (error instanceof GithubRateLimited ? error.retryAfter * 1000 : 60_000));
-            }
+              }
+            });
+          } catch (error) {
+            next = Math.min(next, now + (error instanceof GithubRateLimited ? error.retryAfter * 1000 : 60_000));
           }
+        }
+        // Continue at the first due item we could not service. Otherwise three
+        // repeatedly failing attachments can monopolize every cleanup pass.
+        if (resumeAfter || rows.size === ACTIVE_SCAN_LIMIT) {
+          await this.storage.put("scan:active", resumeAfter ?? last);
+          next = Math.min(next, now + 5 * 60_000);
+        } else if (cursor) {
+          await this.storage.delete("scan:active");
+          next = Math.min(next, now + 60_000);
         }
       } catch {
         next = Math.min(next, now + 60_000);

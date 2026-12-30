@@ -840,6 +840,89 @@ test("alarm rereads a stale scan after the client has completed recovery", async
   assertIdle(state.coordinator);
 });
 
+test("legacy migration retries partial pages and never restarts a finished prefix", async () => {
+  const state = setup();
+  await state.storage.put("maintenance:active-v1", true);
+  const key = "request:0000";
+  await state.storage.put(key, { kind: "issue", state: "uploading", createdAt: BASE_TIME });
+  for (let i = 1; i <= 500; i++) {
+    await state.storage.put(`request:${String(i).padStart(4, "0")}`, { state: "complete" });
+  }
+  await state.storage.put("reply:123:one", { state: "complete" });
+  const put = state.storage.put.bind(state.storage);
+  const list = state.storage.list.bind(state.storage);
+  let replies = 0;
+  state.storage.list = async options => {
+    if (options.prefix === "reply:") replies++;
+    return list(options);
+  };
+  state.storage.put = async (id, value) => {
+    if (id === `active:${key}`) throw new Error("Storage interrupted");
+    return put(id, value);
+  };
+  await state.coordinator.alarm();
+  state.storage.put = put;
+  for (let pass = 0; pass < 4; pass++) await state.coordinator.alarm();
+  assert.deepEqual(await state.storage.get(`active:${key}`), { recordKey: key });
+  assert.equal(replies, 1);
+});
+
+test("early recovery alarms do not rescan rate counters before their own deadline", async () => {
+  const state = setup();
+  const list = state.storage.list.bind(state.storage);
+  let scans = 0;
+  state.storage.list = async options => {
+    if (options.prefix === "rate:") scans++;
+    return list(options);
+  };
+  await state.coordinator.alarm();
+  state.advance(5000);
+  await state.coordinator.alarm();
+  assert.equal(scans, 1);
+  state.advance(30 * 60 * 1000);
+  await state.coordinator.alarm();
+  assert.equal(scans, 2);
+});
+
+test("alarm reads active markers without rescanning completed request history", async () => {
+  const state = setup();
+  await state.storage.put("maintenance:active-v2", true);
+  for (let index = 0; index < 1200; index++) {
+    const key = `request:00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+    await state.storage.put(key, { kind: "issue", state: "complete", createdAt: BASE_TIME });
+  }
+  state.github.loseIssueResponse = true;
+  assert.equal((await state.coordinator.fetch(request("/feedback", body()))).status, 202);
+  assert.deepEqual(await state.storage.get(`active:request:${UUID}`), { recordKey: `request:${UUID}` });
+  state.advance(6000);
+
+  const prefixes = [];
+  const list = state.storage.list.bind(state.storage);
+  state.storage.list = async options => {
+    prefixes.push(options.prefix);
+    return list(options);
+  };
+  await state.coordinator.alarm();
+
+  assert.deepEqual([...new Set(prefixes)].sort(), ["active:", "rate:"]);
+  assert.equal((await state.storage.get(`request:${UUID}`)).state, "complete");
+  assert.equal(await state.storage.get(`active:request:${UUID}`), undefined);
+  assert.equal(state.github.calls.filter(call => call.method === "GET").length, 1);
+});
+
+test("a full rate cleanup page is throttled to thirty minutes", async () => {
+  const state = setup();
+  await state.storage.put("maintenance:active-v2", true);
+  for (let index = 0; index < 500; index++) {
+    await state.storage.put(`rate:test:${String(index).padStart(4, "0")}`,
+      { count: 1, expiresAt: BASE_TIME + 10 * 3600000 });
+  }
+  state.advance(10 * 3600000);
+  state.storage.scheduled = null;
+  await state.coordinator.alarm();
+  assert.equal(state.storage.scheduled, state.now() + 30 * 60 * 1000);
+});
+
 test("alarm reply recovery and concurrent replay produce no second comment POST", async context => {
   const state = setup();
   await state.coordinator.fetch(request("/feedback", body()));
@@ -1569,6 +1652,23 @@ test("a repeatedly failing cleanup does not block later recovery or exhaust futu
   await state.coordinator.alarm();
   assert.equal(state.bucket.data.size, 0);
   assert.equal(state.github.issues.length, 1);
+});
+
+test("three broken attachments do not indefinitely starve later cleanup", async () => {
+  const state = setup();
+  for (let i = 0; i < 4; i++) {
+    await state.storage.put(`request:${i}`, {
+      state: "rejected", createdAt: BASE_TIME, attachments: [{ id: String(i) }],
+    });
+  }
+  state.bucket.delete = async key => {
+    if (key !== "attachments/3") throw new Error("Unavailable");
+  };
+  state.advance(25 * 3600000);
+  await state.coordinator.alarm();
+  state.advance(60000);
+  await state.coordinator.alarm();
+  assert.deepEqual((await state.storage.get("request:3")).attachments, []);
 });
 
 for (const brokenPrefix of ["rate:", "request:"]) {
