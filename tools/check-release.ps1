@@ -8,32 +8,36 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $cargo = Get-Content -LiteralPath (Join-Path $repo 'Cargo.toml') -Raw
-$match = [regex]::Match($cargo, '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"\s*$')
-if (-not $match.Success) { throw 'Cargo.toml has no stable package version.' }
+$match = [regex]::Match($cargo, '(?m)^version\s*=\s*"(\d+\.\d+\.\d+(?:-(?:beta|rc)\.[1-9]\d*)?)"\s*$')
+if (-not $match.Success) { throw 'Expected X.Y.Z, X.Y.Z-beta.N or X.Y.Z-rc.N in Cargo.toml.' }
 $version = $match.Groups[1].Value
-$storeVersion = "$version.0"
-$props = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'msix/package.props.psd1')
-if ($props.Version -ne $storeVersion) {
-    throw "Store version $($props.Version) does not match Cargo version $version."
-}
+$prerelease = $version.Contains('-')
 if ($Tag -and $Tag -cne "v$version") {
     throw "Tag $Tag does not match Cargo version v$version."
 }
-foreach ($lang in 'zh-CN', 'en-US') {
-    $notesPath = Join-Path $repo "msix/store/release-notes.$lang.txt"
-    if (-not (Test-Path -LiteralPath $notesPath)) {
-        throw "Missing Store release notes file: $notesPath."
+$storeVersion = $null
+if (!$prerelease) {
+    $storeVersion = "$version.0"
+    $props = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'msix/package.props.psd1')
+    if ($props.Version -ne $storeVersion) {
+        throw "Store version $($props.Version) does not match Cargo version $version."
     }
-    $notesText = (Get-Content -LiteralPath $notesPath -Raw -Encoding utf8).Trim()
-    if ([string]::IsNullOrWhiteSpace($notesText) -or $notesText.Length -gt 1500) {
-        throw "Store release notes for $lang must contain 1-1500 characters; found $($notesText.Length)."
-    }
-    $firstLine = ($notesText -split "`r?`n")[0].Trim()
-    if ($firstLine -cne $version) {
-        throw "Store release notes ($lang) start with '$firstLine'; expected '$version'."
+    foreach ($lang in 'zh-CN', 'en-US') {
+        $notesPath = Join-Path $repo "msix/store/release-notes.$lang.txt"
+        if (-not (Test-Path -LiteralPath $notesPath)) {
+            throw "Missing Store release notes file: $notesPath."
+        }
+        $notesText = (Get-Content -LiteralPath $notesPath -Raw -Encoding utf8).Trim()
+        if ([string]::IsNullOrWhiteSpace($notesText) -or $notesText.Length -gt 1500) {
+            throw "Store release notes for $lang must contain 1-1500 characters; found $($notesText.Length)."
+        }
+        $firstLine = ($notesText -split "`r?`n")[0].Trim()
+        if ($firstLine -cne $version) {
+            throw "Store release notes ($lang) start with '$firstLine'; expected '$version'."
+        }
     }
 }
-$result = [ordered]@{ Version = $version; StoreVersion = $storeVersion; Tag = $Tag }
+$result = [ordered]@{ Version = $version; StoreVersion = $storeVersion; Tag = $Tag; Prerelease = $prerelease }
 if ($SourceOnly) { return [pscustomobject]$result }
 
 if (-not $Executable) { $Executable = Join-Path $repo 'target/release/x-battery.exe' }
@@ -54,6 +58,9 @@ if ([BitConverter]::ToUInt16($bytes, $pe + 0x18 + 0x44) -ne 2) {
     throw 'Release executable must use the Windows GUI subsystem.'
 }
 $versionInfo = (Get-Item -LiteralPath $Executable).VersionInfo
+if ($prerelease -and (!$versionInfo.IsPreRelease -or $versionInfo.ProductVersion -cne $version)) {
+    throw "Expected prerelease version resource $version, found $($versionInfo.ProductVersion)."
+}
 if ($versionInfo.FileDescription -cne 'X-Battery' -or
     $versionInfo.ProductName -cne 'X-Battery' -or
     $versionInfo.OriginalFilename -cne 'x-battery.exe') {

@@ -61,6 +61,7 @@ jobs:
           $verified = ./tools/check-release.ps1 -Tag $tag -SourceOnly
           $ver = $verified.Version
           "version=$ver" >> $env:GITHUB_OUTPUT
+          "prerelease=$($verified.Prerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
           Write-Host "版本号 = $ver；标签 = $tag"
 
@@ -99,10 +100,13 @@ jobs:
       - name: 汇总产物 + 算 sha256
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist, dist-msix | Out-Null
+          New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target\release\x-battery.exe dist\
-          Copy-Item target\release\x-battery.exe dist-msix\
-          Copy-Item target\release\x-battery-startup.exe dist-msix\
+          if ('${{ steps.ver.outputs.prerelease }}' -eq 'false') {
+            New-Item -ItemType Directory -Force dist-msix | Out-Null
+            Copy-Item target\release\x-battery.exe dist-msix\
+            Copy-Item target\release\x-battery-startup.exe dist-msix\
+          }
           $h = (Get-FileHash dist\x-battery.exe -Algorithm SHA256).Hash.ToLower()
           "$h  x-battery.exe" | Out-File -FilePath dist\x-battery.exe.sha256 -Encoding ascii
           "sha256 = $h"
@@ -115,6 +119,7 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
+        if: steps.ver.outputs.prerelease == 'false'
         with:
           name: msix-inputs-${{ steps.ver.outputs.version }}.0
           path: dist-msix/*
@@ -139,8 +144,10 @@ jobs:
             throw "Release $tag already exists. Published assets must not be overwritten."
           } else {
             "Release $tag 不存在，新建"
+            $flags = @()
+            if ($ver.Contains('-')) { $flags = @('--prerelease', '--latest=false') }
             gh release create $tag dist\x-battery.exe dist\x-battery.exe.sha256 `
-              --verify-tag --title "X-Battery $ver" --notes-file $notes
+              --verify-tag --title "X-Battery $ver" --notes-file $notes @flags
           }
           if ($LASTEXITCODE -ne 0) { throw "Release publishing failed" }
           gh release view $tag --json tagName,assets | Out-File -FilePath release-info.json -Encoding utf8

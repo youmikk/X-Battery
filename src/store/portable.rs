@@ -103,8 +103,14 @@ pub fn parse_semver(raw: &str) -> Option<(u32, u32, u32)> {
 
 /// 判断 `latest` 是否严格高于 `current`。
 pub fn is_newer_version(latest: &str, current: &str) -> bool {
+    // Only stable releases are delivered by /releases/latest. An installed
+    // beta can graduate to the stable release with the same numeric version.
+    let prerelease = |s: &str| s.split('+').next().is_some_and(|v| v.contains('-'));
+    if prerelease(latest) {
+        return false;
+    }
     match (parse_semver(latest), parse_semver(current)) {
-        (Some(l), Some(c)) => l > c,
+        (Some(l), Some(c)) => l > c || (l == c && prerelease(current)),
         _ => false,
     }
 }
@@ -742,6 +748,10 @@ mod tests {
         assert!(is_newer_version("v1.6.0", "1.5.99"));
         assert!(!is_newer_version("v1.5.14", "1.5.14"));
         assert!(!is_newer_version("v1.5.13", "1.5.14"));
+        assert!(is_newer_version("v2.0.0", "2.0.0-beta.1"));
+        assert!(!is_newer_version("v1.6.1", "2.0.0-beta.1"));
+        assert!(!is_newer_version("v2.0.0-beta.1", "1.6.1"));
+        assert!(!is_newer_version("v2.0.0", "2.0.0+build-local"));
     }
 
     #[test]
