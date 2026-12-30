@@ -217,6 +217,8 @@ pub struct Settings {
     pub tray_icon_style: TrayIconStyle,
     /// 「电量数字」样式下是否开启多设备平铺（每台设备独立占用一个系统托盘图标）。
     pub tray_multi_icons: bool,
+    /// 仅在任务栏已经显示电量读数时隐藏托盘，保留原样式和设备绑定。
+    pub tray_auto_hide: bool,
     /// 在任务栏显示电量条。
     pub taskbar_widget_enabled: bool,
     /// 任务栏电量条显示位置：默认右侧（通知区域左侧），可选左侧。
@@ -282,6 +284,7 @@ impl Default for Settings {
             refresh_interval_sec: 60,
             tray_icon_style: TrayIconStyle::AppIcon,
             tray_multi_icons: false,
+            tray_auto_hide: false,
             taskbar_widget_enabled: true,
             taskbar_widget_position: TaskbarPosition::Right,
             taskbar_widget_monitor: TaskbarMonitor::Primary,
@@ -418,6 +421,12 @@ impl Settings {
                     Some(b) => s.tray_multi_icons = b,
                     None => warnings.push(format!(
                         "tray_multi_icons={v} 不是布尔值（true/false），已忽略"
+                    )),
+                },
+                "tray_auto_hide" => match parse_bool(v) {
+                    Some(b) => s.tray_auto_hide = b,
+                    None => warnings.push(format!(
+                        "tray_auto_hide={v} 不是布尔值（true/false），已忽略"
                     )),
                 },
                 "taskbar_widget_enabled" => match parse_bool(v) {
@@ -617,7 +626,8 @@ impl Settings {
         s.push_str("# 这里管「多久真去读一次设备」。鼠标休眠时会读不到，\n");
         s.push_str("# 程序应显示「休眠中」而不是报错 —— 动一下鼠标就能唤醒。\n");
         s.push_str(&format!("refresh_interval_sec={}\n\n", self.refresh_interval_sec));
-        s.push_str("# 托盘始终保留；此项用于兼容旧版本。\ntray_enabled=true\n");
+        s.push_str("# 旧版本使用 tray_enabled，新版本按任务栏电量条的实际显示状态自动隐藏。\ntray_enabled=true\n");
+        s.push_str(&format!("tray_auto_hide={}\n", self.tray_auto_hide));
         s.push_str("# 系统托盘图标样式：app=软件图标，battery=电量数字，stacked=双层电池，rings=同心圆环。\n");
         s.push_str(&format!(
             "tray_icon_style={}\n",
@@ -804,6 +814,10 @@ impl Settings {
 
     pub fn shows_tray_battery_device(&self) -> bool {
         self.tray_icon_style != TrayIconStyle::AppIcon
+    }
+
+    pub fn should_show_tray(&self, taskbar_shows_battery: bool) -> bool {
+        !(self.tray_auto_hide && self.taskbar_widget_enabled && taskbar_shows_battery)
     }
 
     /// 当前是否处于「电量数字 + 多设备平铺（多托盘图标）」模式。
@@ -1285,9 +1299,29 @@ mod preset_tests {
     }
 
     #[test]
-    fn tray_is_permanent_and_legacy_disabled_settings_migrate_to_app_icon() {
+    fn tray_auto_hide_roundtrips_without_changing_battery_style() {
+        for style in TrayIconStyle::ALL {
+            let cfg = Settings {
+                tray_auto_hide: true, tray_icon_style: style, ..Default::default()
+            };
+            let (mut loaded, warnings) = Settings::parse_collect(&cfg.to_text());
+            assert!(warnings.is_empty());
+            assert_eq!(loaded.tray_icon_style, style);
+            assert!(!loaded.should_show_tray(true));
+            assert!(loaded.should_show_tray(false));
+            loaded.taskbar_widget_enabled = false;
+            assert!(loaded.should_show_tray(true));
+        }
+        let (bad, warnings) = Settings::parse_collect("tray_auto_hide=maybe");
+        assert!(bad.should_show_tray(true));
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn legacy_disabled_settings_migrate_to_app_icon() {
         let cfg = Settings::default();
         assert_eq!(cfg.tray_icon_style, TrayIconStyle::AppIcon);
+        assert!(!cfg.tray_auto_hide);
         assert!(cfg.taskbar_widget_enabled);
         let (loaded, warnings) = Settings::parse_collect(&cfg.to_text());
         assert!(warnings.is_empty());
@@ -1297,6 +1331,7 @@ mod preset_tests {
             let (loaded, warnings) = Settings::parse_collect(text);
             assert!(warnings.is_empty());
             assert_eq!(loaded.tray_icon_style, TrayIconStyle::AppIcon);
+            assert!(loaded.should_show_tray(true));
         }
         for text in ["tray_enabled=true", "tray_enabled=true\ntray_icon_style=battery"] {
             assert_eq!(Settings::parse_collect(text).0.tray_icon_style, TrayIconStyle::BatteryNumber);

@@ -187,6 +187,7 @@ fn hover_same(a: Option<Act>, b: Option<Act>) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pref {
     TaskbarWidget,
+    TrayAutoHide,
     TaskbarHideNoBattery,
     LowBatteryNotify,
     FullBatteryNotify,

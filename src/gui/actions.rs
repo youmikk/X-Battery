@@ -131,14 +131,14 @@ impl<'a> UiEnv<'a> {
             let shared = lock_shared(self.shared);
             (shared.readings.clone(), shared.cfg.clone())
         };
-        if !self.tray.sync(&readings, &cfg) {
+        if !self.tray.sync(&readings, &cfg, self.taskbar.battery_visible()) {
             self.say(crate::ui::feedback::text(
                 "设置已保存，系统托盘未完全更新，将自动重试",
                 "Settings saved. Retrying the system tray update.",
             ));
             return false;
         }
-        if cfg.tray_icon_style == crate::settings::TrayIconStyle::BatteryNumber
+        if self.tray.enabled.get() && cfg.tray_icon_style == crate::settings::TrayIconStyle::BatteryNumber
             && cfg.tray_numbers(&readings).next().is_none()
         {
             self.say(crate::ui::feedback::text(
@@ -1451,6 +1451,10 @@ pub(super) fn toggle_pref(env: &UiEnv, p: Pref) {
                     }
                 });
             }
+            if !on && !env.tray.enabled.get() && !env.sync_tray() {
+                if !env.tray.available() { env.window.set_visible(true); }
+                return;
+            }
             if !on && !env.tray.available() {
                 env.window.set_visible(true);
             }
@@ -1462,6 +1466,16 @@ pub(super) fn toggle_pref(env: &UiEnv, p: Pref) {
                     crate::tr!("关闭")
                 }
             ));
+        }
+        Pref::TrayAutoHide => {
+            let on = !env.cfg().tray_auto_hide;
+            if env.set_cfg(|c| c.tray_auto_hide = on).is_err() || !env.sync_tray() { return; }
+            env.say(if on {
+                crate::ui::feedback::text("✔ 任务栏显示电量时将隐藏托盘图标",
+                    "✔ Tray icons will hide when the taskbar shows battery levels")
+            } else {
+                crate::ui::feedback::text("✔ 已恢复常驻托盘图标", "✔ Tray icons will stay visible")
+            });
         }
         Pref::TaskbarHideNoBattery => {
             let on = !env.cfg().taskbar_hide_no_battery;

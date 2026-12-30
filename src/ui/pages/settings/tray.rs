@@ -95,10 +95,29 @@ pub(super) fn draw(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     }
     c.y = card.bottom();
     c.h2(p, text("系统托盘", "System tray"), false);
-    let rows = 1 + usize::from(is_number) + usize::from(show_single_picker)
+    let rows = 2 + usize::from(is_number) + usize::from(show_single_picker)
         + 2 * usize::from(style.is_dual());
     let card = c.card(p, layout::ROW_H * rows as f32);
     let mut y = card.y;
+    {
+        let area = row_area(card, y);
+        let ctl = row_label(
+            p, area,
+            text("任务栏显示电量时隐藏托盘图标", "Hide tray icons when the taskbar shows battery levels"),
+            Some(if d.cfg.taskbar_widget_enabled {
+                text("没有电量读数或电量条不可用时，自动恢复托盘",
+                     "Tray icons return when readings or the strip are unavailable")
+            } else {
+                text("开启任务栏电量条后生效", "Applies when the taskbar battery strip is on")
+            }),
+            40.0,
+        );
+        let sw = R::new(ctl.x + 4.0, ctl.cy() - 10.0, 40.0, 20.0);
+        p.switch(sw, d.cfg.tray_auto_hide, true);
+        ui.hot(sw, Act::Toggle(Pref::TrayAutoHide));
+        row_rule(p, card, area);
+        y += layout::ROW_H;
+    }
     {
         let mut area = row_area(card, y);
         let origin = (area.x, area.cy() - 16.0);
@@ -116,7 +135,7 @@ pub(super) fn draw(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
         }
         area.x += 46.0;
         area.w -= 46.0;
-        let hint = text("独立于任务栏", "Separate from taskbar");
+        let hint = text("托盘可见时使用", "When visible");
         let ctl = row_label(p, area, crate::tr!("托盘显示样式"), Some(hint), 308.0);
         let styles = TrayIconStyle::ALL;
         segmented(

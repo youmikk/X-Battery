@@ -2032,7 +2032,7 @@ pub fn run(
         msg_window.handle.hwnd().unwrap_or(std::ptr::null_mut()) as win32::Handle
     ));
     let tray_exit = std::rc::Rc::clone(&tray);
-    tray.sync(&[], &cfg);
+    tray.sync(&[], &cfg, false);
     let message_hwnd = msg_window.handle.hwnd().unwrap_or(std::ptr::null_mut()) as win32::Handle;
     let taskbar_widget = Rc::new(crate::taskbar_widget::TaskbarWidget::new(
         message_hwnd,
@@ -3136,7 +3136,6 @@ pub fn run(
                             reading, s.devices.get(&reading.key), &cfg, cfg.taskbar_widget_enabled, now);
                     }
                     drop(s);
-                    tray.sync(&readings, &cfg);
                     canvas.with_ui(|u| u.preview_desktop(&mut cfg.desktop));
                     desktop_updates.sync(&readings, &cfg);
                     taskbar_updates.sync(
@@ -3146,6 +3145,7 @@ pub fn run(
                         cfg.taskbar_widget_position,
                         &cfg.taskbar_widget_monitor,
                     );
+                    tray.sync(&readings, &cfg, taskbar_updates.battery_visible());
                     if notify_low && crate::notifications::supported() {
                         for (key, name, level, threshold) in low_alerts {
                             if let Err(error) = crate::notifications::show_low_battery(
@@ -3267,17 +3267,12 @@ pub fn run(
                 // A hidden window must remain reachable when the last battery
                 // expires, Explorer restarts or the taskbar strip is unavailable.
                 tray_retry_ticks.set(tray_retry_ticks.get().saturating_add(1));
-                if tray_retry_ticks.get() >= 5 {
+                let repair = if tray_retry_ticks.get() >= 5 {
                     tray_retry_ticks.set(0);
-                    if tray_tb.needs_repair() {
-                        let (readings, cfg) = {
-                            let s = lock_shared(&shared_tray);
-                            (s.readings.clone(), s.cfg.clone())
-                        };
-                        tray_tb.sync(&readings, &cfg);
-                    }
-                }
-                if !tray_tb.available() && !taskbar_strip.host_available()
+                    tray_tb.needs_repair()
+                } else { false };
+                if tray_tb.reconcile(&shared_tray, taskbar_strip.battery_visible(), repair)
+                    && !tray_tb.available() && taskbar_strip.screen_rect_for(std::ptr::null_mut()).is_none()
                     && win32::IsWindowVisible(hwnd) == 0 {
                     win32::ShowWindow(hwnd, 7); // SW_SHOWMINNOACTIVE
                 }
@@ -3286,6 +3281,7 @@ pub fn run(
             if msg == TASKBAR_CALLBACK_MSG {
                 if wp == crate::taskbar_widget::CLICK_REPAINT {
                     taskbar_strip.tick();
+                    tray_tb.reconcile(&shared_tray, taskbar_strip.battery_visible(), false);
                     return Some(0);
                 }
                 // The taskbar strip starts a separate gesture from the tray icon.
@@ -3326,6 +3322,10 @@ pub fn run(
             }
             if msg == 0x0113 && wp == CLICK_TIMER {
                 win32::KillTimer(message_hwnd, CLICK_TIMER);
+                if !tray_tb.enabled.get() {
+                    clicks.set(TrayClicks::default());
+                    return Some(0);
+                }
                 let mut click = clicks.get();
                 let was_open = click.finish_single();
                 clicks.set(click);

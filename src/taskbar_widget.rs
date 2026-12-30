@@ -352,6 +352,10 @@ pub struct StripContent {
 }
 
 impl StripContent {
+    fn shows_battery(&self, visible: usize) -> bool {
+        self.items.iter().take(visible).any(|item| item.level.is_some())
+    }
+
     fn is_displayable(&self) -> bool {
         !self.items.is_empty() || self.empty_label.as_deref().is_some_and(|label| !label.is_empty())
     }
@@ -571,7 +575,6 @@ impl StripInstance {
             self.hide_now();
             return;
         }
-        self.hide_ticks = 0;
         let Some(content) = content.filter(|c| c.is_displayable()) else {
             self.hide_now();
             return;
@@ -605,6 +608,7 @@ impl StripInstance {
             self.request_hide(was_visible);
             return;
         };
+        self.hide_ticks = 0;
         let height = bar.bottom - bar.top;
         let hovered = HOVERED.load(Ordering::Acquire) == hwnd as usize;
         let render_key = (visible, height, hovered);
@@ -697,6 +701,7 @@ pub struct TaskbarWidget {
     // Read-only queries during a synchronous window callback use the last
     // completed state instead of borrowing the instances being updated.
     visible_rects: RefCell<Vec<(Handle, Rect)>>,
+    battery_visible: Cell<bool>,
     available: Cell<bool>,
     enabled: Cell<bool>,
     light: Cell<bool>,
@@ -881,6 +886,7 @@ impl TaskbarWidget {
             instances: RefCell::new(Vec::new()),
             updates: WindowUpdates::default(),
             visible_rects: RefCell::new(Vec::new()),
+            battery_visible: Cell::new(false),
             available: Cell::new(false),
             enabled: Cell::new(false),
             light: Cell::new(false),
@@ -929,17 +935,30 @@ impl TaskbarWidget {
                 self.paint_and_position();
             }
             let instances = self.instances.borrow();
-            let rects = instances.iter().filter_map(|inst|
-                inst.screen_rect().map(|rect| (inst.hwnd, rect))).collect();
+            let mut battery_visible = false;
+            let rects = instances.iter().filter_map(|inst| {
+                let rect = inst.screen_rect()?;
+                // A host window alone is insufficient. The strip may be hidden,
+                // out of space, or only showing dashes before the first reading.
+                if let (Some((count, _, _)), Some((content, ..))) = (inst.rendered, &inst.layout) {
+                    battery_visible |= inst.hide_ticks == 0 && content.shows_battery(count);
+                }
+                Some((inst.hwnd, rect))
+            }).collect();
             let available = instances.iter().any(StripInstance::host_available);
             drop(instances);
             *self.visible_rects.borrow_mut() = rects;
+            self.battery_visible.set(battery_visible);
             self.available.set(available);
         });
     }
 
     pub fn invalidate(&self) {
         REPAINT_REQUESTED.store(1, Ordering::Release);
+    }
+
+    pub fn battery_visible(&self) -> bool {
+        self.enabled.get() && self.battery_visible.get()
     }
 
     /// 返回指定被点击电量条窗口的屏幕矩形；未指定句柄时回退首个可见实例。
@@ -2339,6 +2358,21 @@ mod tests {
         assert_eq!(unsafe { GetParent(strip.0) }, taskbar.0);
         assert_ne!(unsafe { GetClientRect(strip.0, &mut actual) }, 0);
         assert_eq!(actual, Rect::new(0, 0, 160, 48));
+    }
+
+    #[test]
+    fn tray_needs_a_battery_reading_in_the_visible_part_of_the_strip() {
+        let dash = StripItem {
+            level: None, charging: true, kind: crate::tray_prefs::TrayKind::Mouse, low_threshold: 20,
+        };
+        let mut zero = dash.clone();
+        zero.level = Some(crate::device::BatteryPercent { value: 0, approximate: false });
+        let strip = StripContent { items: vec![dash, zero], empty_label: None };
+        assert!(!strip.shows_battery(0));
+        assert!(!strip.shows_battery(1));
+        assert!(strip.shows_battery(2));
+        let empty = StripContent { items: vec![], empty_label: Some("No devices".into()) };
+        assert!(!empty.shows_battery(1));
     }
 
     #[test]

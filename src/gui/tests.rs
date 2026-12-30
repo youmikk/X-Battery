@@ -156,7 +156,7 @@ use super::actions::apply_edit;
             Act::PickDrop(Drop::TrayKind, 2), Act::PickDrop(Drop::Refresh, 0),
             Act::PickDrop(Drop::CacheTtl, 0), Act::PickDrop(Drop::CloseMode, 2),
             Act::SetTrayIconStyle(crate::settings::TrayIconStyle::BatteryNumber), Act::Toggle(Pref::TaskbarWidget),
-            Act::SetTrayMultiIcons(true),
+            Act::SetTrayMultiIcons(true), Act::Toggle(Pref::TrayAutoHide),
             Act::SetTrayIconStyle(crate::settings::TrayIconStyle::StackedBatteries),
             Act::SetTrayIconStyle(crate::settings::TrayIconStyle::ConcentricRings),
             Act::PickDrop(Drop::TraySecondary, 1),
@@ -376,6 +376,43 @@ use super::actions::apply_edit;
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn tray_auto_hide_restores_bound_icons_without_waiting_for_device_refresh() {
+        use crate::settings::TrayIconStyle;
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let fixture = Fixture::new();
+        let env = fixture.env(&|_| Ok(()));
+        {
+            let mut s = lock_shared(&fixture.shared);
+            s.cfg.tray_icon_style = TrayIconStyle::BatteryNumber;
+            s.cfg.tray_multi_icons = true;
+            s.readings = crate::mock::parse("mouse|Mouse|76|0\nkeyboard|Keyboard|100|0");
+        }
+        handle_act(Act::Toggle(Pref::TrayAutoHide), &env);
+        let saved = env.cfg().to_text();
+        assert!(env.cfg().tray_auto_hide && env.cfg().tray_multi_icons);
+        assert!(fixture.tray.enabled.get());
+        fixture.tray.reconcile(&fixture.shared, true, false);
+        assert!(!fixture.tray.enabled.get());
+        assert!(fixture.tray.entries.borrow().is_empty());
+        assert!(!fixture.tray.needs_repair());
+        fixture.tray.re_add();
+        assert!(!fixture.tray.available());
+        {
+            let _busy = lock_shared(&fixture.shared);
+            assert!(!fixture.tray.reconcile(&fixture.shared, false, false));
+            assert!(!fixture.tray.enabled.get());
+        }
+        assert!(fixture.tray.reconcile(&fixture.shared, false, false));
+        assert!(fixture.tray.enabled.get());
+        assert_eq!(env.cfg().to_text(), saved);
+        fixture.tray.reconcile(&fixture.shared, true, false);
+        handle_act(Act::Toggle(Pref::TaskbarWidget), &env);
+        assert!(fixture.tray.enabled.get());
+        assert!(env.cfg().tray_auto_hide);
+        assert!(env.cfg().should_show_tray(true));
     }
 
     #[test]

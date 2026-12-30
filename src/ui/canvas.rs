@@ -2026,7 +2026,7 @@ mod animation_tests {
     }
 
     #[test]
-    fn tray_device_controls_follow_style_and_tray_cannot_be_disabled() {
+    fn tray_device_controls_follow_style_and_offer_auto_hide() {
         use crate::ui::widget::{Act, Drop, Page, Pref, SettingsSection};
         let fixture = TestCanvas::new();
         let readings = vec![crate::device::DeviceReading {
@@ -2107,6 +2107,7 @@ mod animation_tests {
                 ui.hots.iter().any(|h| h.act == Act::SetTrayIconStyle(crate::settings::TrayIconStyle::AppIcon))
                     && ui.hots.iter().any(|h| h.act == Act::SetTrayIconStyle(crate::settings::TrayIconStyle::BatteryNumber))
                     && ui.hots.iter().any(|h| h.act == Act::Toggle(Pref::TaskbarWidget))
+                    && ui.hots.iter().any(|h| h.act == Act::Toggle(Pref::TrayAutoHide))
                     && ui.hots.iter().any(|h| h.act == Act::OpenDrop(crate::ui::widget::Drop::TaskbarMonitor))
             });
             assert_eq!(has_tray_drop, enabled);

@@ -186,7 +186,9 @@ impl TrayCtl {
     pub(super) fn set_visibility(&self, enabled: bool) {
         self.enabled.set(enabled);
         if !enabled {
-            for entry in self.entries.borrow_mut().drain(..) {
+            self.retry_pending.set(false);
+            let entries = self.entries.take();
+            for entry in entries {
                 win32::tray_remove(self.hwnd, entry.id);
                 unsafe {
                     win32::DestroyIcon(entry.icon);
@@ -195,7 +197,36 @@ impl TrayCtl {
         }
     }
 
-    pub(super) fn sync(&self, readings: &[crate::device::DeviceReading], cfg: &Settings) -> bool {
+    // Full-screen apps and changes to the taskbar can hide the strip between
+    // device refreshes. Never block a reentrant shell callback on the UI lock.
+    // False means defer even the minimized-window fallback until the next tick.
+    pub(super) fn reconcile(&self, shared: &Mutex<Shared>, taskbar_shows_battery: bool, repair: bool) -> bool {
+        if self.entries.try_borrow_mut().is_err() { return false; }
+        let (readings, cfg) = {
+            let s = match shared.try_lock() {
+                Ok(s) => s,
+                Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => return false,
+            };
+            if !repair && self.enabled.get() == s.cfg.should_show_tray(taskbar_shows_battery) { return true; }
+            (s.readings.clone(), s.cfg.clone())
+        };
+        self.sync(&readings, &cfg, taskbar_shows_battery);
+        true
+    }
+
+    pub(super) fn sync(&self, readings: &[crate::device::DeviceReading], cfg: &Settings,
+        taskbar_shows_battery: bool) -> bool {
+        if self.entries.try_borrow_mut().is_err() {
+            self.retry_pending.set(true);
+            return false;
+        }
+        if !cfg.should_show_tray(taskbar_shows_battery) {
+            if self.enabled.get() { self.set_visibility(false); }
+            return true;
+        }
+        // A nested callback can set this again during sync_with.
+        self.retry_pending.set(false);
         let complete = self.sync_with(
             readings,
             cfg,
@@ -209,7 +240,7 @@ impl TrayCtl {
             },
             |id| win32::tray_remove(self.hwnd, id),
         );
-        self.retry_pending.set(!complete);
+        if !complete { self.retry_pending.set(true); }
         complete
     }
 
@@ -265,9 +296,8 @@ impl TrayCtl {
             let reading = readings.iter().find(|r| r.key == key);
             let pref = cfg.tray_for(&key);
             let content = crate::tray_prefs::TrayContent::Number;
-            let dual = cfg
-                .tray_icon_style
-                .is_dual()
+            let fallback = cfg.tray_auto_hide && cfg.taskbar_widget_enabled && readings.is_empty();
+            let dual = (cfg.tray_icon_style.is_dual() && !fallback)
                 .then(|| crate::tray_icon::DualIcon::from_readings(cfg, readings));
             let tip = if let Some(icon) = &dual {
                 icon.tooltip(cfg, readings)
@@ -510,7 +540,7 @@ impl TrayCtl {
     }
 
     pub(super) fn needs_repair(&self) -> bool {
-        self.check_registration(
+        self.enabled.get() && self.check_registration(
             |id| win32::tray_rect(self.hwnd, id).is_some(),
             |entry| win32::tray_update(self.hwnd, entry.id, Some(entry.icon), Some(&entry.tip)),
         )
@@ -534,21 +564,29 @@ impl TrayCtl {
     }
 
     pub(super) fn available(&self) -> bool {
-        self.enabled.get() && self.entries.borrow().iter().any(|entry| entry.present)
+        self.enabled.get() && self.entries.try_borrow().is_ok_and(|entries| {
+            entries.iter().any(|entry| entry.present)
+        })
     }
 
     pub(super) fn callback_id(&self, wp: usize, lp: isize) -> Option<win32::TrayId> {
         let v4 = (lp as u32) >> 16;
         let uid = if v4 != 0 { v4 } else { wp as u32 };
         self.entries
-            .borrow()
+            .try_borrow().ok()?
             .iter()
             .find(|e| e.present && e.id.uid == uid)
             .map(|e| e.id)
     }
 
     pub(super) fn re_add(&self) {
-        for entry in self.entries.borrow_mut().iter_mut() {
+        // Shell_NotifyIconW may pump another shell callback before it returns.
+        // Never access a half-updated icon list. The registration timer retries.
+        let Ok(mut entries) = self.entries.try_borrow_mut() else {
+            self.retry_pending.set(true);
+            return;
+        };
+        for entry in entries.iter_mut() {
             entry.present = false;
             if let Some(id) = win32::tray_add(
                 self.hwnd,
@@ -574,6 +612,20 @@ impl std::ops::Drop for TrayCtl {
 mod tests {
     use super::*;
     use crate::device::{Battery, DeviceReading, ReadingQuality};
+
+    #[test]
+    fn nested_shell_callbacks_do_not_borrow_the_icon_list_during_an_update() {
+        let tray = TrayCtl::new(std::ptr::null_mut());
+        tray.set_visibility(true);
+        let _update = tray.entries.borrow_mut();
+        assert!(tray.callback_id(0, 0).is_none());
+        assert!(!tray.needs_repair());
+        tray.re_add();
+        assert!(!tray.available());
+        assert!(!tray.sync(&[], &Settings::default(), false));
+        drop(_update);
+        assert!(tray.needs_repair());
+    }
 
     #[test]
     fn failed_registration_retries_and_failed_update_does_not_claim_an_entry_exists() {
