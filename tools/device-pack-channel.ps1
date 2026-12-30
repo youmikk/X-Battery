@@ -8,6 +8,13 @@ function Get-NextDevicePackRevision {
     return [uint32]($Previous + 1)
 }
 
+# ORAS 1.3 also emits a reference-qualified "not found" without an HTTP code.
+# Only the requested tag may be absent. Fail closed on permission/network errors.
+function Test-DevicePackTagMissing([string]$Reference, [string]$Message) {
+    $suffix = [regex]::Escape($Reference) + ': not found\s*$'
+    return ($Message -match 'manifest[_ ]unknown|\b404\b' -or $Message -cmatch $suffix)
+}
+
 # Promotion logic shared by the protected publisher and an in-memory test registry.
 # ReadRelease must return a verified bundle or $null for a missing tag.
 function Publish-VerifiedDeviceChannel {

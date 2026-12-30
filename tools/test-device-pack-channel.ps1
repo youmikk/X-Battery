@@ -41,6 +41,16 @@ function Assert-Rejected([scriptblock]$Action, [string]$Message) {
     }
     throw "Unexpected success: $Message"
 }
+$ref = 'ghcr.io/youmikk/x-battery-device-pack:stable-v2'
+$missing = 'Error response from registry: failed to fetch the content of "{0}": {0}: not found' -f $ref
+if (!(Test-DevicePackTagMissing $ref $missing) -or
+    !(Test-DevicePackTagMissing $ref 'MANIFEST_UNKNOWN') -or
+    !(Test-DevicePackTagMissing $ref 'HTTP 404') -or
+    (Test-DevicePackTagMissing $ref 'host not found') -or
+    (Test-DevicePackTagMissing $ref 'HTTP 403: denied') -or
+    (Test-DevicePackTagMissing $ref ($missing.Replace('stable-v2','r1')))) {
+    throw 'Incorrect classification of ORAS manifest fetch error'
+}
 Assert-Rejected { Invoke-MockChannel 1 } '*frozen*'
 if ((Get-NextDevicePackRevision 1 '2026-12-29T16:00:00Z') -ne 2026123001 -or
     (Get-NextDevicePackRevision 2026123001 '2026-12-30T15:59:59Z') -ne 2026123002 -or

@@ -12,7 +12,7 @@ $auth = Join-Path $env:RUNNER_TEMP ('oras-' + [guid]::NewGuid().ToString('N') + 
 function Read-Release([string]$Tag) {
     $lines = & oras manifest fetch --registry-config $auth "${registry}:$Tag" 2>&1
     if ($LASTEXITCODE) {
-        if (($lines -join ' ') -match '(?i)manifest[_ ]unknown|\b404\b') { return $null }
+        if (Test-DevicePackTagMissing "${registry}:$Tag" ($lines -join ' ')) { return $null }
         throw "Cannot inspect tag $Tag. $lines"
     }
     $manifest = ($lines -join '') | ConvertFrom-Json

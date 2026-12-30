@@ -5,6 +5,6 @@ $path = Join-Path (Split-Path $PSScriptRoot -Parent) 'protocols/channel-v1.json'
 $current = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
 if (!$current.revision) { throw 'Missing current revision' }
 $next = Get-NextDevicePackRevision -Previous $current.revision
-$json = @{revision=$next} | ConvertTo-Json -Compress
+$json = '{"revision": ' + $next + '}'
 [IO.File]::WriteAllText($path, "$json`n", [Text.UTF8Encoding]::new($false))
 Write-Host "Prepared device pack r$next"
