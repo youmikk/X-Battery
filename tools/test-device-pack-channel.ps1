@@ -1,7 +1,7 @@
 # Offline only. These callbacks never access credentials, ORAS, Git or a network.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'device-pack-channel.ps1')
-function New-MockBundle([int]$Revision, [string]$Signature = 'original') {
+function New-MockBundle([uint32]$Revision, [string]$Signature = 'original') {
     $data = @{revision=$Revision} | ConvertTo-Json -Compress
     return @{ manifest=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($data))
               data="models-$Revision"; signature=$Signature }
@@ -12,7 +12,7 @@ function Read-MockRelease([string]$Tag) {
     if ($Tag -eq 'stable-v1') { throw 'The old channel is not an input' }
     return $tags[$Tag]
 }
-function Invoke-MockChannel([int]$Number, [switch]$Invalid, [switch]$BadReadback) {
+function Invoke-MockChannel([uint32]$Number, [switch]$Invalid, [switch]$BadReadback) {
     $log.Clear()
     $inputPack = New-MockBundle $Number 'new'
     Publish-VerifiedDeviceChannel -Bundle $inputPack -ReadRelease ${function:Read-MockRelease} -CheckPrevious {
@@ -42,23 +42,33 @@ function Assert-Rejected([scriptblock]$Action, [string]$Message) {
     throw "Unexpected success: $Message"
 }
 Assert-Rejected { Invoke-MockChannel 1 } '*frozen*'
-Assert-Rejected { Invoke-MockChannel 3 } '*Only r2*'
+if ((Get-NextDevicePackRevision 1 '2026-12-29T16:00:00Z') -ne 2026123001 -or
+    (Get-NextDevicePackRevision 2026123001 '2026-12-30T15:59:59Z') -ne 2026123002 -or
+    (Get-NextDevicePackRevision 2026123199 '2026-12-31T16:00:00Z') -ne 2027010101) {
+    throw 'Unexpected date or batch number'
+}
+Assert-Rejected { Get-NextDevicePackRevision 2026123099 '2026-12-30T00:00:00Z' } '*daily batches*'
+Assert-Rejected { Get-NextDevicePackRevision 2026123101 '2026-12-30T00:00:00Z' } '*Clock*'
+foreach ($invalid in 2,2026022901,2026123000) {
+    Assert-Rejected { Invoke-MockChannel $invalid } '*dated revision*'
+}
+Assert-Rejected { Invoke-MockChannel 2026123002 } '*Only the first*'
 $tags['r1'] = New-MockBundle 2
-Assert-Rejected { Invoke-MockChannel 2 } '*Unexpected baseline*'
+Assert-Rejected { Invoke-MockChannel 2026123001 } '*Unexpected baseline*'
 $tags['r1'] = New-MockBundle 1
-Assert-Rejected { Invoke-MockChannel 2 -Invalid } 'Not cumulative'
+Assert-Rejected { Invoke-MockChannel 2026123001 -Invalid } 'Not cumulative'
 Assert-ChannelSteps 'verify r1'
-Invoke-MockChannel 2
-Assert-ChannelSteps 'verify r1,push r2,tag r2 stable-v2'
-Invoke-MockChannel 2
+Invoke-MockChannel 2026123001
+Assert-ChannelSteps 'verify r1,push r2026123001,tag r2026123001 stable-v2'
+Invoke-MockChannel 2026123001
 Assert-ChannelSteps ''
-$tags['r3'] = New-MockBundle 4
-Assert-Rejected { Invoke-MockChannel 3 } '*mismatched*'
+$tags['r2026123002'] = New-MockBundle 2026123101
+Assert-Rejected { Invoke-MockChannel 2026123002 } '*mismatched*'
 Assert-ChannelSteps 'verify stable-v2'
-$tags['r3'] = New-MockBundle 3
-Invoke-MockChannel 3
-Assert-ChannelSteps 'verify stable-v2,tag r3 stable-v2'
+$tags['r2026123002'] = New-MockBundle 2026123002
+Invoke-MockChannel 2026123002
+Assert-ChannelSteps 'verify stable-v2,tag r2026123002 stable-v2'
 if ($tags['stable-v2'].signature -cne 'original') { throw 'Original signed revision replaced' }
-Assert-Rejected { Invoke-MockChannel 4 -BadReadback } 'Channel readback failed'
-Assert-ChannelSteps 'verify stable-v2,push r4,tag r4 stable-v2'
+Assert-Rejected { Invoke-MockChannel 2026123101 -BadReadback } 'Channel readback failed'
+Assert-ChannelSteps 'verify stable-v2,push r2026123101,tag r2026123101 stable-v2'
 Write-Host 'Device channel offline tests passed'

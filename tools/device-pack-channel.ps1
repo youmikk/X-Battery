@@ -1,3 +1,13 @@
+# Use the same calendar day on developer machines and on UTC Actions runners.
+function Get-NextDevicePackRevision {
+    param([uint32]$Previous, [datetimeoffset]$Now = [datetimeoffset]::UtcNow)
+    $day = $Now.ToOffset([timespan]::FromHours(8)).ToString('yyyyMMdd', [cultureinfo]::InvariantCulture)
+    $first = [uint32]($day + '01')
+    if ($Previous -lt $first) { return $first }
+    if ($Previous -ge $first + 98) { throw 'Clock moved backwards or all daily batches are used' }
+    return [uint32]($Previous + 1)
+}
+
 # Promotion logic shared by the protected publisher and an in-memory test registry.
 # ReadRelease must return a verified bundle or $null for a missing tag.
 function Publish-VerifiedDeviceChannel {
@@ -12,6 +22,13 @@ function Publish-VerifiedDeviceChannel {
     $metadata = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Bundle.manifest)) | ConvertFrom-Json
     $revision = [uint32]$metadata.revision
     if ($revision -le 1) { throw 'The signed r1 baseline is frozen' }
+    $stamp = $revision.ToString([cultureinfo]::InvariantCulture)
+    $date = [datetime]::MinValue
+    if ($stamp.Length -ne 10 -or $stamp.EndsWith('00') -or
+        ![datetime]::TryParseExact($stamp.Substring(0,8), 'yyyyMMdd', [cultureinfo]::InvariantCulture,
+                                   [Globalization.DateTimeStyles]::None, [ref]$date)) {
+        throw 'Expected a dated revision in yyyyMMddNN format (01-99)'
+    }
     $tag = "r$revision"
     $stable = & $ReadRelease $channel
     if ($stable -and $stable.manifest -ceq $Bundle.manifest -and $stable.data -ceq $Bundle.data) {
@@ -20,7 +37,7 @@ function Publish-VerifiedDeviceChannel {
     }
     if (!$stable) {
         # The old channel remains untouched even after all v2 clients upgrade.
-        if ($revision -ne 2) { throw 'Missing v2 channel. Only r2 may bootstrap it.' }
+        if ($revision -ne 2026123001) { throw 'Missing v2 channel. Only the first dated pack may bootstrap it.' }
         $baseline = & $ReadRelease 'r1'
         if (!$baseline) { throw 'Missing signed baseline' }
         $initial = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($baseline.manifest)) | ConvertFrom-Json

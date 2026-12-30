@@ -31,7 +31,7 @@
 
 1. 在仓库根目录运行 `cargo test --locked --test catalog`。构建时自动扫描四个目录，生成内置表、来源索引和单份累计更新数据。中间文件位于 Cargo 的 `OUT_DIR`，无需提交。不要修改生成文件。
 2. 运行 `cargo test --locked --bin x-battery device_pack::` 和 `cargo test --locked --bin x-battery readonly_table::templates::` 检查运行时接口条件及兼容表。调整内置记录后，用重新编译的主程序运行 `template-table` 和 `query-table` 更新对应文档。
-3. 贡献者只提交相关品牌文件与验证证据。维护者发布时才将 [channel-v1.json](channel-v1.json) 改为只含递增修订号的对象，例如 `{"revision":2}`。已有的 r1 空基线保留原始字节。每次发布保留此前全部追加记录。发布前核对[旧客户端版本范围](../docs/phase3.md#多厂商数据兼容)。
+3. 贡献者只提交相关品牌文件与验证证据。维护者发布前运行 `./tools/new-device-pack-revision.ps1` 更新 [channel-v1.json](channel-v1.json)。版本号按北京时间取日期与两位批次号，例如 `r2026123001` 是 2026 年 12 月 30 日的第 1 批。当天再次执行会递增批次，次日从 01 开始。时钟回拨或当天已达 99 批时停止。脚本只修改版本文件，保留已发布的 r1 空基线。每次发布保留此前全部追加记录。发布前核对[旧客户端版本范围](../docs/phase3.md#多厂商数据兼容)。
 4. 工作流从本次提交重新构建主程序。命令 `pack-merge 新文件.json` 导出**编译时**合并的未签名数据，拒绝覆盖文件。它不读取用户电脑上的品牌目录。随后 `pack-validate` 离线检查，工作流签名一次并复验，再比对上个版本，最终更新 GitHub Packages 的 `stable-v2`。旧版继续使用 `stable-v1`。只调整品牌文件不会触发发布。
 
 普通用户继续使用单个 EXE。已安装的签名包只追加匹配规则，不能修改内置命令、DPI 或回报率。正式签名私钥不进入仓库。

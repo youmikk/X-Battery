@@ -27,15 +27,15 @@
 
 - 新版绿色版和商城版都从 [GitHub Packages](https://github.com/youmikk/X-Battery/pkgs/container/x-battery-device-pack) 读取 `stable-v2`。只有该标签的清单返回 404 时才尝试已签名的空基线 `r1`。公开包使用 GHCR 匿名只读令牌，无需 GitHub 账号或 Docker。程序验证 OCI 类型、长度与摘要，再对设备包验签。令牌只发往 GHCR，不随下载重定向发送。请求不包含设备清单。
 - 签名包上限 1.5 MiB。外层 JSON 的 `manifest`、`signature`、`data` 都是 Base64。Windows CNG 使用[内置公钥](../protocols/device-pack-public.txt)验证清单原始字节的 ECDSA P-256 / SHA-256 签名（P1363 格式）。清单绑定包 ID、格式版本、修订号、最低和最高应用版本、数据长度及 SHA-256。数据区上限为 1 MiB，两个数组合计最多 4,096 条记录。任一上限超出即拒绝。GHCR 的令牌与 OCI 清单各保留 16 KiB 上限，单设备试配文件也仍限 16 KiB。
-- `r1` 是内置基线。签名的[空基线](https://github.com/youmikk/X-Battery/blob/daea2747d34b116adf78a8d7021dc800723a079a/protocols/channel-v1.json)仅表示目前没有新增设备。自 `r2` 起，包中必须包含所有历史新增条目。多次检查相同文件不会重复安装；同版本不同文件、旧版本、重复 VID/PID、内置或专用后端冲突、未知字段和越界报告长度会被拒绝。
+- `r1` 是内置基线。签名的[空基线](https://github.com/youmikk/X-Battery/blob/daea2747d34b116adf78a8d7021dc800723a079a/protocols/channel-v1.json)不包含新增设备。此后的版本按北京时间使用 `rYYYYMMDDNN`，最后两位为当日批次（01 至 99）。每一包必须包含所有历史新增条目。多次检查相同文件不会重复安装；同版本不同文件、旧版本、重复 VID/PID、内置或专用后端冲突、未知字段和越界报告长度会被拒绝。
 - 设备包分别写入当前用户缓存的 `device-packs-v2/portable` 与 `device-packs-v2/msix`。两个版本独立安装，旧缓存保留。文件以内容摘要命名。独占安装锁防止并发写入。暂存包落盘后重新验签，再原子切换 `active.json`，保留前一份有效包。每次扫描使用一份不可变快照；更新只能追加规则，先前的读取结果仍然适用。安装完成会请求重新扫描。
 - 离线启动时再验签，当前包损坏或不兼容时优先退回前一份有效包，其次退回内置库。索引记录最高已安装修订号，回退不会降低它。重新下载同一份有效文件可修复当前包。索引本身不可读时只用内置库并阻止安装，需先恢复索引。删除整个缓存也会删除本机版本记录。
 
 ### 维护者操作
 
 1. 先核对官方读数、充电、休眠、唤醒和断连重连。被动协议可用[内置适配工具](../CONTRIBUTING.md#免编译试配)回放和监听。固定查询须核实接口和命令证据，通过代码审查和实机验证。按上方格式组织数据，在上一版基础上追加条目并递增 `revision`。用 `pack-validate 文件名` 离线检查未签名数据。请勿发布示例或测试记录。
-2. 在各品牌的 `updates.devices` 和 `updates.queries` 保留全部累计新增型号。取得发布授权后，维护者递增[渠道修订号](../protocols/channel-v1.json)并提交至官方仓库 `v2`。[发布工作流](../.github/workflows/device-pack.yml)仅在渠道文件变更时触发，修改脚本本身不触发发布。普通 PR、贡献者 Fork 及其他分支没有发布入口。
-3. 工作流先测试并构建主程序。`pack-merge` 从本次构建导出所有品牌的累计新增记录，`pack-validate` 核对规则，随后通过专用环境 `device-pack` 中的 `DEVICE_PACK_PKCS8` 签名，随后用客户端代码执行 `pack-verify`。用该次任务的 `GITHUB_TOKEN` 发布 `r<修订号>`，回读并验证后再更新 `stable-v2`。首次发布 `r2` 需对照已签名的 `r1`。发布流程不会修改旧版的 `stable-v1`。重复任务复用已发布签名。拒绝用同一修订号替换内容，也拒绝删除、修改已登记条目或退回旧版本。现有工作流的签名适用范围为 `[1.6.0, 3.0.0)`。
+2. 在各品牌的 `updates.devices` 和 `updates.queries` 保留全部累计新增型号。取得发布授权后，维护者运行 `./tools/new-device-pack-revision.ps1` 递增[渠道修订号](../protocols/channel-v1.json)并提交至官方仓库 `v2`。[发布工作流](../.github/workflows/device-pack.yml)仅在渠道文件变更时触发，修改脚本本身不触发发布。普通 PR、贡献者 Fork 及其他分支没有发布入口。
+3. 工作流先测试并构建主程序。`pack-merge` 从本次构建导出所有品牌的累计新增记录，`pack-validate` 核对规则，随后通过专用环境 `device-pack` 中的 `DEVICE_PACK_PKCS8` 签名，随后用客户端代码执行 `pack-verify`。用该次任务的 `GITHUB_TOKEN` 发布 `r<修订号>`，回读并验证后再更新 `stable-v2`。首次发布 `r2026123001` 需对照已签名的 `r1`。发布流程不会修改旧版的 `stable-v1`。重复任务复用已发布签名。拒绝用同一修订号替换内容，也拒绝删除、修改已登记条目或退回旧版本。现有工作流的签名适用范围为 `[1.6.0, 3.0.0)`。
 4. 首次发布后需在 GitHub Packages 设置中公开包。使用下面的命令从用户网络验证匿名下载。它只检查渠道，不安装、不查询设备。离线验证文件可用第二条命令。
 
 ```powershell
@@ -47,7 +47,7 @@
 
 ### 验收范围
 
-首个被动更新候选是雷柏二合一接收器 `24AE:1235` 的鼠标。依据 [BatteryHub #1048](https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1048) 和[持有者对照 A HUB 的确认](https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1048#issuecomment-7379561253)，VT1 Pro Max 在此接收器上约每 3 秒广播一次。仅匹配 `FF00:0002`、Input 7 字节，使用通用鼠标名称，不推定其他配对型号。实测帧 `BB B0 71 60 09 01 09` 离线解码为 9%。不推断充电，不读写 DPI，不认领键盘。这个接收器与独立的 VT1 PRO `24AE:1230` 不同。候选仍需 X-Battery 实机验证。测试包只使用一次性签名密钥，正式版会拒绝其签名。
+首个日期版设备包仅收录雷柏二合一接收器 `24AE:1235` 的鼠标。依据 [BatteryHub #1048](https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1048) 和[持有者对照 A HUB 的确认](https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1048#issuecomment-7379561253)，VT1 Pro Max 在此接收器上约每 3 秒广播一次。仅匹配 `FF00:0002`、Input 7 字节，使用通用鼠标名称，不推定其他配对型号。实测帧 `BB B0 71 60 09 01 09` 离线解码为 9%。不推断充电，不读写 DPI，不认领键盘。这个接收器与独立的 VT1 PRO `24AE:1230` 不同。仍需 X-Battery 实机验证。测试包只使用一次性签名密钥，正式版会拒绝其签名。
 
 离线测试用独立的临时签名身份验证篡改、冲突、版本区间、重复安装、并发锁、替换中断、回退和恢复。测试私钥不保留。[首发工作流](https://github.com/youmikk/X-Battery/actions/runs/52327291796)已发布 r1，新版已验证公网返回 `stable-v2` 缺失时可匿名下载和验签 `r1`。缓存隔离、安装刷新和离线回退已用模拟分发及签名样本验证。两种实际安装形态的在线安装和硬件刷新需用首个正式新增型号包验收。
 
