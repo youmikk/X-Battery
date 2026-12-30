@@ -238,6 +238,10 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
             env.canvas.with_ui_mut(|ui| ui.adaptation_expanded = !ui.adaptation_expanded);
             env.canvas.repaint_now();
         }
+        Act::ToggleLocalRules => {
+            env.canvas.with_ui_mut(|ui| ui.local_rules_expanded = !ui.local_rules_expanded);
+            env.canvas.repaint_now();
+        }
         Act::CopyAdaptationPrompt => {
             use crate::ui::feedback::{copy_adaptation_prompt, text};
             env.say(if copy_adaptation_prompt(env.window.handle) {
@@ -247,6 +251,37 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
             });
         }
         Act::TryTemplate => try_template(env),
+        Act::CopyTrialDiagnostic => {
+            use crate::ui::feedback::{copy_report, text};
+            // Clipboard ownership changes may synchronously dispatch window messages.
+            let report = env.canvas.with_ui(|ui| ui.trial_diagnostic.clone());
+            let copied = report.as_deref().is_some_and(|s| copy_report(env.window.handle, s));
+            env.say(if copied {
+                text("试配诊断已复制", "Trial diagnostics copied")
+            } else {
+                text("无法复制到剪贴板", "Could not copy to clipboard")
+            });
+        }
+        Act::SaveLocalRule => save_local_rule(env),
+        Act::SetLocalRuleEnabled(key, enabled) => {
+            use crate::backends::readonly_table::templates::set_local_rule_enabled;
+            use crate::ui::feedback::text;
+            finish_local_change(env, set_local_rule_enabled(key, enabled), if enabled {
+                text("本地适配已启用", "Local rule enabled")
+            } else {
+                text("本地适配已停用", "Local rule disabled")
+            });
+        }
+        Act::ExportLocalRule(key) => export_local_rule(env, key),
+        Act::RemoveLocalRule(key) => {
+            use crate::backends::readonly_table::templates::remove_local_rule;
+            use crate::ui::feedback::text;
+            let Some(hwnd) = env.window.handle.hwnd() else { return };
+            let question = text("移除此本地适配？如需保留，请先导出。", "Remove this local rule? Export it first if you want to keep it.");
+            if ask_confirm_owned(hwnd as _, text("移除本地适配", "Remove local rule"), question) {
+                finish_local_change(env, remove_local_rule(key), text("本地适配已移除", "Local rule removed"));
+            }
+        }
         Act::ToggleArea(id, area) => {
             let key = format!("{id:016x}");
             if env.set_cfg(|cfg| cfg.toggle_area(area, &key)).is_ok() {
@@ -1613,9 +1648,13 @@ pub(super) fn toggle_pref(env: &UiEnv, p: Pref) {
 }
 
 fn try_template(env: &UiEnv) {
-    use crate::ui::feedback::text;
     use crate::backends::readonly_table::templates::TrialFile;
+    use crate::ui::feedback::text;
+    use crate::ui::widget::TrialResult;
     if env.canvas.with_ui(|ui| ui.trial.is_some()) { return; }
+    if crate::mock::enabled() {
+        return env.say(text("模拟模式下无法监听设备", "Cannot listen to hardware in mock mode"));
+    }
     let mut fd = nwg::FileDialog::default();
     let title = text("本地试配", "Local trial");
     if let Err(e) = nwg::FileDialog::builder().action(nwg::FileDialogAction::Open)
@@ -1624,9 +1663,20 @@ fn try_template(env: &UiEnv) {
     }
     if !fd.run(Some(env.window)) { return; }
     let Ok(path) = fd.get_selected_item() else { return };
+    if env.canvas.with_ui(|ui| ui.trial.is_some()) { return; }
+    env.canvas.with_ui_mut(|ui| {
+        ui.trial_result = None;
+        ui.trial_diagnostic = None;
+        ui.verified_trial = None;
+    });
+    env.canvas.repaint_now();
     let trial = match TrialFile::load(&PathBuf::from(path)) {
         Ok(t) => t,
-        Err(e) => return env.say(e),
+        Err(e) => {
+            let message = format!("{} · {e}", text("无法读取试配 JSON", "Could not load trial JSON"));
+            env.canvas.with_ui_mut(|ui| ui.trial_result = Some(message.clone()));
+            return env.say(message);
+        }
     };
     let Some(hwnd) = env.window.handle.hwnd() else { return };
     let target = trial.target();
@@ -1635,22 +1685,82 @@ fn try_template(env: &UiEnv) {
     if !ask_confirm_owned(hwnd as _, title, &format!("{target}\n\n{question}")) { return; }
     let (tx, rx) = std::sync::mpsc::channel();
     if let Err(e) = std::thread::Builder::new().name("template-trial".into()).spawn(move || {
-        let result = match trial.listen_once() {
-            Ok((Some(p), state)) => format!("{p}%{}", match state {
-                Some(true) => text(" · 充电中", " · Charging"),
-                Some(false) => text(" · 未充电", " · Not charging"),
-                None => "",
-            }),
-            Ok((None, _)) => text("未获得电量", "No battery value").into(),
-            Err(e) => e,
+        let (result, verified, diagnostic) = match trial.listen_once() {
+            Ok(verified) => {
+                let charging = match verified.charging {
+                    Some(true) => text(" · 充电中", " · Charging"),
+                    Some(false) => text(" · 未充电", " · Not charging"),
+                    None => "",
+                };
+                (format!("{}%{charging}", verified.percent), Some(verified), None)
+            }
+            Err(e) => (e.message, None, Some(e.report)),
         };
-        let _ = tx.send(format!("{} · {result}", target.split_whitespace().next().unwrap_or_default()));
+        let id = target.split_whitespace().next().unwrap_or_default();
+        let _ = tx.send(TrialResult { message: format!("{id} · {result}"), verified, diagnostic });
     }) { return env.say(e.to_string()); }
     env.canvas.with_ui_mut(|ui| {
-        ui.trial_result = None;
         ui.trial = Some(rx);
     });
     env.canvas.repaint_now();
+}
+
+fn finish_local_change(env: &UiEnv, result: Result<(), String>, success: &str) {
+    match result {
+        Ok(()) => {
+            env.signal.request_refresh();
+            env.say(success);
+        }
+        Err(e) => env.say(e),
+    }
+}
+
+fn save_local_rule(env: &UiEnv) {
+    use crate::backends::readonly_table::templates::local_rules;
+    use crate::ui::feedback::text;
+    let verified = env.canvas.with_ui_mut(|ui| ui.verified_trial.take());
+    let Some(verified) = verified else { return };
+    let confirmed = if local_rules().contains(verified.key()) {
+        env.window.handle.hwnd().is_some_and(|hwnd| ask_confirm_owned(
+            hwnd as _, text("保存本地适配", "Save local rule"),
+            text("替换同一 VID/PID 的现有本地适配？", "Replace the existing local rule for this VID/PID?"),
+        ))
+    } else { true };
+    if !confirmed {
+        env.canvas.with_ui_mut(|ui| ui.verified_trial = Some(verified));
+        return;
+    }
+    let result = verified.save();
+    env.canvas.with_ui_mut(|ui| {
+        if result.is_err() {
+            ui.verified_trial = Some(verified);
+        } else {
+            ui.local_rules_expanded = true;
+        }
+    });
+    finish_local_change(env, result, text("本地适配已保存", "Local rule saved"));
+}
+
+fn export_local_rule(env: &UiEnv, key: (u16, u16)) {
+    use crate::backends::readonly_table::templates::local_rules;
+    use crate::ui::feedback::text;
+    let mut fd = nwg::FileDialog::default();
+    if let Err(e) = nwg::FileDialog::builder()
+        .action(nwg::FileDialogAction::Save)
+        .title(text("导出本地适配到新文件", "Export local rule to a new file"))
+        .filters("JSON (*.json)")
+        .build(&mut fd)
+    {
+        return env.say(e.to_string());
+    }
+    if !fd.run(Some(env.window)) { return; }
+    let Ok(path) = fd.get_selected_item() else { return };
+    let mut path = PathBuf::from(path);
+    if path.extension().is_none() { path.set_extension("json"); }
+    match local_rules().export(key, &path) {
+        Ok(()) => env.say(text("本地适配已导出", "Local rule exported")),
+        Err(e) => env.say(e),
+    }
 }
 
 /// 打开文件对话框，然后把备份/还原交给后台线程。

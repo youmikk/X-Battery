@@ -7638,6 +7638,28 @@ fn read_hecate(api: &HidApi, target: &Target, entry: &ProtoEntry, interface: &Hi
     Err(last_error.unwrap_or_else(|| UNAVAILABLE.into()))
 }
 
+#[derive(Clone, Copy)]
+enum RuleSource<'a> {
+    Builtin,
+    Official,
+    Local(&'a templates::Rule),
+}
+
+fn resolve_rule<'a>(
+    i: &HidInterface,
+    official: &'a templates::Rules,
+    local: &'a templates::LocalRules,
+) -> Option<(ProtoEntry<'a>, RuleSource<'a>)> {
+    if let Some(entry) = match_entry(i) {
+        return Some((*entry, RuleSource::Builtin));
+    }
+    if let Some(entry) = official.lookup(i) {
+        return Some((entry, RuleSource::Official));
+    }
+    let rule = local.find(i, official)?;
+    Some((rule.entry(), RuleSource::Local(rule)))
+}
+
 impl DeviceBackend for ReadonlyTable {
     fn discover(&self, api: &HidApi, interfaces: &[HidInterface]) -> Result<Vec<Target>, String> {
         let nano = if interfaces.iter().any(|i| (i.vendor_id, i.product_id) == (0x373b, 0x1155)) {
@@ -7645,10 +7667,11 @@ impl DeviceBackend for ReadonlyTable {
         } else { Vec::new() };
         let mut seen_groups = std::collections::BTreeSet::new();
         let mut out = Vec::new();
-        // A single immutable snapshot for the entire scan. Updates are additive only.
-        let extra = crate::device_pack::rules();
+        // Use the same catalog snapshots for every interface in this scan.
+        let local = templates::local_rules();
+        let official = crate::device_pack::rules();
         for i in interfaces {
-            let Some(entry) = match_entry(i).copied().or_else(|| extra.lookup(i)) else { continue; };
+            let Some((entry, _)) = resolve_rule(i, &official, &local) else { continue; };
             if nano.iter().any(|t| t.hid().is_ok_and(|n| n.path.eq_ignore_ascii_case(&i.path))) {
                 continue;
             }
@@ -7666,19 +7689,19 @@ impl DeviceBackend for ReadonlyTable {
         if t.backend != BackendId::ReadonlyTable || t.address != 0 {
             return Err(UNAVAILABLE.into());
         }
-        let extra = crate::device_pack::rules();
-        let builtin = match_entry(i);
-        let entry = &builtin.copied().or_else(|| extra.lookup(i)).ok_or(UNAVAILABLE)?;
+        let local = templates::local_rules();
+        let official = crate::device_pack::rules();
+        let (entry, source) = resolve_rule(i, &official, &local).ok_or(UNAVAILABLE)?;
         if matches!(entry.proto, ProtoKind::HecateMax { .. }) {
-            return read_hecate(api, t, entry, i);
+            return read_hecate(api, t, &entry, i);
         }
         let lock = channel::lock(&channel::collection_group(i));
         let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
         let started = Instant::now();
-        let result = if builtin.is_some() {
-            query_entry(api, i, entry)
-        } else {
-            extra.read(api, i)
+        let result = match source {
+            RuleSource::Builtin => query_entry(api, i, &entry),
+            RuleSource::Official => official.read(api, i),
+            RuleSource::Local(rule) => rule.listen_on(i),
         };
         trace::record(
             i,
@@ -7696,7 +7719,7 @@ impl DeviceBackend for ReadonlyTable {
             },
         );
         let parsed = result?;
-        let mut out_target = target(i, entry);
+        let mut out_target = target(i, &entry);
         out_target.verified_identity = true;
         match parsed {
             Parsed::Battery(battery) => Ok(Snapshot {

@@ -247,8 +247,8 @@ pub(crate) fn mcp_battery(i: &HidInterface) -> Result<Battery, &'static str> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Rule {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Rule {
     name: String,
     pid: u16,
     usage: u16,
@@ -279,23 +279,11 @@ impl Rules {
     fn from_pack(pack: Pack<'_>) -> Result<Self, String> {
         let mut out = Self::default();
         for row in pack.devices {
-            let pid = hex(row.pid)?;
-            if reserved(row.protocol.profile().vid, pid) {
+            let rule = Rule::from_model(row)?;
+            if reserved(rule.key().0, rule.pid) {
                 return Err("VID/PID 已有内置适配，禁止覆盖".into());
             }
-            let [usage] = row.usages.as_slice() else {
-                return Err("必须指定唯一 Usage".into());
-            };
-            out.passive.insert(
-                (row.protocol.profile().vid, pid),
-                Rule {
-                    name: row.name.into(),
-                    pid,
-                    usage: hex(usage)?,
-                    len: row.input_len.ok_or("缺少 Input 长度")?,
-                    protocol: row.protocol,
-                },
-            );
+            out.passive.insert(rule.key(), rule);
         }
         for addition in pack.queries.into_iter().flatten() {
             let (key, query) = addition.validate()?;
@@ -320,6 +308,10 @@ impl Rules {
         self.passive.len() + self.queries.len()
     }
 
+    fn contains(&self, key: (u16, u16)) -> bool {
+        self.passive.contains_key(&key) || self.queries.contains_key(&key)
+    }
+
     fn find(&self, i: &HidInterface) -> Option<&Rule> {
         self.passive
             .get(&(i.vendor_id, i.product_id))
@@ -331,11 +323,7 @@ impl Rules {
             return q.lookup(i);
         }
         let rule = self.find(i)?;
-        Some(
-            rule.protocol
-                .profile()
-                .entry(&rule.name, rule.pid, rule.usage),
-        )
+        Some(rule.entry())
     }
 
     #[cfg(test)]
@@ -356,6 +344,28 @@ impl Rules {
 }
 
 impl Rule {
+    // Called only on a model already checked by parse().
+    fn from_model(row: Model<'_>) -> Result<Self, String> {
+        let [usage] = row.usages.as_slice() else {
+            return Err("必须指定唯一 Usage".into());
+        };
+        Ok(Self {
+            name: row.name.into(),
+            pid: hex(row.pid)?,
+            usage: hex(usage)?,
+            len: row.input_len.ok_or("缺少 Input 长度")?,
+            protocol: row.protocol,
+        })
+    }
+
+    fn key(&self) -> (u16, u16) {
+        (self.protocol.profile().vid, self.pid)
+    }
+
+    pub(super) fn entry(&self) -> ProtoEntry<'_> {
+        self.protocol.profile().entry(&self.name, self.pid, self.usage)
+    }
+
     fn listen_budget(&self) -> Duration {
         // Rapoo 7-byte BB B0 receivers can broadcast just once every three seconds.
         if self.protocol == Protocol::Vt9 && self.len == 7 && self.usage == 2 {
@@ -365,7 +375,7 @@ impl Rule {
         }
     }
 
-    fn listen_on(&self, i: &HidInterface) -> Result<Parsed, String> {
+    pub(super) fn listen_on(&self, i: &HidInterface) -> Result<Parsed, String> {
         read_passive_for(i, self.listen_budget(), |frame| self.decode(frame))
     }
 
@@ -390,6 +400,13 @@ impl Rule {
     }
 }
 
+mod local;
 mod trial;
+#[cfg(test)]
+pub(crate) use local::local_fixture;
+pub(crate) use local::{
+    local_rules, local_rules_error, remove_local_rule, set_local_rule_enabled, LocalRules,
+    VerifiedTrial,
+};
 pub(crate) use queries::query_table;
 pub(crate) use trial::{replay_sample, run, table, TrialFile, TrialMode};

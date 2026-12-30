@@ -37,24 +37,35 @@ pub(crate) fn table() -> Result<String, String> {
 type Trial = Rule;
 
 impl Rule {
-    fn new(source: &str) -> Result<Self, String> {
+    pub(super) fn parse_trial(source: &str) -> Result<Self, String> {
         if source.len() > TRIAL_LIMIT {
             return Err("试配文件过长".into());
         }
-        let pack = parse(source)?;
+        let mut pack = parse(source)?;
         if pack.queries.is_some() || pack.devices.len() != 1 {
             return Err("试配只允许单个型号".into());
         }
-        Rules::from_pack(pack)?
-            .passive
-            .into_values()
-            .next()
-            .ok_or_else(|| "无试配型号".into())
+        Rule::from_model(pack.devices.pop().ok_or("无试配型号")?)
+    }
+
+    fn new(source: &str) -> Result<Self, String> {
+        let rule = Self::parse_trial(source)?;
+        if reserved(rule.key().0, rule.pid) {
+            return Err("VID/PID 已有内置适配，禁止覆盖".into());
+        }
+        Ok(rule)
     }
 
     fn select<'a>(&self, all: &'a [HidInterface]) -> Result<&'a HidInterface, String> {
         let mut matches = all.iter().filter(|i| self.matches(i));
-        let one = matches.next().ok_or("未找到匹配接口")?;
+        let one = matches.next().ok_or_else(|| {
+            let has_id = all.iter().any(|i| (i.vendor_id, i.product_id) == self.key());
+            if has_id {
+                crate::ui::feedback::text("已找到设备，但 HID 接口与模板不符", "Device found; its HID interface does not match the template")
+            } else {
+                crate::ui::feedback::text("未检测到对应设备，请确认型号及连接方式", "Device not detected; check the model and connection mode")
+            }
+        })?;
         if matches.next().is_some() {
             return Err("存在多个匹配接口，请仅保留目标设备".into());
         }
@@ -92,6 +103,11 @@ pub(crate) enum TrialMode {
 
 /// Keep the validated rule in memory between preview and consent.
 pub(crate) struct TrialFile(Rule);
+
+pub(crate) struct TrialFailure {
+    pub(crate) message: String,
+    pub(crate) report: String,
+}
 
 impl TrialFile {
     fn extract(source: &str, id: &str) -> Result<String, String> {
@@ -142,17 +158,49 @@ impl TrialFile {
 
     fn listen(&self) -> Result<Parsed, String> {
         let all = crate::diagnostics::device::inventory()?;
-        let i = self.0.select(&all)?;
-        let lock = channel::lock(&channel::collection_group(i));
-        let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
-        self.0.listen_on(i)
+        self.listen_from(&all)
     }
 
-    pub(crate) fn listen_once(self) -> Result<(Option<u8>, Option<bool>), String> {
-        match self.listen()? {
-            Parsed::Battery(b) => Ok((b.percent, b.charging)),
-            Parsed::Offline => Err(UNAVAILABLE.into()),
+    fn listen_from(&self, all: &[HidInterface]) -> Result<Parsed, String> {
+        let i = self.0.select(all)?;
+        let lock = channel::lock(&channel::collection_group(i));
+        let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        self.0.listen_on(i).map_err(|_| crate::ui::feedback::text(
+            "接口已匹配，但未读到有效电量帧",
+            "Interface matched, but no valid battery report was read",
+        ).into())
+    }
+
+    fn report(&self, interfaces: &[HidInterface], result: &str) -> String {
+        use std::fmt::Write;
+        let profile = self.0.protocol.profile();
+        let mut out = format!("X-Battery {}\nExpected: {}\nResult: {result}\n", crate::gui::APP_VERSION, self.target());
+        let mut rows = BTreeMap::new();
+        for i in interfaces.iter().filter(|i| (i.vendor_id, i.product_id) == self.0.key()) {
+            let correct_mi = profile.mi.map(|mi| path_has_mi(&i.path, mi));
+            let key = (i.usage_page, i.usage, i.input_len, i.output_len, i.feature_len, correct_mi);
+            *rows.entry(key).or_insert(0usize) += 1;
         }
+        let _ = writeln!(out, "Same VID/PID collections: {}", rows.values().sum::<usize>());
+        for ((page, usage, input, output, feature, mi), count) in rows.iter().take(32) {
+            let mi = match mi { Some(true) => "; MI matches", Some(false) => "; MI does not match", None => "" };
+            let _ = writeln!(out, "{page:04X}:{usage:04X} Input/Output/Feature {input}/{output}/{feature}{mi} × {count}");
+        }
+        if rows.len() > 32 { let _ = writeln!(out, "… {} additional interface profiles", rows.len() - 32); }
+        out
+    }
+
+    pub(crate) fn listen_once(self) -> Result<VerifiedTrial, TrialFailure> {
+        use crate::ui::feedback::text;
+        let fail = |message: String, interfaces: &[HidInterface]| TrialFailure {
+            report: self.report(interfaces, &message), message,
+        };
+        let all = crate::diagnostics::device::inventory().map_err(|_| fail(
+            text("无法读取 HID 接口列表", "Could not enumerate HID interfaces").into(), &[],
+        ))?;
+        let result = self.listen_from(&all)
+            .and_then(|reading| VerifiedTrial::from_reading(self.0.clone(), reading));
+        result.map_err(|message| fail(message, &all))
     }
 }
 
@@ -180,6 +228,23 @@ mod tests {
         {"vid":"248A","name":"Mouse","pid":"F001","protocol":"gm5se","usages":["0001"],"input_len":9},
         {"vid":"2F68","name":"Keyboard","pid":"F001","protocol":"k330w","usages":["0002"],"input_len":65}
     ]}"#;
+
+    #[test]
+    fn failed_trial_report_lists_only_matching_ids_without_private_fields() {
+        let trial = TrialFile(Trial::new(GM5).unwrap());
+        let mut wrong = iface(0x248a, 0xf001, 0xff05, 1, 1, (8, 3, 2));
+        wrong.serial = "private-serial".into();
+        wrong.product = "private-product".into();
+        let unrelated = iface(0x248a, 0xf002, 0xff04, 1, 2, (9, 0, 0));
+        let report = trial.report(&[wrong.clone(), wrong.clone(), unrelated], "Mismatch");
+        assert!(report.contains("Expected: 248A:F001  FF05:0001 MI_02  Input 9"));
+        assert!(report.contains("Same VID/PID collections: 2"));
+        assert!(report.contains("FF05:0001 Input/Output/Feature 8/3/2; MI does not match × 2"));
+        for private in [wrong.path.as_str(), "private-serial", "private-product", "FF04"] {
+            assert!(!report.contains(private));
+        }
+        assert!(trial.report(&[], "Missing").contains("Same VID/PID collections: 0"));
+    }
 
     #[test]
     fn combo_receiver_trial_replays_the_owners_frame_and_skips_other_collections() {

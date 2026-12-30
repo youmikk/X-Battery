@@ -72,7 +72,7 @@ pub(super) fn draw(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
         R::new(brand_x, y + 36.0, (tagline_right - brand_x).max(80.0), 19.0),
         12.0, false, t.text2, Align::Left);
 
-    let row_h = 74.0;
+    let row_h = super::FEEDBACK_ROW_H;
     let update = R::new(x, logo.bottom() + 24.0, w, 0.0);
     let update_h = crate::ui::store_updates::card(p, ui, &d.store, update, false);
     let project_y = if update_h > 0.0 { update.y + update_h + 18.0 } else { update.y };
@@ -98,9 +98,6 @@ pub(super) fn draw(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
         R::new(x + 2.0, heading_y, w - 4.0, 19.0),
         12.0, true, t.text2, Align::Left);
     let rows = [
-        (FeedbackIcon::Message, tr("反馈设备", "Device feedback"),
-            tr("设备未识别、电量异常或其他使用问题", "Unrecognized devices, battery issues or other problems"),
-            tr("反馈", "Feedback"), Act::DeviceFeedback),
         (FeedbackIcon::File, tr("反馈软件问题", "Software feedback"),
             tr("描述软件问题，附带诊断摘要", "Describe the problem and include a diagnostic summary"),
             tr("反馈", "Feedback"), Act::SoftwareFeedback),
@@ -118,40 +115,7 @@ pub(super) fn draw(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
         if index != 0 {
             p.hline(row.x + 1.0, row.right() - 1.0, row.y, t.border);
         }
-        let icon_box = R::new(row.x + 18.0, row.cy() - 17.5, 35.0, 35.0);
-        p.round(icon_box, 8.0, sunken);
-        feedback_icons::draw(p, icon,
-            R::new(icon_box.cx() - 10.0, icon_box.cy() - 10.0, 20.0, 20.0), t.text2);
-        let has_unread = act == Act::FeedbackHistory && d.feedback_unread > 0;
-        if has_unread {
-            p.dot(icon_box.right() - 3.0, icon_box.y + 3.0, 4.0, t.red);
-        }
-        let text_x = icon_box.right() + 12.0;
-        let control = R::new(row.right() - 18.0 - 86.0, row.cy() - 18.0, 86.0, 36.0);
-        let text_w = control.x - text_x - 16.0;
-        p.text(title, R::new(text_x, row.y + 14.0, text_w, 22.0),
-            14.0, false, t.text, Align::Left);
-        let unread_desc = if has_unread {
-            Some(if crate::i18n::english() {
-                format!("{} feedback item(s) have new developer replies", d.feedback_unread)
-            } else {
-                format!("有 {} 条反馈收到了开发者新回复，点击查看", d.feedback_unread)
-            })
-        } else {
-            None
-        };
-        p.text(
-            unread_desc.as_deref().unwrap_or(description),
-            R::new(text_x, row.y + 41.0, text_w, 19.0),
-            12.0,
-            has_unread,
-            if has_unread { t.red } else { t.text2 },
-            Align::Left,
-        );
-        draw_button(p, ui, control, label, act, false);
-        if has_unread {
-            p.dot(control.right() - 4.0, control.y + 4.0, 3.5, t.red);
-        }
+        super::feedback_row(p, ui, row, (Some(icon), title, description, label, act), d.feedback_unread);
     }
     let foot = R::new(x, support.bottom() + 25.0, w, 19.0);
     p.text(tr("X-Battery · Windows 外设电量与设置", "X-Battery · Windows peripheral batteries and settings"),

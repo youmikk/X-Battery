@@ -2680,8 +2680,9 @@ pub(crate) fn copy_adaptation_prompt(owner: nwg::ControlHandle) -> bool {
     copy_report(owner, &adaptation_prompt(&Model::default()))
 }
 
-fn copy_report(owner: nwg::ControlHandle, content: &str) -> bool {
+pub(crate) fn copy_report(owner: nwg::ControlHandle, content: &str) -> bool {
     use winapi::um::winbase::{GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    let Some(hwnd) = owner.hwnd() else { return false };
     let wide: Vec<u16> = content.encode_utf16().chain(Some(0)).collect();
     unsafe {
         let memory = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2);
@@ -2695,7 +2696,7 @@ fn copy_report(owner: nwg::ControlHandle, content: &str) -> bool {
         }
         std::ptr::copy_nonoverlapping(wide.as_ptr(), target, wide.len());
         GlobalUnlock(memory);
-        if wu::OpenClipboard(owner.hwnd().unwrap()) == 0 {
+        if wu::OpenClipboard(hwnd) == 0 {
             GlobalFree(memory);
             return false;
         }

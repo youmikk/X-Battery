@@ -213,8 +213,14 @@ pub enum Act {
     ToggleArea(u64, crate::settings::DisplayArea),
     ToggleDesktop,
     ToggleAdaptation,
+    ToggleLocalRules,
     CopyAdaptationPrompt,
     TryTemplate,
+    CopyTrialDiagnostic,
+    SaveLocalRule,
+    SetLocalRuleEnabled((u16, u16), bool),
+    ExportLocalRule((u16, u16)),
+    RemoveLocalRule((u16, u16)),
     DesktopStyle(crate::settings::WidgetStyle),
     ResetDesktopPosition,
     ResetDesktopScale,
@@ -478,6 +484,12 @@ pub enum Cursor {
     IBeam,
 }
 
+pub(crate) struct TrialResult {
+    pub message: String,
+    pub verified: Option<crate::backends::readonly_table::templates::VerifiedTrial>,
+    pub diagnostic: Option<String>,
+}
+
 /// 界面的瞬时状态（不进 `settings.ini`，程序关了就没）。
 pub struct Ui {
     pub page: Page,
@@ -489,8 +501,11 @@ pub struct Ui {
     settings_content_h: [f32; SettingsSection::COUNT],
     pub home_excluded: bool,
     pub adaptation_expanded: bool,
-    pub trial: Option<std::sync::mpsc::Receiver<String>>,
+    pub local_rules_expanded: bool,
+    pub trial: Option<std::sync::mpsc::Receiver<TrialResult>>,
     pub trial_result: Option<String>,
+    pub trial_diagnostic: Option<String>,
+    pub verified_trial: Option<crate::backends::readonly_table::templates::VerifiedTrial>,
     pub selected_device: Option<String>,
     pub tray_device_keys: Vec<String>,
     pub taskbar_monitor_options: Vec<crate::settings::TaskbarMonitor>,
@@ -634,8 +649,11 @@ impl Default for Ui {
             settings_content_h: [0.0; SettingsSection::COUNT],
             home_excluded: false,
             adaptation_expanded: false,
+            local_rules_expanded: false,
             trial: None,
             trial_result: None,
+            trial_diagnostic: None,
+            verified_trial: None,
             selected_device: None,
             tray_device_keys: Vec::new(),
             taskbar_monitor_options: Vec::new(),
@@ -765,12 +783,19 @@ impl Ui {
     pub fn poll_trial(&mut self) -> bool {
         use std::sync::mpsc::TryRecvError;
         let Some(pending) = &self.trial else { return false };
-        self.trial_result = Some(match pending.try_recv() {
+        let result = match pending.try_recv() {
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => crate::ui::feedback::text("试配中断", "Trial interrupted").into(),
+            Err(TryRecvError::Disconnected) => TrialResult {
+                message: crate::ui::feedback::text("试配中断", "Trial interrupted").into(),
+                verified: None,
+                diagnostic: None,
+            },
             Ok(result) => result,
-        });
+        };
         self.trial = None;
+        self.trial_result = Some(result.message);
+        self.trial_diagnostic = result.diagnostic;
+        self.verified_trial = result.verified;
         true
     }
 
@@ -1488,9 +1513,10 @@ mod drag_tests {
         ui.trial = Some(rx);
         assert!(!ui.poll_trial());
         ui.select_settings_section(SettingsSection::Display);
-        tx.send("67%".into()).unwrap();
+        assert!(tx.send(TrialResult { message: "No match".into(), verified: None, diagnostic: Some("HID summary".into()) }).is_ok());
         assert!(ui.poll_trial());
-        assert_eq!(ui.trial_result.as_deref(), Some("67%"));
+        assert_eq!(ui.trial_result.as_deref(), Some("No match"));
+        assert_eq!(ui.trial_diagnostic.as_deref(), Some("HID summary"));
         assert!(!ui.poll_trial());
         assert_eq!(ui.settings_section, SettingsSection::Display);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1498,7 +1524,8 @@ mod drag_tests {
         drop(tx);
         assert!(ui.poll_trial());
         assert!(ui.trial.is_none());
-        assert_ne!(ui.trial_result.as_deref(), Some("67%"));
+        assert_ne!(ui.trial_result.as_deref(), Some("No match"));
+        assert!(ui.trial_diagnostic.is_none());
     }
 
     #[test]

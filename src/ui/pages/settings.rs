@@ -74,7 +74,7 @@ pub fn settings_header(p: &mut Painter, ui: &mut Ui, d: &Data, f: &Frame) {
             fg,
             Align::Left,
         );
-        if section == SettingsSection::About && d.feedback_unread > 0 {
+        if matches!(section, SettingsSection::About | SettingsSection::Support) && d.feedback_unread > 0 {
             p.dot(r.right() - 9., r.cy(), 3.2, p.t.red);
         }
         ui.chrome_hot(r, act);
@@ -88,9 +88,64 @@ pub(super) fn settings(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &m
         SettingsSection::Display => super::display::settings_display(p, ui, d, c),
         SettingsSection::Desktop => super::display::settings_desktop(p, ui, d, c),
         SettingsSection::Tray => tray::draw(p, ui, d, c),
-        SettingsSection::Support => support::draw(p, ui, c),
+        SettingsSection::Support => support::draw(p, ui, d, c),
         SettingsSection::Battery => battery::draw(p, ui, d, c),
         SettingsSection::Data => data::draw(p, ui, d, c),
         SettingsSection::About => about::draw(p, ui, d, c),
+    }
+}
+
+const FEEDBACK_ROW_H: f32 = 74.0;
+
+fn feedback_row(
+    p: &mut Painter, ui: &mut Ui, row: R,
+    (icon, title, description, label, act): (Option<crate::ui::feedback_icons::Icon>, &str, &str, &str, Act),
+    unread: usize,
+) {
+    use crate::ui::feedback_icons;
+    let t = p.t;
+    let light = t.bg == crate::ui::theme::LIGHT.bg;
+    let sunken = if light { 0xFFF5F7F4 } else { t.bg_sunken };
+    let hover = if light { 0xFFF3F6F0 } else { t.card_hover };
+    let has_unread = act == Act::FeedbackHistory && unread > 0;
+    let text_x = if let Some(icon) = icon {
+        let icon_box = R::new(row.x + 18.0, row.cy() - 17.5, 35.0, 35.0);
+        p.round(icon_box, 8.0, sunken);
+        feedback_icons::draw(p, icon,
+            R::new(icon_box.cx() - 10.0, icon_box.cy() - 10.0, 20.0, 20.0), t.text2);
+        if has_unread {
+            p.dot(icon_box.right() - 3.0, icon_box.y + 3.0, 4.0, t.red);
+        }
+        icon_box.right() + 12.0
+    } else {
+        row.x + 18.0
+    };
+    let control = R::new(row.right() - 18.0 - 86.0, row.cy() - 18.0, 86.0, 36.0);
+    let text_w = control.x - text_x - 16.0;
+    p.text(title, R::new(text_x, row.y + 14.0, text_w, 22.0),
+        14.0, false, t.text, Align::Left);
+    let unread_desc = if has_unread {
+        Some(if crate::i18n::english() {
+            format!("{} feedback item(s) have new developer replies", unread)
+        } else {
+            format!("有 {} 条反馈收到了开发者新回复，点击查看", unread)
+        })
+    } else {
+        None
+    };
+    p.text(
+        unread_desc.as_deref().unwrap_or(description),
+        R::new(text_x, row.y + 41.0, text_w, 19.0),
+        12.0,
+        has_unread,
+        if has_unread { t.red } else { t.text2 },
+        Align::Left,
+    );
+    let fill = if ui.hover == Some(act) { hover } else { t.card };
+    p.card(control, 8.0, fill, t.border_strong);
+    p.text(label, control, 12.0, false, t.text, Align::Center);
+    ui.hot(control, act);
+    if has_unread {
+        p.dot(control.right() - 4.0, control.y + 4.0, 3.5, t.red);
     }
 }

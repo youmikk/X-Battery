@@ -2157,6 +2157,11 @@ mod animation_tests {
                 canvas.with_ui_mut(|u| u.select_settings_section(*section));
                 canvas.repaint_now();
                 canvas.with_ui(|u| {
+                    if *section == SettingsSection::About {
+                        assert!(!u.hots.iter().any(|h| h.act == Act::DeviceFeedback));
+                        assert!(u.hots.iter().any(|h| h.act == Act::SoftwareFeedback));
+                        assert!(u.hots.iter().any(|h| h.act == Act::FeedbackHistory));
+                    }
                     let button = u.chrome.iter().find(|h| h.act == Act::SettingsSection(*section)).unwrap();
                     assert!(button.rect.bottom() <= height as f32);
                     assert_eq!(u.hit(button.rect.cx(), button.rect.cy(), 200.), Some(button.act));
@@ -2175,11 +2180,30 @@ mod animation_tests {
                 canvas.with_ui(|u| {
                     let has = |action| u.hots.iter().any(|h| h.act == action);
                     assert!(has(Act::DeviceFeedback) && has(Act::ToggleAdaptation));
+                    assert!(has(Act::FeedbackHistory));
+                    let row = |act| u.hots.iter().find(|h| h.act == act).unwrap().rect;
+                    assert!(row(Act::DeviceFeedback).bottom() < row(Act::FeedbackHistory).y);
                     assert_eq!(has(Act::CopyAdaptationPrompt), expanded);
-                    assert_eq!(has(Act::TryTemplate), expanded);
+                    assert!(has(Act::TryTemplate), "JSON trial must be visible without developer tools");
+                    assert!(!has(Act::SaveLocalRule), "saving requires a verified reading");
+                    assert!(!has(Act::CopyTrialDiagnostic));
                     assert_eq!(has(Act::Toggle(Pref::McpAccess)), expanded);
                 });
             }
+            canvas.with_ui_mut(|u| {
+                u.trial_result = Some("Interface mismatch".into());
+                u.trial_diagnostic = Some("HID summary".into());
+            });
+            canvas.repaint_now();
+            canvas.with_ui_mut(|u| {
+                let find = |act| u.hots.iter().find(|h| h.act == act).unwrap().rect;
+                let choose = find(Act::TryTemplate);
+                let copy = find(Act::CopyTrialDiagnostic);
+                assert!(copy.x > choose.right() && copy.right() < width as f32);
+                assert!(!u.hots.iter().any(|h| h.act == Act::SaveLocalRule));
+                u.trial_result = None;
+                u.trial_diagnostic = None;
+            });
         }
     }
 

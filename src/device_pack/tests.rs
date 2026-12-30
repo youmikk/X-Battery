@@ -107,11 +107,22 @@ fn signed_combo_mouse_rule_matches_staged_data_after_install_and_restart() {
             };
             let initial = repo.startup();
             assert!(initial.rules.replay_match(&mouse, &sample).is_none());
+            let local_file = temp.dir.join(format!("local-{kind:?}.json"));
+            let local_source = include_str!("../../protocols/example-trial.json")
+                .replace("F001", "1235")
+                .replace("0002", "000E");
+            let local = crate::backends::readonly_table::templates::local_fixture(&local_file, &local_source);
+            let local_interface = crate::hid::HidInterface { usage: 0xe, ..mouse.clone() };
+            assert!(local.replay_match(&local_interface, &initial.rules, &sample).is_some());
+            let original = fs::read(&local_file).unwrap();
             repo.install(&bundle, &initial).unwrap();
             let live = repo.startup();
             assert_eq!(live.revision, 2);
             assert!(rules.extends(&live.rules));
             assert_eq!(live.rules.replay_match(&mouse, &sample), Some(("Rapoo 2-in-1 Mouse", 9)));
+            assert!(local.rows(&live.rules).next().unwrap().official);
+            assert!(local.replay_match(&local_interface, &live.rules, &sample).is_none());
+            local.export((0x24ae, 0x1235), &temp.dir.join(format!("export-{kind:?}.json"))).unwrap();
             for other in [
                 crate::hid::HidInterface { input_len: 10, ..mouse.clone() },
                 crate::hid::HidInterface { product_id: 0x1230, ..mouse.clone() },
@@ -121,8 +132,11 @@ fn signed_combo_mouse_rule_matches_staged_data_after_install_and_restart() {
             }
             assert!(live.rules.replay_match(&mouse, &sample[..6]).is_none());
             fs::write(repo.dir.join(format!("{}.json", verify::hash(&bundle).unwrap())), b"broken").unwrap();
-            assert_eq!(repo.startup().revision, BASE);
-            assert!(repo.startup().rules.replay_match(&mouse, &sample).is_none());
+            let fallback = repo.startup();
+            assert_eq!(fallback.revision, BASE);
+            assert!(fallback.rules.replay_match(&mouse, &sample).is_none());
+            assert!(local.replay_match(&local_interface, &fallback.rules, &sample).is_some());
+            assert_eq!(fs::read(&local_file).unwrap(), original);
         }
     });
 }
