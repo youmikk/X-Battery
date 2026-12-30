@@ -2664,6 +2664,22 @@ fn parse_compx17_output_reply(request: &[u8; 17], reply: &[u8]) -> Option<Parsed
     parse_compx17(reply)
 }
 
+#[cfg(test)]
+pub(crate) fn replay_compx17_echo() -> serde_json::Value {
+    let request = build_compx17_battery();
+    // Synthetic zero reading with a non-echo marker and independent checksum.
+    let mut echo = request;
+    echo[0] = 9;
+    let zero = [9, 4, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x47];
+    let samples = [request, echo, zero].map(|reply| {
+        match parse_compx17_output_reply(&request, &reply) {
+            Some(Parsed::Battery(b)) => b.percent,
+            _ => None,
+        }
+    });
+    serde_json::json!({"samples": samples})
+}
+
 fn valid_compx17(buf: &[u8]) -> Option<()> {
     if buf.len() < 17 || !matches!(buf[0], 0x08 | 0x09) || buf[1] != 0x04 {
         return None;
@@ -7711,6 +7727,18 @@ impl DeviceBackend for ReadonlyTable {
 mod tests {
     use super::*;
 
+    #[test]
+    fn compx_output_echo_is_not_an_empty_battery() {
+        let request = build_compx17_battery();
+        let mut reply = request;
+        assert!(parse_compx17_output_reply(&request, &reply).is_none());
+        reply[0] = 9;
+        assert!(parse_compx17_output_reply(&request, &reply).is_none());
+        reply[5] = 1;
+        reply[16] = compx_checksum(reply[..16].try_into().unwrap());
+        assert_eq!(parse_compx17_output_reply(&request, &reply), Some(exact_battery(0, Some(false), None)));
+    }
+
     pub(super) fn iface(
         vid: u16,
         pid: u16,
@@ -7734,18 +7762,6 @@ mod tests {
             serial: String::new(),
         }
     }
-    #[test]
-    fn compx_output_echo_is_not_an_empty_battery() {
-        let request = build_compx17_battery();
-        let mut reply = request;
-        assert!(parse_compx17_output_reply(&request, &reply).is_none());
-        reply[0] = 9;
-        assert!(parse_compx17_output_reply(&request, &reply).is_none());
-        reply[5] = 1;
-        reply[16] = compx_checksum(reply[..16].try_into().unwrap());
-        assert_eq!(parse_compx17_output_reply(&request, &reply), Some(exact_battery(0, Some(false), None)));
-    }
-
 
     #[test]
     fn cloud_iii_s_uses_only_the_battery_collection() {

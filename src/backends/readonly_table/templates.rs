@@ -214,10 +214,8 @@ fn reserved(vid: u16, pid: u16) -> bool {
         || match vid {
             RAPOO => {
                 crate::backends::rapoo::model(pid).is_some()
-                    || matches!(
-                        pid,
-                        0x1851 | 0x185a | 0x1244 | 0x1205 | 0x187b | 0x1872 | 0x1870 | 0x407b
-                    )
+                    || crate::backends::rapoo_vt3pro::supports_receiver(pid)
+                    || matches!(pid, 0x1851 | 0x1872 | 0x1870 | 0x407b)
             }
             0x248a => pid == 0x5b2f, // INPHIC IN9, dedicated backend
             0x2f68 => false,

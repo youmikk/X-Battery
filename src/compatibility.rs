@@ -105,6 +105,19 @@ fn compatibility_diff_flags_lost_match_and_new_write_permission() {
 }
 
 #[test]
+fn release_161_replay() {
+    let expected = serde_json::from_str(include_str!("../tools/compatibility/v1.6.1.json")).unwrap();
+    let current = json!({
+        "VT1PRO/busy-late-block": backends::rapoo_legacy::replay_vt1(),
+        "ATK8KNANO/battery-only": backends::atk_nano::tests::replay_nano_8k(),
+        "CompX17/echo-then-zero": backends::readonly_table::replay_compx17_echo(),
+    });
+    let mut diff = Vec::new();
+    changes("", &expected, &current, &mut diff);
+    assert!(diff.is_empty(), "v1.6.1 -> candidate\n{}", diff.join("\n"));
+}
+
+#[test]
 fn release_replay() {
     use backends::{aula_f108, keyboard20, rapoo_vt3pro, rog_keyboard};
     let cases = [

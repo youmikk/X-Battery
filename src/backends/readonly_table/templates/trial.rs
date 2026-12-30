@@ -462,6 +462,18 @@ mod tests {
     }
 
     #[test]
+    fn dedicated_rapoo_receivers_cannot_be_claimed_by_a_pack_or_trial() {
+        for pid in ["1230", "185A", "1205", "1244", "187B"] {
+            let source = SAMPLE.replace("F001", pid);
+            assert!(Trial::new(&source).is_err(), "{pid}");
+            assert!(Rules::load(&source, 1).is_err(), "{pid}");
+        }
+        let combo = SAMPLE.replace("F001", "1235");
+        assert!(Rules::load(&combo, 1).is_ok());
+        assert!(Trial::new(&combo).is_ok());
+    }
+
+    #[test]
     fn only_one_passive_unclaimed_target_is_allowed() {
         let query = include_str!("../../../../protocols/example-query.json");
         assert!(Trial::new(query).is_err());

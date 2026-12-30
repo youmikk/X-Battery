@@ -2,7 +2,7 @@
 //! Only the 185A and 1230 siblings also support two read-only DPI block requests.
 mod vt9;
 #[cfg(test)]
-pub(crate) use vt9::tests::replay_dpi;
+pub(crate) use vt9::tests::{replay_dpi, replay_vt1};
 use super::*;
 use crate::win32::*;
 use std::time::{Duration, Instant};
@@ -103,7 +103,6 @@ fn query_vt9_battery(io: &mut impl Transport, short_replies: bool) -> Option<Bat
     // 24AE:1230 returns 2-byte [0x02, 0x00] while busy (~50-100ms), then 3-byte [0x01, state, pct].
     // Never resend the query; only poll GET_INPUT_REPORT up to a bounded deadline.
     let deadline = Instant::now() + Duration::from_millis(400);
-    let mut seen_busy = false;
     for attempt in 0..16 {
         io.wait(if attempt == 0 { 25 } else { 20 });
         let left = deadline.checked_duration_since(Instant::now())?;
@@ -113,13 +112,9 @@ fn query_vt9_battery(io: &mut impl Transport, short_replies: bool) -> Option<Bat
             _ => &reply,
         };
         let &status = data.first()?;
-        if status != 1 {
-            if status != 0xa5 { seen_busy = true; }
-            continue;
-        }
-        // Before busy is observed, a lingering block response (marker 0, e.g. 8/20 bytes)
-        // from a previous config read is stale; wait for the battery reply.
-        if !seen_busy && data.get(1) == Some(&0) {
+        // A delayed config block (marker 0) can also arrive after a busy reply.
+        // It is never a battery sample. Keep polling without resending the query.
+        if status != 1 || data.get(1) == Some(&0) {
             continue;
         }
         return vt9_battery(&reply, true)
@@ -615,6 +610,17 @@ mod tests {
         let bat = query_vt9_battery(&mut io, true).unwrap();
         assert_eq!((bat.percent, bat.charging), (Some(91), Some(false)));
         assert_eq!((io.sent, io.reads), (1, 3));
+
+        // A previous config read may complete even after the busy signal.
+        let mut delayed = Scripted {
+            sent: 0,
+            reads: 0,
+            replies: VecDeque::from([
+                Ok(vec![2, 0]), Ok(vec![1, 0, 0, 0, 2, 0, 2, 1]), Ok(vec![1, 1, 91]),
+            ]),
+        };
+        assert_eq!(query_vt9_battery(&mut delayed, true).unwrap().percent, Some(91));
+        assert_eq!((delayed.sent, delayed.reads), (1, 3));
 
         // 0% while discharging is rejected.
         let mut zero = Scripted {

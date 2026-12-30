@@ -8,12 +8,16 @@ const REPORT: u8 = 0xbb;
 const LENGTH: u16 = 7;
 const UNAVAILABLE: &str = "设备暂未响应，请唤醒或检查连接后重试";
 
+pub(super) fn supports_receiver(pid: u16) -> bool {
+    matches!(pid, 0x1244 | 0x1205 | 0x187b) || super::rapoo_legacy::supports_vt9_query(pid)
+}
+
 fn control(i: &HidInterface) -> bool {
     if (i.vendor_id, i.product_id) == (0x24ae, 0x187b) {
         return (i.usage_page, i.usage, i.input_len, i.output_len, i.feature_len)
             == (0xff00, 0x0e, 32, 32, 0);
     }
-    i.vendor_id == 0x24ae && matches!(i.product_id, 0x1244 | 0x185a | 0x1205 | 0x1230) && i.usage_page == 0xff00
+    i.vendor_id == 0x24ae && supports_receiver(i.product_id) && i.usage_page == 0xff00
         && i.usage == 2 && i.input_len == LENGTH && i.output_len == LENGTH && i.feature_len == 0
 }
 

@@ -1,0 +1,27 @@
+{
+  "VT1PRO/busy-late-block": {
+    "commands": [[186, 165, 170, 0, 0, 0], [186, 165, 164, 16, 136, 8], [186, 165, 164, 4, 152, 8]],
+    "percent": 91,
+    "charging": false,
+    "stages": [400, 800, 1750, 2300, 3200, 6400, 26000],
+    "active": 2,
+    "dpi": 1750,
+    "writes": [false, false, false]
+  },
+  "ATK8KNANO/battery-only": {
+    "wrong_name": false,
+    "wrong_collection": false,
+    "result": {
+      "name": "ATK 8K NANO",
+      "verified": true,
+      "connected": true,
+      "percent": 91,
+      "charging": null,
+      "dpi": null,
+      "stage": null,
+      "rate": null,
+      "writes": {"dpi": false, "switch": false, "edit": false, "rate": false, "sensor": false}
+    }
+  },
+  "CompX17/echo-then-zero": {"samples": [null, null, 0]}
+}

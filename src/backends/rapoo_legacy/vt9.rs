@@ -101,7 +101,7 @@ pub(crate) mod tests {
     }
     impl Transport for Mock {
         fn send(&mut self, p: &[u8], _: u32) -> Result<(), String> {
-            assert!(allowed(p));
+            assert!(allowed(p) || p == request());
             self.requests.push(p.to_vec());
             Ok(())
         }
@@ -172,13 +172,39 @@ pub(crate) mod tests {
         assert!(read(&mut m, false).is_none());
     }
 
-    #[test]
-    fn short_unpadded_replies_decode_live_vt1pro_stages_and_skip_stale_lengths() {
+    fn vt1_blocks() -> (Vec<u8>, Vec<u8>) {
         let stages = vec![
             0x01, 0x00, 0x00, 0x00, 0x90, 0x01, 0x20, 0x03, 0xd6, 0x06,
             0xfc, 0x08, 0x80, 0x0c, 0x00, 0x19, 0x90, 0x65, 0x06, 0x00,
         ];
         let active = vec![0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x01];
+        (stages, active)
+    }
+
+    // #187 captured bytes, including a stale block from the previous request.
+    pub(crate) fn replay_vt1() -> serde_json::Value {
+        let (stages, active) = vt1_blocks();
+        let mut io = Mock {
+            requests: vec![],
+            replies: VecDeque::from([
+                vec![2, 0], active.clone(), vec![1, 1, 91], stages.clone(), stages, active,
+            ]),
+        };
+        let battery = query_vt9_battery(&mut io, true);
+        let dpi = read(&mut io, true).unwrap_or_default();
+        serde_json::json!({
+            "commands": io.requests.iter().map(|r| &r[..6]).collect::<Vec<_>>(),
+            "percent": battery.as_ref().and_then(|b| b.percent),
+            "charging": battery.and_then(|b| b.charging),
+            "stages": dpi.stages.iter().map(|s| s.value).collect::<Vec<_>>(),
+            "active": dpi.active_stage, "dpi": dpi.current,
+            "writes": [dpi.writable, dpi.stage_writable, dpi.stage_editable],
+        })
+    }
+
+    #[test]
+    fn short_unpadded_replies_decode_live_vt1pro_stages_and_skip_stale_lengths() {
+        let (stages, active) = vt1_blocks();
         let mut io = Mock {
             requests: vec![],
             replies: VecDeque::from([

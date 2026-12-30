@@ -1193,7 +1193,7 @@ impl DeviceBackend for AtkNano {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn interface_pid(pid: u16, instance: &str) -> HidInterface {
@@ -1247,6 +1247,24 @@ mod tests {
         v2_reply(input, capacity, V2_CMD_BATTERY, &[percent])
     }
 
+    fn nano_8k_sample(i: &HidInterface) -> Option<Snapshot> {
+        if !nk_receiver(i) { return None; }
+        // Public 11DC battery sample (ferloom #417), padded to the HID capacity.
+        let mut frame = vec![0; 64];
+        frame[..10].copy_from_slice(&[8, 0x72, 0, 5, 0, 7, 1, 0x5b, 0xb3, 0x10]);
+        let t = target(i, &parent_pid(0x11dc, "nk8k"));
+        read_with(&t, OUTPUT_ID, |_| Some(frame.clone())).ok()
+    }
+
+    pub(crate) fn replay_nano_8k() -> serde_json::Value {
+        let mut i = interface_pid(0x11dc, "nk8k");
+        let wrong_name = nk_receiver(&i);
+        i.product = "NK mouse 8K NANO dongle".into();
+        let result = crate::compatibility::reading(nano_8k_sample(&i));
+        i.feature_len = 64;
+        serde_json::json!({"wrong_name": wrong_name, "wrong_collection": nk_receiver(&i), "result": result})
+    }
+
     #[test]
     fn nk_receiver_alternate_descriptor_is_limited_to_battery() {
         let mut i = interface("nk");
@@ -1263,11 +1281,7 @@ mod tests {
         i = interface_pid(0x11dc, "nk8k");
         i.product = "NK mouse 8K NANO dongle".into();
         assert!(nk_receiver(&i));
-        // Public 11DC battery sample (ferloom #417), padded to the HID capacity.
-        let mut frame = vec![0; 64];
-        frame[..10].copy_from_slice(&[8, 0x72, 0, 5, 0, 7, 1, 0x5b, 0xb3, 0x10]);
-        let t = target(&i, &parent_pid(0x11dc, "nk8k"));
-        let sample = read_with(&t, OUTPUT_ID, |_| Some(frame.clone())).unwrap();
+        let sample = nano_8k_sample(&i).unwrap();
         assert_eq!(sample.battery.unwrap().percent, Some(91));
         assert!(!sample.dpi.writable && !sample.polling_rate.writable);
         i.feature_len = 64;
