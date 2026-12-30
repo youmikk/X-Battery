@@ -172,7 +172,7 @@ fn dispatch(
 
 pub(super) fn serve() -> io::Result<()> {
     if !crate::mcp_access::enabled() {
-        let _ = writeln!(io::stderr().lock(), "MCP 已关闭。请在设置 → 设备适配 → 本地适配中开启。 / Enable MCP in Settings → Device support → Local testing.");
+        let _ = writeln!(io::stderr().lock(), "MCP 已关闭。请在设置 → 设备工具 → 开发者工具中开启。 / Enable MCP in Settings → Device tools → Developer tools.");
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let mut input = io::stdin().lock();

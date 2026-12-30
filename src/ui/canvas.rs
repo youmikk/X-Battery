@@ -2157,6 +2157,14 @@ mod animation_tests {
                 canvas.with_ui_mut(|u| u.select_settings_section(*section));
                 canvas.repaint_now();
                 canvas.with_ui(|u| {
+                    if *section == SettingsSection::Support {
+                        let has = |act| u.hots.iter().any(|h| h.act == act);
+                        assert!(has(Act::DevicePack(false)) && has(Act::ToggleGitHubAcceleration));
+                        assert!(has(Act::ExtensionPack(crate::device_pack::extension::Action::Download)));
+                        assert!(!has(Act::TryTemplate) && !has(Act::CopyAdaptationPrompt) && !has(Act::Toggle(Pref::McpAccess)));
+                        let row = |act| u.hots.iter().find(|h| h.act == act).unwrap().rect;
+                        assert!(row(Act::DeviceFeedback).bottom() < row(Act::FeedbackHistory).y);
+                    }
                     if *section == SettingsSection::About {
                         assert!(!u.hots.iter().any(|h| h.act == Act::DeviceFeedback));
                         assert!(u.hots.iter().any(|h| h.act == Act::SoftwareFeedback));
@@ -2171,25 +2179,17 @@ mod animation_tests {
                     }
                 });
             }
-            for expanded in [true, false] {
-                canvas.with_ui_mut(|u| {
-                    u.select_settings_section(SettingsSection::Support);
-                    u.adaptation_expanded = expanded;
-                });
-                canvas.repaint_now();
-                canvas.with_ui(|u| {
-                    let has = |action| u.hots.iter().any(|h| h.act == action);
-                    assert!(has(Act::DeviceFeedback) && has(Act::ToggleAdaptation));
-                    assert!(has(Act::FeedbackHistory));
-                    let row = |act| u.hots.iter().find(|h| h.act == act).unwrap().rect;
-                    assert!(row(Act::DeviceFeedback).bottom() < row(Act::FeedbackHistory).y);
-                    assert_eq!(has(Act::CopyAdaptationPrompt), expanded);
-                    assert!(has(Act::TryTemplate), "JSON trial must be visible without developer tools");
-                    assert!(!has(Act::SaveLocalRule), "saving requires a verified reading");
-                    assert!(!has(Act::CopyTrialDiagnostic));
-                    assert_eq!(has(Act::Toggle(Pref::McpAccess)), expanded);
-                });
-            }
+            canvas.with_ui_mut(|u| u.select_settings_section(SettingsSection::DeviceTools));
+            canvas.repaint_now();
+            canvas.with_ui(|u| {
+                let has = |action| u.hots.iter().any(|h| h.act == action);
+                assert!(!has(Act::DeviceFeedback) && !has(Act::FeedbackHistory));
+                assert!(!has(Act::DevicePack(false)) && !has(Act::ToggleGitHubAcceleration));
+                assert!(has(Act::TryTemplate) && has(Act::CopyAdaptationPrompt));
+                assert!(has(Act::Toggle(Pref::McpAccess)) && !u.mcp_access);
+                assert!(!has(Act::SaveLocalRule), "saving requires a verified reading");
+                assert!(!has(Act::CopyTrialDiagnostic));
+            });
             canvas.with_ui_mut(|u| {
                 u.trial_result = Some("Interface mismatch".into());
                 u.trial_diagnostic = Some("HID summary".into());

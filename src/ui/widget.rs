@@ -24,10 +24,11 @@ pub enum SettingsSection {
     Desktop,
     Tray,
     Support,
+    DeviceTools,
 }
 
 impl SettingsSection {
-    pub(crate) const COUNT: usize = Self::Support as usize + 1;
+    pub(crate) const COUNT: usize = Self::DeviceTools as usize + 1;
 }
 
 impl Page {
@@ -212,8 +213,6 @@ pub enum Act {
     ToggleDeviceTaskbar,
     ToggleArea(u64, crate::settings::DisplayArea),
     ToggleDesktop,
-    ToggleAdaptation,
-    ToggleLocalRules,
     CopyAdaptationPrompt,
     TryTemplate,
     CopyTrialDiagnostic,
@@ -504,8 +503,6 @@ pub struct Ui {
     settings_scroll: [f32; SettingsSection::COUNT],
     settings_content_h: [f32; SettingsSection::COUNT],
     pub home_excluded: bool,
-    pub adaptation_expanded: bool,
-    pub local_rules_expanded: bool,
     pub trial: Option<std::sync::mpsc::Receiver<TrialResult>>,
     pub trial_result: Option<String>,
     pub trial_diagnostic: Option<String>,
@@ -653,8 +650,6 @@ impl Default for Ui {
             settings_scroll: [0.0; SettingsSection::COUNT],
             settings_content_h: [0.0; SettingsSection::COUNT],
             home_excluded: false,
-            adaptation_expanded: false,
-            local_rules_expanded: false,
             trial: None,
             trial_result: None,
             trial_diagnostic: None,
@@ -1510,11 +1505,11 @@ mod drag_tests {
     }
 
     #[test]
-    fn trial_finishes_once_even_after_leaving_device_support() {
+    fn trial_finishes_once_even_after_leaving_device_tools() {
         let mut ui = Ui::default();
-        assert!(!ui.adaptation_expanded && !ui.mcp_access);
+        assert!(!ui.mcp_access);
         let (tx, rx) = std::sync::mpsc::channel();
-        ui.select_settings_section(SettingsSection::Support);
+        ui.select_settings_section(SettingsSection::DeviceTools);
         ui.trial = Some(rx);
         assert!(!ui.poll_trial());
         ui.select_settings_section(SettingsSection::Display);

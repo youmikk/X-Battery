@@ -234,14 +234,6 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
                 env.toggle_multi_tray_device(&format!("{id:016x}"));
             }
         }
-        Act::ToggleAdaptation => {
-            env.canvas.with_ui_mut(|ui| ui.adaptation_expanded = !ui.adaptation_expanded);
-            env.canvas.repaint_now();
-        }
-        Act::ToggleLocalRules => {
-            env.canvas.with_ui_mut(|ui| ui.local_rules_expanded = !ui.local_rules_expanded);
-            env.canvas.repaint_now();
-        }
         Act::CopyAdaptationPrompt => {
             use crate::ui::feedback::{copy_adaptation_prompt, text};
             env.say(if copy_adaptation_prompt(env.window.handle) {
@@ -1744,13 +1736,9 @@ fn save_local_rule(env: &UiEnv) {
         return;
     }
     let result = verified.save();
-    env.canvas.with_ui_mut(|ui| {
-        if result.is_err() {
-            ui.verified_trial = Some(verified);
-        } else {
-            ui.local_rules_expanded = true;
-        }
-    });
+    if result.is_err() {
+        env.canvas.with_ui_mut(|ui| ui.verified_trial = Some(verified));
+    }
     finish_local_change(env, result, text("本地适配已保存", "Local rule saved"));
 }
 

@@ -6,6 +6,7 @@ use crate::ui::feedback::text;
 mod about;
 mod battery;
 mod data;
+mod device_tools;
 mod dialogs;
 mod general;
 mod support;
@@ -22,6 +23,7 @@ fn sections() -> [(SettingsSection, &'static str, &'static str); SettingsSection
         (Battery, text("电量与提醒", "Battery"), "\u{EBA5}"),
         (Data, text("数据与存储", "Storage"), "\u{E7B8}"),
         (Support, text("设备适配", "Device support"), "\u{E90F}"),
+        (DeviceTools, text("设备工具", "Device tools"), "\u{E943}"),
         (About, text("关于与反馈", "About & help"), "\u{E946}"),
     ]
 }
@@ -89,6 +91,7 @@ pub(super) fn settings(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &m
         SettingsSection::Desktop => super::display::settings_desktop(p, ui, d, c),
         SettingsSection::Tray => tray::draw(p, ui, d, c),
         SettingsSection::Support => support::draw(p, ui, d, c),
+        SettingsSection::DeviceTools => device_tools::draw(p, ui, c),
         SettingsSection::Battery => battery::draw(p, ui, d, c),
         SettingsSection::Data => data::draw(p, ui, d, c),
         SettingsSection::About => about::draw(p, ui, d, c),
