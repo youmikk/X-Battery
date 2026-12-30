@@ -474,7 +474,7 @@ impl Batch<'_> {
                 device.basic.as_ref().is_some_and(|other| {
                     other.target.backend.precedes_readonly_table()
                         && other.connected
-                        && other.target.same_hid_path(&snapshot.target)
+                        && other.target.overlaps_reader(&snapshot.target)
                 })
             })
         {
@@ -484,7 +484,7 @@ impl Batch<'_> {
             self.devices.retain(|_, device| {
                 !device.basic.as_ref().is_some_and(|other| {
                     other.target.backend == BackendId::ReadonlyTable
-                        && other.target.same_hid_path(&snapshot.target)
+                        && other.target.overlaps_reader(&snapshot.target)
                 })
             });
         }
@@ -493,17 +493,17 @@ impl Batch<'_> {
                 device.basic.as_ref().is_some_and(|other| {
                     other.target.backend.precedes_standard()
                         && other.connected
-                        && other.target.same_hid_path(&snapshot.target)
+                        && other.target.overlaps_reader(&snapshot.target)
                 })
             })
         {
             return false;
         }
-        if backend.precedes_standard() {
+        if backend.precedes_standard() && (!snapshot.target.is_batteryhub() || snapshot.connected) {
             self.devices.retain(|_, device| {
                 !device.basic.as_ref().is_some_and(|other| {
                     other.target.backend == BackendId::StandardHid
-                        && other.target.same_hid_path(&snapshot.target)
+                        && other.target.overlaps_reader(&snapshot.target)
                 })
             });
         }

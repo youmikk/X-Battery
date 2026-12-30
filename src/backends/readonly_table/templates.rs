@@ -206,6 +206,71 @@ pub(super) fn entries(vid: u16, pid: u16) -> &'static [ProtoEntry<'static>] {
     &rest[..rest.partition_point(|e| (e.vid, e.pid) == (vid, pid))]
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExtensionData<'a> {
+    schema: u32,
+    revision: u32,
+    #[serde(borrow)]
+    devices: Vec<ExtensionModel<'a>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExtensionModel<'a> {
+    id: &'a str,
+    profile: &'a str,
+    name: String,
+}
+
+impl Rules {
+    // The signed extension selects a fixed, vendor-scoped reader. It cannot
+    // supply raw commands, report lengths, wildcards or configuration writes.
+    pub(crate) fn load_extension(source: &str, revision: u32) -> Result<Self, String> {
+        if source.len() > PAYLOAD_LIMIT { return Err("Extension is too large".into()); }
+        let data: ExtensionData<'_> = serde_json::from_str(source).map_err(|e| e.to_string())?;
+        if data.schema != 1 || data.revision != revision || revision <= 1
+            || !(1..=MODEL_LIMIT).contains(&data.devices.len()) {
+            return Err("Invalid extension metadata".into());
+        }
+        let mut rules = Rules::default();
+        for row in data.devices {
+            let (v,p) = row.id.split_once(':').ok_or("Invalid USB identifier")?;
+            let (vid,pid) = (hex(v)?,hex(p)?);
+            let index = queries::PROFILES.iter().position(|(id,e)| *id == row.profile
+                && e.vid == vid && matches!(e.proto, ProtoKind::BatteryHub(_)))
+                .ok_or("Unsupported BatteryHub profile")?;
+            if !valid_model(&row.name,pid) || row.name.trim() != row.name
+                || rules.hub.insert((vid,pid),(index,row.name.into_boxed_str())).is_some() {
+                return Err("Duplicate or invalid BatteryHub device".into());
+            }
+        }
+        Ok(rules)
+    }
+
+    fn hub_entry(&self, key: (u16,u16)) -> Option<ProtoEntry<'_>> {
+        let (pos,name) = self.hub.get(&key)?;
+        Some(ProtoEntry { name, pid:key.1, ..queries::PROFILES[*pos].1 })
+    }
+
+    pub(super) fn batteryhub_entry(&self, i: &HidInterface) -> Option<ProtoEntry<'_>> {
+        let key = (i.vendor_id, i.product_id);
+        let e = self.hub_entry(key)?;
+        if reserved_by_rog(i) || TABLE.iter().any(|r| (r.vid,r.pid) == key)
+            || !entries(key.0,key.1).is_empty() {
+            return None;
+        }
+        ((e.usage_page,e.usage)==(i.usage_page,i.usage)
+            && e.mi.is_none_or(|mi| path_has_mi(&i.path,mi))
+            && capacities_match(e.proto,i)).then_some(e)
+    }
+
+    #[cfg(test)]
+    pub(super) fn hub_entries(&self) -> Vec<ProtoEntry<'_>> {
+        self.hub.keys().filter_map(|&key| self.hub_entry(key)).collect()
+    }
+}
+
 fn reserved(vid: u16, pid: u16) -> bool {
     TABLE
         .iter()
@@ -258,6 +323,7 @@ pub(super) struct Rule {
 
 #[derive(Default, Debug)]
 pub(crate) struct Rules {
+    hub: BTreeMap<(u16, u16), (usize, Box<str>)>,
     passive: BTreeMap<(u16, u16), Rule>,
     queries: BTreeMap<(u16, u16), queries::Query>,
 }
@@ -305,7 +371,7 @@ impl Rules {
     }
 
     pub(crate) fn count(&self) -> usize {
-        self.passive.len() + self.queries.len()
+        self.passive.len() + self.queries.len() + self.hub.len()
     }
 
     fn contains(&self, key: (u16, u16)) -> bool {

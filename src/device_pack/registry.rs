@@ -29,7 +29,13 @@ struct Layer {
     digest: String,
 }
 
-pub(super) fn fetch(
+#[cfg(test)]
+pub(super) fn fetch(get: impl FnMut(&str, &str, usize, Option<&str>) -> Result<Vec<u8>, Failure>) -> Result<(&'static str, Vec<u8>), Error> {
+    fetch_for(super::Channel::Official, get)
+}
+
+fn fetch_for(
+    kind: super::Channel,
     mut get: impl FnMut(&str, &str, usize, Option<&str>) -> Result<Vec<u8>, Failure>,
 ) -> Result<(&'static str, Vec<u8>), Error> {
     let url = format!("https://ghcr.io/token?service=ghcr.io&scope=repository:{REPOSITORY}:pull");
@@ -46,8 +52,13 @@ pub(super) fn fetch(
     };
     // Older clients keep their existing channel. Only an absent new tag may
     // fall back to the signed empty revision. Never retry a malformed update.
-    let (channel, raw) = match manifest_for(CHANNEL) {
-        Ok(raw) => (CHANNEL, raw),
+    let tag = match kind {
+        super::Channel::Official => CHANNEL,
+        super::Channel::BatteryHub => "batteryhub-v1",
+    };
+    let (channel, raw) = match manifest_for(tag) {
+        Ok(raw) => (tag, raw),
+        Err(Failure::Windows(404)) if kind == super::Channel::BatteryHub => return Err(Error::Unpublished),
         Err(Failure::Windows(404)) => (
             BASELINE,
             manifest_for(BASELINE).map_err(|e| {
@@ -88,7 +99,21 @@ pub(super) fn fetch(
     Ok((channel, bytes))
 }
 pub(super) fn download() -> Result<(&'static str, Vec<u8>), Error> {
-    let (channel, bytes) = fetch(registry_get)?;
+    download_for(super::Channel::Official)
+}
+
+pub(super) fn download_for(kind: super::Channel) -> Result<(&'static str, Vec<u8>), Error> {
+    let (tag,current) = match kind {
+        super::Channel::Official => (CHANNEL,super::snapshot()),
+        super::Channel::BatteryHub => ("batteryhub-v1",super::extension::snapshot()),
+    };
+    if let Some(bytes) = crate::store::portable::accelerated_pack(tag,verify::LIMIT) {
+        if verify::verify_for(&bytes,verify::PUBLIC,crate::gui::APP_VERSION,kind)
+            .is_ok_and(|pack|pack.revision >= current.revision && pack.rules.extends(&current.rules)) {
+            return Ok((tag,bytes));
+        }
+    }
+    let (channel, bytes) = fetch_for(kind, registry_get)?;
     if channel == BASELINE {
         require_baseline(&bytes, verify::PUBLIC, crate::gui::APP_VERSION)?;
     }
@@ -238,4 +263,17 @@ mod tests {
         m["artifactType"] = json!("unknown");
         assert_eq!(simulate(m, false), Err(Error::Invalid));
     }
+}
+
+#[test]
+fn extension_uses_its_own_tag_and_never_falls_back_to_the_official_channel() {
+    let mut calls = 0;
+    let result=fetch_for(super::Channel::BatteryHub, |url,_,_,_| {
+        calls+=1;
+        if calls==1 {return Ok(br#"{"token":"test"}"#.to_vec());}
+        assert!(url.ends_with("/manifests/batteryhub-v1"));
+        Err(Failure::Windows(404))
+    });
+    assert_eq!(result,Err(Error::Unpublished));
+    assert_eq!(calls,2);
 }

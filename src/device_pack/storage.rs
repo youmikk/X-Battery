@@ -19,6 +19,7 @@ struct Index {
 }
 
 pub(super) struct Repository<'a> {
+    pub(super) channel: Channel,
     pub(super) dir: PathBuf,
     pub(super) key: &'a str,
     pub(super) app: &'a str,
@@ -68,7 +69,7 @@ impl Repository<'_> {
         if verify::hash(&raw)? != slot.hash {
             return Err(Error::Invalid);
         }
-        let pack = verify::verify(&raw, self.key, self.app)?;
+        let pack = verify::verify_for(&raw, self.key, self.app, self.channel)?;
         if pack.revision != slot.revision {
             return Err(Error::Invalid);
         }
@@ -104,7 +105,7 @@ impl Repository<'_> {
         bytes: &[u8],
         live: &Catalog,
     ) -> Result<Option<(Catalog, Index, Option<Slot>)>, Error> {
-        let candidate = verify::verify(bytes, self.key, self.app)?;
+        let candidate = verify::verify_for(bytes, self.key, self.app, self.channel)?;
         let index = self.index()?;
         let high = index
             .current
@@ -137,17 +138,41 @@ impl Repository<'_> {
         Ok(Some((candidate, index, previous)))
     }
 
-    pub(super) fn install(&self, bytes: &[u8], live: &Catalog) -> Result<Catalog, Error> {
+    fn lock(&self) -> Result<std::fs::File, Error> {
         use std::os::windows::fs::OpenOptionsExt;
         crate::paths::ensure_dir(&self.dir).map_err(|_| Error::Disk)?;
         // Serialize writers even when two Windows sessions share the profile.
-        let _lock = std::fs::OpenOptions::new()
+        std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .share_mode(0)
             .open(self.dir.join("install.lock"))
-            .map_err(|_| Error::Disk)?;
+            .map_err(|_| Error::Disk)
+    }
+
+    pub(super) fn uninstall_extension(&self) -> Result<(), Error> {
+        if self.channel != Channel::BatteryHub { return Err(Error::Invalid); }
+        let _lock = self.lock()?;
+        // Remove the activation pointer first. Even a crash during cleanup
+        // cannot resurrect an older extension on next startup.
+        match std::fs::remove_file(self.index_path()) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::Disk),
+            _ => {}
+        }
+        if let Ok(files) = std::fs::read_dir(&self.dir) {
+            for file in files.flatten() {
+                if file.file_name().to_str().and_then(|s| s.strip_suffix(".json"))
+                    .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())) {
+                    let _ = std::fs::remove_file(file.path());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn install(&self, bytes: &[u8], live: &Catalog) -> Result<Catalog, Error> {
+        let _lock = self.lock()?;
         let (candidate, index, mut previous) = self.prepare(bytes, live)?.ok_or(Error::Older)?;
         let next = Slot {
             revision: candidate.revision,

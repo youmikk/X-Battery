@@ -74,6 +74,8 @@ extern "system" {
     ) -> i32;
 
     fn GdipCreateFromHDC(hdc: Gdi, g: *mut *mut c_void) -> i32;
+    fn GdipGetDC(g: *mut c_void, hdc: *mut Gdi) -> i32;
+    fn GdipReleaseDC(g: *mut c_void, hdc: Gdi) -> i32;
     pub fn GdipDeleteGraphics(g: *mut c_void) -> i32;
     pub fn GdipSetSmoothingMode(g: *mut c_void, mode: i32) -> i32;
     pub fn GdipSetTextRenderingHint(g: *mut c_void, hint: i32) -> i32;
@@ -123,6 +125,7 @@ fn GdipResetClip(g: *mut c_void) -> i32;
     fn GdipRestoreGraphics(g: *mut c_void, state: u32) -> i32;
     fn GdipScaleWorldTransform(g: *mut c_void, sx: f32, sy: f32, order: i32) -> i32;
     fn GdipResetWorldTransform(g: *mut c_void) -> i32;
+    fn GdipTransformPoints(g: *mut c_void, destination: i32, source: i32, points: *mut PointF, count: i32) -> i32;
 
     pub fn GdipCreateSolidFill(argb: u32, brush: *mut *mut c_void) -> i32;
     pub fn GdipDeleteBrush(brush: *mut c_void) -> i32;
@@ -285,6 +288,80 @@ fn gdi_delete_dc(hdc: Gdi) -> i32 {
 
 const SRCCOPY: u32 = 0x00CC_0020;
 
+/// Native edit controls are separate from the painted canvas. Give them the
+/// same physical-pixel YaHei font and explicit ClearType quality.
+pub(crate) fn native_control_font(pixel_size: i32) -> Result<native_windows_gui::Font, String> {
+    use winapi::um::wingdi::*;
+    let face = crate::win32::to_wide("Microsoft YaHei UI");
+    let handle = unsafe { CreateFontW(-pixel_size.max(1), 0, 0, 0, FW_NORMAL,
+        0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_DONTCARE, face.as_ptr()) };
+    if handle.is_null() { Err("Font initialization failed".into()) }
+    else { Ok(native_windows_gui::Font { handle }) }
+}
+
+/// Lock GDI+ only while using its DC. Restoring the DC before releasing it keeps
+/// native text attributes from affecting later shapes, layers or font deletion.
+struct NativeTextDc {
+    graphics: *mut c_void,
+    dc: Gdi,
+    saved: i32,
+}
+
+impl NativeTextDc {
+    fn acquire(graphics: *mut c_void, font: Gdi) -> Option<Self> {
+        if font == 0 { return None; }
+        unsafe {
+            let mut dc = 0;
+            if GdipGetDC(graphics, &mut dc) != OK || dc == 0 { return None; }
+            let saved = winapi::um::wingdi::SaveDC(dc as _);
+            if saved == 0 {
+                GdipReleaseDC(graphics, dc);
+                return None;
+            }
+            let locked = Self { graphics, dc, saved };
+            let old = gdi_select_object(dc, font);
+            if old == 0 || old == -1 { return None; }
+            winapi::um::wingdi::SetMapMode(dc as _, winapi::um::wingdi::MM_TEXT as i32);
+            winapi::um::wingdi::SetWindowOrgEx(dc as _, 0, 0, std::ptr::null_mut());
+            winapi::um::wingdi::SetViewportOrgEx(dc as _, 0, 0, std::ptr::null_mut());
+            winapi::um::wingdi::SetTextAlign(dc as _, winapi::um::wingdi::TA_LEFT | winapi::um::wingdi::TA_TOP);
+            winapi::um::wingdi::SetBkMode(dc as _, winapi::um::wingdi::TRANSPARENT as i32);
+            Some(locked)
+        }
+    }
+}
+
+impl Drop for NativeTextDc {
+    fn drop(&mut self) {
+        unsafe {
+            winapi::um::wingdi::RestoreDC(self.dc as _, self.saved);
+            GdipReleaseDC(self.graphics, self.dc);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TextLayout {
+    Line(Align),
+    Wrap { centered: bool },
+}
+
+impl TextLayout {
+    fn flags(self) -> u32 {
+        use winapi::um::winuser::*;
+        DT_NOPREFIX | match self {
+            Self::Line(align) => DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | match align {
+                Align::Left => DT_LEFT,
+                Align::Center => DT_CENTER,
+                Align::Right => DT_RIGHT,
+            },
+            Self::Wrap { .. } => DT_WORDBREAK,
+        }
+    }
+}
+
 // ==================== 进程级初始化 ====================
 
 /// 全局 GDI+ 令牌。
@@ -327,6 +404,8 @@ pub fn start() -> bool {
 /// 字号的取值是有限集合（11、11.5、12、12.5 …），缓存起来即可。
 pub struct Fonts {
     family: *mut c_void,
+    face: Vec<u16>,
+    native_cache: HashMap<(i32, bool), Gdi>,
     /// key = `(字号 × 10) as u32` + 是否粗体。
     cache: HashMap<(u32, bool), *mut c_void>,
     /// 系统图标字体家族（Segoe Fluent Icons / Segoe MDL2 Assets），用于与任务栏图标统一。
@@ -376,6 +455,8 @@ impl Fonts {
             .unwrap_or(std::ptr::null_mut());
         Some(Fonts {
             family,
+            face: face.encode_utf16().chain(std::iter::once(0)).collect(),
+            native_cache: HashMap::new(),
             cache: HashMap::new(),
             icon_family,
             icon_cache: HashMap::new(),
@@ -421,11 +502,25 @@ impl Fonts {
         font
     }
 
+    fn get_native(&mut self, pixel_size: i32, bold: bool) -> Gdi {
+        let key = (pixel_size.max(1), bold);
+        *self.native_cache.entry(key).or_insert_with(|| unsafe {
+            use winapi::um::wingdi::*;
+            CreateFontW(-key.0, 0, 0, 0, if bold { FW_BOLD } else { FW_NORMAL },
+                0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                DEFAULT_PITCH | FF_DONTCARE, self.face.as_ptr()) as Gdi
+        })
+    }
+
     /// 释放所有已缓存的字号，**保留字体家族**。
     ///
     /// 窗口最小化/收进托盘时调用：`GpFont` 只有绘制时才用得上，藏着等于白占
     /// 内存。恢复后 `get()` 按需重建（每个字号一次 `GdipCreateFont`）。
     pub fn clear(&mut self) {
+        for (_, font) in self.native_cache.drain() {
+            if font != 0 { gdi_delete_object(font); }
+        }
         for (_, f) in self.cache.drain() {
             if !f.is_null() {
                 unsafe { GdipDeleteFont(f) };
@@ -689,6 +784,9 @@ impl ObjCache {
 
 pub struct Painter<'a> {
     g: *mut c_void,
+    /// Native ClearType is only used on an opaque window canvas. Transparent
+    /// taskbar/tray artwork must retain alpha-aware GDI+ text rendering.
+    native_text: bool,
     /// 本帧的 GDI+ 对象缓存（见 [`ObjCache`]）。
     obj: &'a mut ObjCache,
     fonts: &'a mut Fonts,
@@ -725,6 +823,7 @@ impl<'a> Painter<'a> {
         {
             let mut p = Painter {
                 g,
+                native_text: false,
                 obj: &mut obj,
                 fonts: &mut fonts,
                 t: theme,
@@ -1220,11 +1319,10 @@ impl<'a> Painter<'a> {
         if !self.visible(r) || s.is_empty() {
             return;
         }
-        let font = self.fonts.get(size, bold);
-        if font.is_null() {
+        let u: Vec<u16> = s.encode_utf16().collect();
+        if self.draw_native_text(&u, r, size, bold, color, TextLayout::Line(align)) {
             return;
         }
-        let u: Vec<u16> = s.encode_utf16().collect();
         let layout = RectF { x: r.x, y: r.y, w: r.w, h: r.h };
         let a = match align {
             Align::Left => 0,
@@ -1236,8 +1334,68 @@ impl<'a> Painter<'a> {
         if fmt.is_null() || brush.is_null() {
             return;
         }
+        self.draw_device_text(&u, layout, size, bold, fmt, brush);
+    }
+
+    fn device_rect(&self, r: R) -> Option<winapi::shared::windef::RECT> {
+        let mut points = [PointF { x: r.x, y: r.y }, PointF { x: r.right(), y: r.bottom() }];
+        if unsafe { GdipTransformPoints(self.g, 2, 0, points.as_mut_ptr(), 2) } != OK {
+            return None;
+        }
+        Some(winapi::shared::windef::RECT {
+            left: points[0].x.round() as i32, top: points[0].y.round() as i32,
+            right: points[1].x.round() as i32, bottom: points[1].y.round() as i32,
+        })
+    }
+
+    fn draw_native_text(&mut self, text: &[u16], r: R, size: f32, bold: bool,
+        color: u32, layout: TextLayout) -> bool {
+        if !self.native_text || color >> 24 != 0xFF { return false; }
+        // GdipGetDC does not transfer the world transform or GDI+ clip. Resolve
+        // both before locking it; drawing uses physical pixels exactly once.
+        let (Some(mut rect), Some(clip)) = (self.device_rect(r), self.device_rect(self.clip)) else {
+            return false;
+        };
+        let font = self.fonts.get_native((size * self.scale).round() as i32, bold);
+        let Some(locked) = NativeTextDc::acquire(self.g, font) else { return false; };
         unsafe {
-            GdipDrawString(self.g, u.as_ptr(), u.len() as i32, font, &layout, fmt, brush);
+            use winapi::um::{wingdi, winuser};
+            wingdi::IntersectClipRect(locked.dc as _, clip.left, clip.top, clip.right, clip.bottom);
+            let rgb = ((color & 0xFF) << 16) | (color & 0xFF00) | ((color >> 16) & 0xFF);
+            wingdi::SetTextColor(locked.dc as _, rgb);
+            let flags = layout.flags();
+            if let TextLayout::Wrap { centered: true } = layout {
+                let mut measured = rect;
+                winuser::DrawTextW(locked.dc as _, text.as_ptr(), text.len() as i32,
+                    &mut measured, flags | winuser::DT_CALCRECT);
+                let height = measured.bottom - measured.top;
+                rect.top += ((rect.bottom - rect.top - height) / 2).max(0);
+            }
+            winuser::DrawTextW(locked.dc as _, text.as_ptr(), text.len() as i32, &mut rect, flags);
+        }
+        true
+    }
+
+    /// GDI+ loses grid fitting when text is drawn through a scaling world
+    /// transform. Convert the layout to physical pixels and use a font at the
+    /// final pixel size; restore the current layer's transform and clipping.
+    fn draw_device_text(&mut self, text: &[u16], layout: RectF, size: f32, bold: bool,
+        format: *mut c_void, brush: *mut c_void) {
+        let mut corners = [PointF { x: layout.x, y: layout.y },
+            PointF { x: layout.x + layout.w, y: layout.y + layout.h }];
+        unsafe {
+            if GdipTransformPoints(self.g, 2, 0, corners.as_mut_ptr(), 2) != OK { return; }
+            let font = self.fonts.get((size * self.scale).round().max(1.0), bold);
+            if font.is_null() { return; }
+            let physical = RectF { x: corners[0].x.round(), y: corners[0].y.round(),
+                w: (corners[1].x - corners[0].x).round().max(1.0),
+                h: (corners[1].y - corners[0].y).round().max(1.0) };
+            let mut state = 0;
+            if GdipSaveGraphics(self.g, &mut state) != OK { return; }
+            if GdipResetWorldTransform(self.g) == OK {
+                GdipDrawString(self.g, text.as_ptr(), text.len() as i32, font, &physical, format, brush);
+            }
+            GdipRestoreGraphics(self.g, state);
         }
     }
 
@@ -1289,11 +1447,10 @@ impl<'a> Painter<'a> {
         if !self.visible(r) || s.is_empty() {
             return;
         }
-        let font = self.fonts.get(size, false);
-        if font.is_null() {
+        let u: Vec<u16> = s.encode_utf16().collect();
+        if self.draw_native_text(&u, r, size, false, color, TextLayout::Wrap { centered }) {
             return;
         }
-        let u: Vec<u16> = s.encode_utf16().collect();
         let layout = RectF { x: r.x, y: r.y, w: r.w, h: r.h };
         let fmt = if centered {
             self.obj.fmt_wrap_centered()
@@ -1304,9 +1461,7 @@ impl<'a> Painter<'a> {
         if fmt.is_null() || brush.is_null() {
             return;
         }
-        unsafe {
-            GdipDrawString(self.g, u.as_ptr(), u.len() as i32, font, &layout, fmt, brush);
-        }
+        self.draw_device_text(&u, layout, size, false, fmt, brush);
     }
 
     /// 用与 text 相同的单行格式测量，返回逻辑尺寸。
@@ -1322,6 +1477,23 @@ impl<'a> Painter<'a> {
 
     fn measure_layout(&mut self, s: &str, size: f32, bold: bool, wrap_width: Option<f32>) -> (f32, f32) {
         let size = self.snapped_font_size(size);
+        if self.native_text && !s.is_empty() {
+            let font = self.fonts.get_native((size * self.scale).round() as i32, bold);
+            if let Some(locked) = NativeTextDc::acquire(self.g, font) {
+                let text: Vec<u16> = s.encode_utf16().collect();
+                let mut rect = winapi::shared::windef::RECT {
+                    left: 0, top: 0,
+                    right: (wrap_width.unwrap_or(4096.0) * self.scale).round().max(1.0) as i32,
+                    bottom: 0,
+                };
+                use winapi::um::winuser::*;
+                let flags = DT_CALCRECT | DT_NOPREFIX | if wrap_width.is_some() { DT_WORDBREAK } else { DT_SINGLELINE };
+                let height = unsafe { DrawTextW(locked.dc as _, text.as_ptr(), text.len() as i32, &mut rect, flags) };
+                if height > 0 {
+                    return ((rect.right - rect.left) as f32 / self.scale, height as f32 / self.scale);
+                }
+            }
+        }
         let font = self.fonts.get(size, bold);
         if font.is_null() || s.is_empty() {
             return (0.0, 0.0);
@@ -1570,6 +1742,7 @@ mod color_tests {
 /// ```
 pub struct Canvas {
     dc: Gdi,
+    native_text: bool,
     bmp: Gdi,
     old: Gdi,
     w: i32,
@@ -1617,6 +1790,7 @@ impl Canvas {
     pub fn new() -> Canvas {
         Canvas {
             dc: 0,
+            native_text: false,
             bmp: 0,
             old: 0,
             w: 0,
@@ -1625,6 +1799,10 @@ impl Canvas {
             last_need: (0, 0),
             stable: 0,
         }
+    }
+
+    pub fn opaque() -> Self {
+        Self { native_text: true, ..Self::new() }
     }
 
     /// 返回覆盖需求的 DC；分配失败且旧画布不足时返回 0，保留旧资源供重试。
@@ -1661,6 +1839,7 @@ impl Canvas {
         };
         replacement.last_need = self.last_need;
         replacement.stable = self.stable;
+        replacement.native_text = self.native_text;
         *self = replacement;
         self.dc
     }
@@ -1828,7 +2007,7 @@ impl Canvas {
             }
             let mut obj = ObjCache::default();
             {
-                let mut p = Painter { g, obj: &mut obj, fonts, t: theme, clip, scale };
+                let mut p = Painter { g, native_text: self.native_text, obj: &mut obj, fonts, t: theme, clip, scale };
                 f(&mut p);
             }
             // 先释放画刷/画笔，再删 Graphics —— 反过来它们会失去所属设备上下文
@@ -1856,6 +2035,109 @@ impl Drop for Canvas {
 #[cfg(test)]
 mod canvas_tests {
     use super::*;
+
+    #[test]
+    fn native_control_fonts_keep_final_pixel_height_and_cleartype() {
+        use winapi::um::wingdi::*;
+        for pixels in [12, 15, 18, 24] {
+            let font = native_control_font(pixels).unwrap();
+            let mut info: LOGFONTW = unsafe { std::mem::zeroed() };
+            assert_ne!(unsafe { GetObjectW(font.handle as _, std::mem::size_of::<LOGFONTW>() as i32,
+                &mut info as *mut _ as _) }, 0);
+            assert_eq!(info.lfHeight, -pixels);
+            assert_eq!(info.lfQuality, CLEARTYPE_QUALITY as u8);
+            assert_eq!(info.lfWeight, FW_NORMAL);
+        }
+    }
+
+    #[test]
+    fn dpi_text_matches_native_pixel_fonts_and_restores_layer_geometry() {
+        for native_text in [false, true] {
+        for scale in [1.0f32, 1.25, 1.5, 2.0] {
+            let mut fonts = Fonts::new("Microsoft YaHei UI").unwrap();
+            let mut scaled = Canvas::new();
+            let mut native = Canvas::new();
+            scaled.native_text = native_text;
+            native.native_text = native_text;
+            scaled.ensure(0, 640, 100);
+            native.ensure(0, 640, 100);
+            let scroll = 4.0;
+            let height = 100.0 / scale;
+            let width = 640.0 / scale;
+            let size = (12.0 * scale).round() / scale;
+            scaled.paint(&mut fonts, &super::super::theme::LIGHT, scale, scroll, width, height, |p| {
+                p.rect(R::new(0.0, scroll, width, height), p.t.bg);
+                p.text("任务栏电量 100%", R::new(8.0, 10.0 + scroll, 210.0, 30.0), size, false, p.t.text, Align::Left);
+                p.rect(R::new(240.0, scroll + 8.0, 8.0, 12.0), p.t.accent);
+            });
+            native.paint(&mut fonts, &super::super::theme::LIGHT, 1.0, 0.0, 640.0, 100.0, |p| {
+                p.rect(R::new(0.0, 0.0, 640.0, 100.0), p.t.bg);
+                p.text("任务栏电量 100%", R::new(8.0 * scale, 10.0 * scale, 210.0 * scale, 30.0 * scale),
+                    size * scale, false, p.t.text, Align::Left);
+                p.rect(R::new(240.0 * scale, 8.0 * scale, 8.0 * scale, 12.0 * scale), p.t.accent);
+            });
+            for y in 0..100 {
+                for x in 0..640 {
+                    assert_eq!(unsafe { winapi::um::wingdi::GetPixel(scaled.dc as _, x, y) },
+                        unsafe { winapi::um::wingdi::GetPixel(native.dc as _, x, y) },
+                        "native text mismatch at scale {scale}, pixel {x},{y}");
+                }
+            }
+        }
+        }
+    }
+
+    #[test]
+    fn opaque_text_matches_windows_drawtext_with_scroll_and_clip() {
+        use winapi::um::{wingdi, winuser};
+        for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+            let mut fonts = Fonts::new("Microsoft YaHei UI").unwrap();
+            let mut actual = Canvas::opaque();
+            let mut expected = Canvas::new();
+            actual.ensure(0, 440, 90);
+            expected.ensure(0, 440, 90);
+            assert!(actual.native_text, "bitmap replacement must retain native rendering");
+            let theme = super::super::theme::LIGHT;
+            let text = "全局默认，Windows 电量 20% & 100%";
+            let rect = R::new(8.0, 4.0, 200.0, 30.0);
+            actual.paint(&mut fonts, &theme, scale, 4.0, 440.0 / scale, 90.0 / scale, |p| {
+                p.rect(R::new(0.0, 4.0, 440.0 / scale, 90.0 / scale), theme.bg);
+                p.with_clip(R::new(15.0, 4.0, 175.0, 25.0), |p| {
+                    p.text(text, rect, 12.0, false, theme.text2, Align::Left);
+                });
+            });
+            expected.paint(&mut fonts, &theme, 1.0, 0.0, 440.0, 90.0, |p| {
+                p.rect(R::new(0.0, 0.0, 440.0, 90.0), theme.bg);
+            });
+            unsafe {
+                let dc = expected.dc as _;
+                let saved = wingdi::SaveDC(dc);
+                let font = fonts.get_native((12.0 * scale).round() as i32, false);
+                gdi_select_object(expected.dc, font);
+                wingdi::SetBkMode(dc, wingdi::TRANSPARENT as i32);
+                let c = theme.text2;
+                wingdi::SetTextColor(dc, ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255));
+                wingdi::IntersectClipRect(dc, (15.0 * scale).round() as i32, 0,
+                    (190.0 * scale).round() as i32, (25.0 * scale).round() as i32);
+                let mut area = winapi::shared::windef::RECT {
+                    left: (8.0 * scale).round() as i32, top: 0,
+                    right: (208.0 * scale).round() as i32, bottom: (30.0 * scale).round() as i32,
+                };
+                let text: Vec<u16> = text.encode_utf16().collect();
+                assert_ne!(winuser::DrawTextW(dc, text.as_ptr(), text.len() as i32, &mut area,
+                    winuser::DT_LEFT | winuser::DT_VCENTER | winuser::DT_SINGLELINE |
+                    winuser::DT_NOPREFIX | winuser::DT_END_ELLIPSIS), 0);
+                wingdi::RestoreDC(dc, saved);
+            }
+            for y in 0..90 {
+                for x in 0..440 {
+                    assert_eq!(unsafe { wingdi::GetPixel(actual.dc as _, x, y) },
+                        unsafe { wingdi::GetPixel(expected.dc as _, x, y) },
+                        "system text mismatch at scale {scale}, pixel {x},{y}");
+                }
+            }
+        }
+    }
 
     fn bitmap(canvas: &Canvas) -> winapi::um::wingdi::BITMAP {
         let mut bitmap = unsafe { std::mem::zeroed() };

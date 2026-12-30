@@ -42,6 +42,7 @@ fn model_name(model: u8) -> &'static str {
         0x06 => "Attack Shark X8 Plus",
         0x07 => "Attack Shark X11 SE",
         0x08 => "Attack Shark X8 Pro",
+        0x0e => "Attack Shark G3 Pro",
         0x10 => "Attack Shark X6 / R1",
         0x24 => "Attack Shark V6",
         0x47 => "IO Nova SE",
@@ -55,9 +56,37 @@ fn model_name(model: u8) -> &'static str {
 
 fn target(interface: &HidInterface) -> Target {
     let mut target = Target::new(BackendId::AttackShark, interface, 0);
-    target.name = "Attack Shark mouse".into();
+    target.name = if named_dell(interface) {
+        "DELL MS420DS"
+    } else if named_aoc(interface) {
+        AOC_NAME
+    } else {
+        "Attack Shark mouse"
+    }
+    .into();
     target.family = DeviceFamily::Mouse;
     target
+}
+
+// BatteryHub 3.1 GM3323D: the same collection as Fury, but ten levels
+// instead of a bitmap. Mode 01 also resembles another model's percentage.
+const AOC_NAME: &str = include!(concat!(env!("OUT_DIR"), "/gm3323d.in"));
+fn named_dell(i: &HidInterface) -> bool {
+    i.product.trim().eq_ignore_ascii_case("MS420DS")
+}
+
+fn named_aoc(i: &HidInterface) -> bool {
+    let name = i.product.trim();
+    name.eq_ignore_ascii_case("GM3323D")
+        || (!AOC_NAME.is_empty() && name.eq_ignore_ascii_case(AOC_NAME))
+}
+
+fn aoc_level(i: &HidInterface, frame: &[u8]) -> Option<(u8, bool)> {
+    let &[3, mode @ 0..=1, 0x40, state @ 1..=3, level @ 0..=10] = frame else {
+        return None;
+    };
+    (control(i) && i.feature_len == 0 && !named_dell(i) && (mode == 0 || named_aoc(i)))
+        .then_some((level * 10, state == 3))
 }
 
 fn decode(report: &[u8]) -> Option<Reading> {
@@ -124,7 +153,7 @@ fn read_with(
         return Err(UNAVAILABLE.into());
     }
     let deadline = Instant::now() + Duration::from_millis(WAIT_MS);
-    let mut frames = Vec::new();
+    let mut frames = Vec::with_capacity(2);
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         let started = Instant::now();
         let Some(report) = read_report(left.as_millis().max(1) as u32) else {
@@ -133,7 +162,28 @@ fn read_with(
             }
             continue;
         };
-        if let Some(reading) = decode(&report) {
+        if let Some((level, charging)) = aoc_level(interface, &report) {
+            return Ok(battery_snapshot(target.clone(), AOC_NAME, level, charging));
+        }
+        if named_aoc(interface) {
+            continue; // malformed ten-level reports are never raw percentages
+        }
+        let decoded = if named_dell(interface) {
+            match report.as_slice() {
+                &[3, model, 0x40 | 0x41, state @ 1..=3, level @ 0..=100] => Some(Reading {
+                    model,
+                    state,
+                    percent: if level <= 10 { level * 10 } else { level },
+                }),
+                _ => None,
+            }
+        } else {
+            decode(&report)
+        };
+        if let Some(reading) = decoded {
+            if frames.len() == 2 {
+                frames.remove(0);
+            }
             frames.push(reading);
             if frames.len() >= 2 && frames[frames.len() - 2] == reading {
                 break;
@@ -141,7 +191,7 @@ fn read_with(
         }
     }
 
-    let mut out_target = target.clone();
+    let out_target = target.clone();
     let Some(reading) = pick(&frames) else {
         return Ok(Snapshot {
             target: out_target,
@@ -154,14 +204,27 @@ fn read_with(
             sensor_mode: Default::default(),
         });
     };
-    out_target.name = model_name(reading.model).into();
+    Ok(battery_snapshot(
+        out_target,
+        if named_dell(interface) {
+            "DELL MS420DS"
+        } else {
+            model_name(reading.model)
+        },
+        reading.percent,
+        reading.state == 3,
+    ))
+}
+
+fn battery_snapshot(mut out_target: Target, name: &str, percent: u8, charging: bool) -> Snapshot {
+    out_target.name = name.into();
     out_target.verified_identity = true;
-    Ok(Snapshot {
+    Snapshot {
         target: out_target,
         battery: Some(Battery {
-            percent: Some(reading.percent),
+            percent: Some(percent),
             estimated_percent: None,
-            charging: Some(reading.state == 3),
+            charging: Some(charging),
             voltage_mv: None,
             approximate: false,
             level: None,
@@ -172,7 +235,7 @@ fn read_with(
         dpi: Dpi::default(),
         polling_rate: Default::default(),
         sensor_mode: Default::default(),
-    })
+    }
 }
 
 impl DeviceBackend for AttackShark {
@@ -197,6 +260,47 @@ impl DeviceBackend for AttackShark {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_dell_product_wins_over_shared_aoc_heartbeat() {
+        let mut i = interface(PID);
+        i.product = " ms420ds ".into();
+        for (raw, expected) in [(7, 70), (10, 100), (72, 72)] {
+            let report = vec![3, 0, 0x40, 1, raw];
+            assert_eq!(aoc_level(&i, &report), None);
+            let mut frames = [report.clone(), report].into_iter();
+            let s = read_with(&target(&i), |_| frames.next()).unwrap();
+            assert_eq!(s.target.name, "DELL MS420DS");
+            assert_eq!(s.battery.unwrap().percent, Some(expected));
+        }
+        assert_eq!(model_name(0x0e), "Attack Shark G3 Pro");
+    }
+
+    #[test]
+    fn aoc_ten_steps_share_the_native_reader_without_stealing_fury_or_other_models() {
+        let mut i = interface(PID);
+        assert_eq!(AOC_NAME, "AOC GM3323D");
+        assert_eq!(aoc_level(&i, &[3, 0, 64, 1, 7]), Some((70, false)));
+        assert_eq!(aoc_level(&i, &[3, 1, 64, 1, 7]), None);
+        assert_eq!(aoc_level(&i, &[3, 0, 64, 0x73, 7]), None);
+        i.product = " gm3323d ".into();
+        for level in 0..=10 {
+            let report = [3, 1, 64, 3, level];
+            assert_eq!(aoc_level(&i, &report), Some((10 * level, true)));
+            for end in 0..report.len() {
+                assert_eq!(aoc_level(&i, &report[..end]), None);
+            }
+        }
+        let t = target(&i);
+        let mut frames = [vec![3, 1, 64, 1, 11], vec![3, 1, 64, 2, 10]].into_iter();
+        let s = read_with(&t, |_| frames.next()).unwrap();
+        assert_eq!(s.target.key, t.key);
+        assert_eq!(s.target.name, AOC_NAME);
+        let b = s.battery.unwrap();
+        assert_eq!((b.percent, b.charging), (Some(100), Some(false)));
+        i.feature_len = 1;
+        assert_eq!(aoc_level(&i, &[3, 0, 64, 1, 7]), None);
+    }
 
     fn interface(product_id: u16) -> HidInterface {
         HidInterface {

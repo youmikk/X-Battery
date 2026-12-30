@@ -31,7 +31,7 @@ fn with_repo(f: impl FnOnce(&Repository)) {
             .as_nanos()
     ));
     fs::create_dir(&dir).unwrap();
-    let repo = Repository {
+    let repo = Repository { channel: Channel::Official,
         dir: dir.clone(),
         key: TEST_KEY,
         app: APP,
@@ -68,7 +68,7 @@ fn signed_capacity_boundary_installs_and_reloads_offline() {
     bundle.resize(verify::LIMIT, b' ');
     let key = recipe["public"].as_str().unwrap();
     with_repo(|temp| {
-        let repo = Repository {
+        let repo = Repository { channel: Channel::Official,
             dir: temp.dir.clone(),
             key,
             app: APP,
@@ -101,7 +101,7 @@ fn signed_combo_mouse_rule_matches_staged_data_after_install_and_restart() {
     let sample = [0xbb, 0xb0, 0x71, 0x60, 0x09, 0x01, 0x09];
     with_repo(|temp| {
         for kind in [Registry, WinRt] {
-            let repo = Repository {
+            let repo = Repository { channel: Channel::Official,
                 dir: cache_path(&temp.dir, kind).unwrap(),
                 key: fixture["public"].as_str().unwrap(), app: APP,
             };
@@ -153,7 +153,7 @@ fn signed_multi_vendor_update_survives_restart_and_falls_back_to_legacy() {
         Error::Signature
     );
     with_repo(|temp| {
-        let repo = Repository {
+        let repo = Repository { channel: Channel::Official,
             dir: temp.dir.clone(),
             key: fixture["public"].as_str().unwrap(),
             app: APP,
@@ -210,7 +210,7 @@ fn portable_and_msix_install_independently_from_the_registry_and_refresh_once() 
     let sample = [9, 67, 0, 0, 0, 0, 0, 0, 0];
     with_repo(|root| {
         assert_eq!(cache_path(&root.dir, Unknown), Err(Error::Disk));
-        let repo = |kind| Repository {
+        let repo = |kind| Repository { channel: Channel::Official,
             dir: cache_path(&root.dir, kind).unwrap(),
             key: fixture["public"].as_str().unwrap(),
             app: APP,
@@ -231,7 +231,7 @@ fn portable_and_msix_install_independently_from_the_registry_and_refresh_once() 
                 let dir = this.dir.clone();
                 let pack = mixed.clone();
                 c.start_with(install, move |candidate| {
-                    let repo = Repository { dir, key: &key, app: APP };
+                    let repo = Repository { channel: Channel::Official, dir, key: &key, app: APP };
                     update(candidate, &repo, &shared, || {
                         assert!(!install, "installation must use cached signed bytes");
                         registry::fetch(|url, _, _, _| {
@@ -450,4 +450,55 @@ fn failed_commit_or_interrupted_staging_keeps_previous_pointer() {
         repo.install(THIRD, &live).unwrap();
         assert_eq!(repo.startup().revision, 3);
     });
+}
+
+#[test]
+fn extension_is_optional_independent_and_survives_restart_until_uninstalled() {
+    let fixture:serde_json::Value = serde_json::from_str(include_str!("../../protocols/fixtures/batteryhub.json")).unwrap();
+    let public = fixture["public"].as_str().unwrap();
+    let first = serde_json::to_vec(&fixture["bundles"][0]).unwrap();
+    let next = serde_json::to_vec(&fixture["bundles"][1]).unwrap();
+    assert!(verify::verify(&first, public, "2.0.0").is_err());
+    assert!(verify::verify_for(SECOND, TEST_KEY, "2.0.0",Channel::BatteryHub).is_err());
+    assert!(verify::verify_for(&first, public,"1.6.1",Channel::BatteryHub).is_err());
+    with_repo(|official| {
+        official.install(SECOND,&official.startup()).unwrap();
+        assert_eq!(official.uninstall_extension(),Err(Error::Invalid));
+        let repo=Repository{channel:Channel::BatteryHub,dir:official.dir.join("batteryhub-v1"),key:public,app:"2.0.0-beta.1"};
+        use extension::{Action,execute};
+        let active=RwLock::new(repo.startup());
+        let view=extension::Extension::default();
+        assert_eq!(view.view().primary.1,Some(Action::Download));
+        assert!(!repo.dir.exists());
+        assert_eq!(active.read().unwrap().rules.count(),0);
+        assert!(execute(Action::Download,None,&repo,&active,|| Ok(vec![1])).is_err());
+        assert_eq!(repo.startup().rules.count(),0);
+        assert!(matches!(execute(Action::Download,None,&repo,&active,||Ok(first.clone())),Ok(Outcome::Installed)));
+        assert_eq!(repo.startup().rules.count(),1);
+        let Ok(Outcome::Ready(candidate)) = execute(Action::Check,None,&repo,&active,||Ok(next.clone())) else {panic!()};
+        assert_eq!(candidate.count,2);
+        assert_eq!(repo.startup().revision,2);
+        assert!(matches!(execute(Action::Install,Some(candidate),&repo,&active,||panic!()),Ok(Outcome::Installed)));
+        assert_eq!(repo.startup().rules.count(),2);
+        assert!(matches!(repo.install(&first,&repo.startup()),Err(Error::Older)));
+        assert!(execute(Action::Confirm,None,&repo,&active,||panic!()).is_ok());
+        assert_eq!(active.read().unwrap().rules.count(),0);
+        assert_eq!(repo.startup().revision,BASE);
+        assert_eq!(official.startup().revision,2);
+        assert_eq!(std::fs::read_dir(&repo.dir).unwrap().count(),1);
+    });
+}
+
+#[test]
+fn extension_profiles_reject_foreign_commands_and_duplicate_ids() {
+    let row=serde_json::json!({"id":"03F0:FA00","profile":"bh-raigor-03f0","name":"Example"});
+    for rows in [
+        serde_json::json!([row,row]),serde_json::json!([]),
+        serde_json::json!([{"id":"03F0:FA00","name":"test","profile":"bh-raigor-03f0","command":[1]}]),
+        serde_json::json!([{"id":"373B:FA00","name":"test","profile":"bh-raigor-03f0"}]),
+        serde_json::json!([{"id":"363C:FA00","name":"test","profile":"ajazz-hechi-363c"}]),
+    ] {
+        let data=serde_json::json!({"schema":1,"revision":2,"devices":rows}).to_string();
+        assert!(Rules::load_extension(&data,2).is_err());
+    }
 }

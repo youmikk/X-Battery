@@ -618,7 +618,7 @@ impl Canvas {
         let scale = Rc::new(Cell::new(if scale.is_finite() && scale > 0.5 { scale } else { 1.0 }));
         let me = Canvas {
             hwnd,
-            inner: Rc::new(RefCell::new(GfxCanvas::new())),
+            inner: Rc::new(RefCell::new(GfxCanvas::opaque())),
             fonts: Rc::new(RefCell::new(fonts)),
             ui: Rc::new(RefCell::new(Ui::default())),
             scale: Rc::clone(&scale),

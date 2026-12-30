@@ -7,6 +7,7 @@
 use crate::win32::{Handle, Rect};
 use core::ffi::c_void;
 mod render;
+mod legacy_layout;
 pub(crate) mod desktop;
 use std::{
     cell::{Cell, RefCell},
@@ -16,7 +17,7 @@ use std::{
         atomic::{AtomicU32, AtomicUsize, Ordering},
         Condvar, Mutex, OnceLock,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const CLASS_NAME: &str = "RBatteryTaskbarStrip";
@@ -118,7 +119,6 @@ static TRACKED_TASKBARS: OnceLock<Mutex<Vec<usize>>> = OnceLock::new();
 
 const EVENT_OBJECT_LOCATIONCHANGE: u32 = 0x800B;
 const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
-const OBJID_WINDOW: i32 = 0;
 
 type WinEventProc = unsafe extern "system" fn(
     hook: Handle,
@@ -154,33 +154,61 @@ fn untrack_taskbar(taskbar: Handle) {
 
 unsafe extern "system" fn taskbar_location_event_proc(
     _hook: Handle,
-    _event: u32,
+    event: u32,
     hwnd: Handle,
-    id_object: i32,
-    id_child: i32,
+    _id_object: i32,
+    _id_child: i32,
     _event_thread: u32,
     _event_time: u32,
 ) {
-    if id_object != OBJID_WINDOW || id_child != 0 || hwnd.is_null() {
-        return;
-    }
-    let tracked = tracked_taskbars()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .contains(&(hwnd as usize));
-    if !tracked {
-        return;
-    }
-    if LOCATION_SYNC_PENDING.swap(1, Ordering::AcqRel) == 0 {
-        let notify = NOTIFY_WINDOW.load(Ordering::Relaxed) as Handle;
-        let message = CLICK_MESSAGE.load(Ordering::Relaxed);
-        if !notify.is_null() && message != 0 {
-            unsafe { PostMessageW(notify, message, CLICK_REPAINT, 0) };
-        } else {
-            LOCATION_SYNC_PENDING.store(0, Ordering::Release);
+    if hwnd.is_null() || !is_taskbar_layout_event(event) { return; }
+    let class = window_class_name(hwnd);
+    if !is_layout_host_class(&class) { return; }
+    let tracked = tracked_taskbars().lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let mut parent = hwnd;
+    for _ in 0..8 {
+        if tracked.contains(&(parent as usize)) {
+            if let Ok(mut state) = uia_hub().0.lock() {
+                if state.targets.contains(&(parent as usize)) {
+                    state.request_refresh(Instant::now(), true);
+                    uia_hub().1.notify_all();
+                }
+            }
+            // Win10 needs the measured button edge first. Other hosts (the
+            // Win11 XAML frame/notification area included) also move directly.
+            if !matches!(class.to_ascii_lowercase().as_str(), "mstasklistwclass" | "mstaskswwclass") {
+                request_layout_sync();
+            }
+            return;
         }
+        parent = unsafe { GetParent(parent) };
+        if parent.is_null() { break; }
     }
 }
+
+fn is_taskbar_layout_event(event: u32) -> bool {
+    matches!(event, 0x8000..=0x8004 | EVENT_OBJECT_LOCATIONCHANGE)
+}
+
+fn is_layout_host_class(class: &str) -> bool {
+    matches!(class.to_ascii_lowercase().as_str(),
+        "shell_traywnd" | "shell_secondarytraywnd" | "mstasklistwclass" | "mstaskswwclass"
+        | "traynotifywnd" | "trayclockwclass" | "clockbutton" | "rebarwindow32"
+        | "toolbarwindow32" | "syspager" | "taskbarframe" | "desktopwindowxamlsource"
+        | "windows.ui.composition.desktopwindowcontentbridge"
+        | "windows.ui.input.inputsite.windowclass")
+}
+
+fn request_layout_sync() {
+    if LOCATION_SYNC_PENDING.swap(1, Ordering::AcqRel) != 0 { return; }
+    let notify = NOTIFY_WINDOW.load(Ordering::Relaxed) as Handle;
+    let message = CLICK_MESSAGE.load(Ordering::Relaxed);
+    if notify.is_null() || message == 0
+        || unsafe { PostMessageW(notify, message, CLICK_REPAINT, 0) } == 0 {
+        LOCATION_SYNC_PENDING.store(0, Ordering::Release);
+    }
+}
+
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MonitorOption {
@@ -390,7 +418,7 @@ impl StripInstance {
             if pid != 0 && tid != 0 {
                 unsafe {
                     SetWinEventHook(
-                        EVENT_OBJECT_LOCATIONCHANGE,
+                        0x8000, // EVENT_OBJECT_CREATE, including task-list child events
                         EVENT_OBJECT_LOCATIONCHANGE,
                         ptr::null_mut(),
                         taskbar_location_event_proc,
@@ -597,6 +625,16 @@ impl StripInstance {
             return;
         }
         let mut obstacles = collect_taskbar_obstacles(taskbar, hwnd, bar, tray_rect);
+        if !has_win11_xaml_taskbar(taskbar) {
+            // Without a measured button edge the strip must not cover Start or an app.
+            let Some(edge) = uia_span_for(taskbar as usize).and_then(|span| span.buttons_right) else {
+                self.hide_now();
+                return;
+            };
+            if let Some(buttons) = legacy_buttons_obstacle(bar, tray_rect, edge) {
+                obstacles.push(buttons);
+            }
+        }
         if let Some(widgets_rect) = detect_win11_widgets_obstacle(taskbar, bar, scale, self.is_primary) {
             obstacles.push(widgets_rect);
         }
@@ -1050,16 +1088,15 @@ impl TaskbarWidget {
             instances.push(StripInstance::new(hwnd, bar, is_primary));
         }
 
-        let secondary_xaml: Vec<usize> = instances
+        let measured_bars: Vec<usize> = instances
             .iter()
             .filter(|s| {
-                !s.is_primary
-                    && find_tray_notify(s.taskbar).is_null()
-                    && has_win11_xaml_taskbar(s.taskbar)
+                !has_win11_xaml_taskbar(s.taskbar)
+                    || (!s.is_primary && find_tray_notify(s.taskbar).is_null())
             })
             .map(|s| s.taskbar as usize)
             .collect();
-        update_uia_targets(secondary_xaml);
+        update_uia_targets(measured_bars);
     }
 
     fn paint_and_position(&self) {
@@ -1160,6 +1197,7 @@ fn detect_tray_rect(taskbar: Handle, bar: Rect, is_primary: bool, scale: f32) ->
 struct SecondarySpan {
     measured: bool,
     clock_left: Option<i32>,
+    buttons_right: Option<i32>,
 }
 
 #[derive(Default)]
@@ -1167,6 +1205,37 @@ struct UiaState {
     targets: Vec<usize>,
     spans: HashMap<usize, SecondarySpan>,
     dirty: bool,
+    generation: u64,
+    follow_until: Option<Instant>,
+}
+
+impl UiaState {
+    fn request_refresh(&mut self, now: Instant, follow_animation: bool) {
+        self.dirty = true;
+        self.generation = self.generation.wrapping_add(1);
+        if follow_animation { self.follow_until = Some(now + Duration::from_millis(800)); }
+    }
+
+    fn poll_interval(&self, now: Instant) -> Duration {
+        if self.follow_until.is_some_and(|until| now < until) {
+            Duration::from_millis(40)
+        } else {
+            Duration::from_secs(1)
+        }
+    }
+
+    fn publish(&mut self, generation: u64, updates: Vec<(usize, SecondarySpan)>) -> bool {
+        // An Explorer event during a COM query makes that result obsolete.
+        // The dirty flag schedules another query without waiting for a timer.
+        if generation != self.generation { return false; }
+        let mut changed = false;
+        for (bar, span) in updates {
+            if self.targets.contains(&bar) {
+                changed |= self.spans.insert(bar, span) != Some(span);
+            }
+        }
+        changed
+    }
 }
 
 fn uia_hub() -> &'static (Mutex<UiaState>, Condvar) {
@@ -1194,8 +1263,8 @@ fn update_uia_targets(targets: Vec<usize>) {
         let changed = state.targets != targets;
         state.targets = targets.clone();
         state.spans.retain(|k, _| targets.contains(k));
-        if changed && !state.targets.is_empty() {
-            state.dirty = true;
+        if changed {
+            state.request_refresh(Instant::now(), false);
             uia_hub().1.notify_all();
         }
     }
@@ -1228,7 +1297,7 @@ fn uia_worker_loop() {
 
     let (lock, cv) = uia_hub();
     loop {
-        let targets = {
+        let (targets, generation) = {
             let mut state = match lock.lock() {
                 Ok(g) => g,
                 Err(p) => p.into_inner(),
@@ -1240,36 +1309,32 @@ fn uia_worker_loop() {
                 };
             }
             if !state.dirty {
-                let (next, _) = match cv.wait_timeout(state, Duration::from_secs(3)) {
+                let interval = state.poll_interval(Instant::now());
+                let (next, _) = match cv.wait_timeout(state, interval) {
                     Ok(res) => res,
                     Err(p) => p.into_inner(),
                 };
                 state = next;
             }
             state.dirty = false;
-            state.targets.clone()
+            (state.targets.clone(), state.generation)
         };
         if targets.is_empty() {
             continue;
         }
         let mut updates = Vec::with_capacity(targets.len());
         for bar in targets {
-            let span = measure_secondary_clock(uia.as_ref(), bar as Handle);
+            let span = if !has_win11_xaml_taskbar(bar as Handle) {
+                SecondarySpan { measured: true, clock_left: None,
+                    buttons_right: legacy_layout::measure((bar as Handle).cast()) }
+            } else { measure_secondary_clock(uia.as_ref(), bar as Handle) };
             updates.push((bar, span));
         }
-        let mut notify_repaint = false;
-        if let Ok(mut state) = lock.lock() {
-            for (bar, span) in updates {
-                if state.targets.contains(&bar) {
-                    let prev = state.spans.insert(bar, span);
-                    if prev != Some(span) {
-                        notify_repaint = true;
-                    }
-                }
-            }
-        }
-        if notify_repaint {
-            request_hover_repaint();
+        let changed = lock.lock().is_ok_and(|mut state| state.publish(generation, updates));
+        if changed {
+            // Moving an unchanged raster avoids font/icon work on every
+            // animation frame and keeps the UI thread responsive.
+            request_layout_sync();
         }
     }
 }
@@ -1288,18 +1353,21 @@ fn measure_secondary_clock(
         return SecondarySpan {
             measured: false,
             clock_left: None,
+            buttons_right: None,
         };
     }
     let Some(uia) = uia else {
         return SecondarySpan {
             measured: true,
             clock_left: None,
+            buttons_right: None,
         };
     };
     let Ok(root) = (unsafe { uia.ElementFromHandle(HWND(bar)) }) else {
         return SecondarySpan {
             measured: false,
             clock_left: None,
+            buttons_right: None,
         };
     };
     let prop = VARIANT::from(BSTR::from("SystemTrayIcon"));
@@ -1307,6 +1375,7 @@ fn measure_secondary_clock(
         return SecondarySpan {
             measured: true,
             clock_left: None,
+            buttons_right: None,
         };
     };
     let mut clock_left: Option<i32> = None;
@@ -1325,6 +1394,7 @@ fn measure_secondary_clock(
     SecondarySpan {
         measured: true,
         clock_left,
+        buttons_right: None,
     }
 }
 
@@ -1679,7 +1749,11 @@ fn strip_origin_x(
     }
 }
 
-/// 判断窗口类名是否属于 Windows 原生任务栏骨架/容器控件（不应视作第三方贴图障碍）。
+// Reserve the actual button strip, including Start and pinned apps.
+fn legacy_buttons_obstacle(bar: Rect, tray: Rect, right: i32) -> Option<Rect> {
+    (right > bar.left).then_some(Rect::new(bar.left, bar.top, right.min(tray.left), bar.bottom))
+}
+
 fn is_builtin_taskbar_child_class(class_name: &str) -> bool {
     matches!(
         class_name.to_ascii_lowercase().as_str(),
@@ -2133,6 +2207,67 @@ mod tests {
         }
         updates.run(false, |recreate| assert!(recreate));
         assert!(!updates.pending.get());
+    }
+
+    #[test]
+    fn win10_create_and_destroy_follow_the_button_animation_then_return_to_idle() {
+        let start = Instant::now();
+        let mut state = UiaState::default();
+        assert_eq!(state.poll_interval(start), Duration::from_secs(1));
+        for event in [0x8000, 0x8001, 0x8002, 0x8003, 0x8004, 0x800b] {
+            assert!(is_taskbar_layout_event(event));
+        }
+        assert!(!is_taskbar_layout_event(0x8005)); // Focus changes do not move a button.
+        assert!(is_layout_host_class("Windows.UI.Composition.DesktopWindowContentBridge"));
+        assert!(is_layout_host_class("TrayNotifyWnd"));
+        assert!(!is_layout_host_class("tooltips_class32"));
+        assert!(!is_layout_host_class(CLASS_NAME)); // Do not react to our own relocation.
+        state.request_refresh(start, true); // New application button.
+        assert!(state.dirty);
+        assert_eq!(state.poll_interval(start), Duration::from_millis(40));
+        assert_eq!(state.poll_interval(start + Duration::from_millis(799)), Duration::from_millis(40));
+        // Another button can disappear before the previous animation ends.
+        state.request_refresh(start + Duration::from_millis(700), true);
+        assert_eq!(state.poll_interval(start + Duration::from_millis(900)), Duration::from_millis(40));
+        assert_eq!(state.poll_interval(start + Duration::from_millis(1500)), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn taskbar_event_during_measurement_cannot_restore_an_obsolete_button_edge() {
+        let mut state = UiaState { targets: vec![42], ..Default::default() };
+        let span = |edge| SecondarySpan { measured: true, clock_left: None, buttons_right: Some(edge) };
+        assert!(state.publish(state.generation, vec![(42, span(400))]));
+        let in_flight = state.generation;
+        state.request_refresh(Instant::now(), true);
+        assert!(!state.publish(in_flight, vec![(42, span(500))]));
+        assert_eq!(state.spans[&42].buttons_right, Some(400));
+        assert!(state.dirty);
+        assert!(state.publish(state.generation, vec![(42, span(600))]));
+        assert_eq!(state.spans[&42].buttons_right, Some(600));
+        // Repeated animation samples with the same bounds do not redraw.
+        assert!(!state.publish(state.generation, vec![(42, span(600))]));
+        state.targets.clear();
+        assert!(!state.publish(state.generation, vec![(42, span(700))]));
+    }
+
+    #[test]
+    fn win10_left_position_starts_after_task_buttons_and_never_overlays_them() {
+        use crate::settings::TaskbarPosition;
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let px = |value: f32| (value * scale).round() as i32;
+            let bar = Rect::new(px(-1920.0), px(1040.0), 0, px(1080.0));
+            let tray = Rect::new(px(-256.0), bar.top, 0, bar.bottom);
+            let task_right = px(-1420.0);
+            let occupied = legacy_buttons_obstacle(bar, tray, task_right).unwrap();
+            let width = px(240.0);
+            let x = place_strip(bar, tray, width, scale, TaskbarPosition::Left, &[occupied]).unwrap();
+            assert!(x >= task_right + px(4.0));
+            assert!(x + width < tray.left);
+            let crowded = legacy_buttons_obstacle(bar, tray, tray.left - px(20.0)).unwrap();
+            assert!(place_strip(bar, tray, width, scale, TaskbarPosition::Left, &[crowded]).is_none());
+            let beyond = legacy_buttons_obstacle(bar, tray, tray.right).unwrap();
+            assert!(place_strip(bar, tray, width, scale, TaskbarPosition::Left, &[beyond]).is_none());
+        }
     }
 
     #[test]

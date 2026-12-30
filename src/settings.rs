@@ -236,6 +236,8 @@ pub struct Settings {
     /// MSIX 版是否在设备充至 100% 时通过 Windows 通知提醒拔线。
     pub notify_full_battery: bool,
     /// MSIX 版是否自动检查微软商店更新（默认开启；关闭后不再自动检查，但仍可手动检查）。
+    pub github_acceleration: bool,
+    pub github_prefix: String,
     pub auto_check_updates: bool,
     /// MSIX 版在开启自动检查更新后，是否于后台检测到新版本时发送 Windows 系统通知（默认开启）。
     pub notify_updates: bool,
@@ -293,6 +295,8 @@ impl Default for Settings {
             notify_low_battery: true,
             low_battery_threshold: DEFAULT_LOW_BATTERY_THRESHOLD,
             notify_full_battery: false,
+            github_acceleration: false,
+            github_prefix: String::new(),
             auto_check_updates: true,
             notify_updates: true,
             close_mode: "ask".to_string(),
@@ -477,6 +481,14 @@ impl Settings {
                         "notify_full_battery={v} 不是布尔值（true/false），已忽略"
                     )),
                 },
+                "github_acceleration" => s.github_acceleration = parse_bool(v).unwrap_or(false),
+                "github_prefix" => {
+                    if let Some(prefix) = crate::store::portable::normalize_prefix(v) {
+                        s.github_prefix = prefix;
+                    } else {
+                        warnings.push("GitHub acceleration address ignored".into());
+                    }
+                }
                 "auto_check_updates" => match parse_bool(v) {
                     Some(b) => s.auto_check_updates = b,
                     None => warnings.push(format!(
@@ -676,6 +688,7 @@ impl Settings {
             self.notify_full_battery
         ));
         s.push_str("# Microsoft Store 版本是否自动检查更新（true/false，默认 true）。\n");
+        s.push_str(&format!("github_acceleration={}\ngithub_prefix={}\n", self.github_acceleration, self.github_prefix));
         s.push_str(&format!(
             "auto_check_updates={}\n",
             self.auto_check_updates
@@ -1660,5 +1673,21 @@ mod preset_tests {
         let (bad, warnings) = Settings::parse_collect("tray_multi_icons=maybe\n");
         assert!(!bad.tray_multi_icons);
         assert_eq!(warnings.len(), 1);
+    }
+}
+
+#[test]
+fn github_acceleration_defaults_off_and_restores_user_prefix() {
+    assert!(!Settings::default().github_acceleration);
+    let (cfg,warnings) = Settings::parse_collect("github_acceleration=true\ngithub_prefix=https://Example.org/proxy\n");
+    assert!(warnings.is_empty());
+    assert!(cfg.github_acceleration);
+    let (loaded,_) = Settings::parse_collect(&cfg.to_text());
+    assert_eq!(loaded.github_prefix, "https://example.org/proxy/");
+    assert!(loaded.github_acceleration);
+    for malformed in ["https://test.org/?key=x","https://user@test.org","https://test.org/a/../",
+        "http://test.org","https://test.org/https://github.com","https://test.org/path#fragment",
+        "https://bad.org/\r\nHost:a"] {
+        assert!(crate::store::portable::normalize_prefix(malformed).is_none());
     }
 }

@@ -226,6 +226,37 @@ fn map_winhttp_error(code: u32) -> Failure {
     }
 }
 
+pub(crate) const DEFAULT_PREFIX: &str = "https://gh-proxy.com/";
+
+pub(crate) fn normalize_prefix(raw: &str) -> Option<String> {
+    let value = raw.trim();
+    if value.is_empty() { return Some(String::new()); }
+    if value.len() > 128 || !value.is_ascii() { return None; }
+    let (host, _, path) = parse_https_url(value)?;
+    if host.split('.').count() < 2 || host.split('.').any(|part| part.is_empty()
+        || part.starts_with('-') || part.ends_with('-')
+        || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        || path.split('/').any(|part| part == "." || part == "..")
+        || !path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._~-".contains(&b))
+        || path.contains("//") {return None;}
+    let normalized = format!("https://{host}{}/",path.trim_end_matches('/'));
+    (normalized.len() <= 128).then_some(normalized)
+}
+
+fn acceleration() -> Option<String> {
+    if crate::paths::in_adaptation() { return None; }
+    let (cfg,_) = crate::settings::try_load().ok()?;
+    if !cfg.github_acceleration { return None; }
+    Some(if cfg.github_prefix.is_empty() {DEFAULT_PREFIX.into()} else {cfg.github_prefix})
+}
+
+pub(crate) fn accelerated_pack(tag:&str, limit:usize) -> Option<Vec<u8>> {
+    let prefix = acceleration()?;
+    let url = format!("{prefix}https://raw.githubusercontent.com/youmikk/X-Battery/device-packs/{tag}.json");
+    http_get(&url, "application/octet-stream, application/json, text/plain", limit, Duration::from_secs(12),
+        &AtomicBool::new(false), None, Origin::Accelerator).ok()
+}
+
 pub(crate) fn registry_get(url: &str, accept: &str, limit: usize, bearer: Option<&str>) -> Result<Vec<u8>, Failure> {
     http_get(url, accept, limit, Duration::from_secs(25), &AtomicBool::new(false), None, Origin::Registry(bearer))
 }
@@ -233,6 +264,7 @@ pub(crate) fn registry_get(url: &str, accept: &str, limit: usize, bearer: Option
 #[derive(Clone, Copy)]
 enum Origin<'a> {
     Releases,
+    Accelerator,
     Registry(Option<&'a str>),
 }
 
@@ -305,6 +337,9 @@ fn http_get(
         if cancel.load(Ordering::Acquire) {
             return Err(Failure::Unexpected);
         }
+        if matches!(origin, Origin::Accelerator) && hop > 0 {
+            return Err(Failure::Unexpected);
+        }
         if matches!(origin, Origin::Releases) && !is_trusted_download_url(&url) {
             return Err(Failure::Unexpected);
         }
@@ -353,7 +388,7 @@ fn http_get(
                 (&mut disable as *mut u32).cast(),
                 4,
             );
-            if matches!(origin, Origin::Registry(_)) && (policy_ok == 0 || disable_ok == 0) {
+            if matches!(origin, Origin::Registry(_) | Origin::Accelerator) && (policy_ok == 0 || disable_ok == 0) {
                 return Err(Failure::Unexpected);
             }
         }
@@ -610,7 +645,17 @@ pub fn start_install(release: PortableRelease, hidden: bool) -> PortablePending 
             let sha_text = std::str::from_utf8(&sha_bytes).map_err(|_| Failure::Unexpected)?;
             let expected_sha = parse_sha256_file(sha_text).ok_or(Failure::Unexpected)?;
 
-            let exe_bytes = http_get(
+            // The checksum and release metadata always come from GitHub.
+            // A mirror receives only a public release URL and no credentials.
+            let mirrored = acceleration().filter(|_| release.exe_url.starts_with(
+                "https://github.com/youmikk/X-Battery/releases/download/")).and_then(|prefix| {
+                http_get(&format!("{prefix}{}",release.exe_url),"application/octet-stream",
+                    MAX_EXE_BYTES,Duration::from_secs(60),&cancel_bg,Some(&percent_bg),
+                    Origin::Accelerator).ok()
+            }).filter(|data| sha256_hex(data).is_ok_and(|sha|sha.eq_ignore_ascii_case(&expected_sha)));
+            let exe_bytes = if let Some(data) = mirrored { data } else {
+                percent_bg.store(0, Ordering::Release);
+                http_get(
                 &release.exe_url,
                 "application/octet-stream",
                 MAX_EXE_BYTES,
@@ -618,7 +663,8 @@ pub fn start_install(release: PortableRelease, hidden: bool) -> PortablePending 
                 &cancel_bg,
                 Some(&percent_bg),
                 Origin::Releases,
-            )?;
+            )?
+            };
             if cancel_bg.load(Ordering::Acquire) {
                 return Ok(PortableCompletion::Canceled);
             }

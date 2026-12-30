@@ -164,6 +164,34 @@ fn run(backend: BackendId, group: &str, mailbox: &Mailbox, shared: &Arc<Mutex<Sh
         |command| run_cmd(command, None), || notice.notice());
 }
 
+// One compatibility candidate per physical group. Keep the retry state with
+// the worker so it disappears on unplug. A forced rescan bypasses the timer.
+#[derive(Default)]
+struct SilentReceiver {
+    last: Option<(String, u64, Instant)>,
+    failures: u8,
+}
+
+impl SilentReceiver {
+    fn waiting(&self, key: &str, sequence: u64, now: Instant) -> bool {
+        self.last.as_ref().is_some_and(|(previous, seen, until)|
+            key == previous && sequence == *seen && now < *until)
+    }
+
+    fn observe(&mut self, key: &str, sequence: u64, live: bool, now: Instant) {
+        if live {
+            *self = Self::default();
+            return;
+        }
+        if self.last.as_ref().is_none_or(|(previous, seen, _)| key != previous || sequence != *seen) {
+            self.failures = 0;
+        }
+        self.failures = (self.failures + 1).min(4);
+        let delay = Duration::from_secs(15 << (self.failures - 1));
+        self.last = Some((key.to_owned(), sequence, now + delay));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_with(backend: BackendId, group: &str, mailbox: &Mailbox, shared: &Arc<Mutex<Shared>>,
     signal: &Signal, mut read: impl FnMut(&Target, bool) -> Result<Snapshot, String>,
@@ -171,6 +199,7 @@ fn run_with(backend: BackendId, group: &str, mailbox: &Mailbox, shared: &Arc<Mut
     let mut configured = BTreeMap::<String, (Instant, u64, bool)>::new();
     let mut responding = BTreeSet::new();
     let mut stage_input = None;
+    let mut retry = SilentReceiver::default();
     while let Some(mut request) = mailbox.next() {
         if signal.shutdown.load(Ordering::Relaxed) { break; }
         request.targets.sort_by_key(|target| !responding.contains(&(target.channel_key(), target.address)));
@@ -182,12 +211,19 @@ fn run_with(backend: BackendId, group: &str, mailbox: &Mailbox, shared: &Arc<Mut
             if commands(backend, group, shared, mailbox, signal, &mut execute, &notify) { configured.clear(); }
             if mailbox.stopped.load(Ordering::Acquire) || signal.shutdown.load(Ordering::Relaxed) { return; }
             let generation = *lock_shared(shared).source_channel_gen.entry((backend, group.to_string())).or_default();
+            if target.is_batteryhub() && retry.waiting(&target.key, request.sequence, Instant::now()) {
+                continue;
+            }
             let result = if backend == BackendId::AulaSc580Se {
                 let result = crate::win32::HidApi::load().and_then(|api|
                     crate::backends::aula_sc580se::read_with_input(&api, target, Some(&mut stage_input)));
                 if result.is_err() { stage_input = None; }
                 result
             } else { read(target, false) };
+            if target.is_batteryhub() {
+                retry.observe(&target.key, request.sequence,
+                    result.as_ref().is_ok_and(|s| s.connected && s.battery.is_some()), Instant::now());
+            }
             if result.is_ok() { sampled.push(target.clone()); }
             if result.as_ref().is_ok_and(|snapshot| lock_shared(shared).devices.values()
                 .filter_map(|device| device.basic.as_ref()).any(|stored|
@@ -282,7 +318,8 @@ fn publish(shared: &Arc<Mutex<Shared>>, mailbox: &Mailbox, target: &Target,
         command.basic_target().is_some_and(|pending| crate::backends::communication_group(pending)
             == crate::backends::communication_group(target)))) { return false; }
     let Some(scan) = state.source_discoveries.get(&target.backend) else { return false; };
-    if !scan.targets.iter().any(|current| current.same_channel(target) && same_descriptor(current, target)) { return false; }
+    if !scan.targets.iter().any(|current| current.same_channel(target) && current.is_batteryhub() == target.is_batteryhub()
+        && same_descriptor(current, target)) { return false; }
     let mut poll = scan.presence.clone();
     match result {
         Ok(snapshot) => {
@@ -336,6 +373,8 @@ pub(super) fn pending_readings(state: &Shared) -> Vec<crate::device::DeviceReadi
     let mut pending = Vec::new();
     for scan in state.source_discoveries.values() {
         for (_, targets) in groups(&scan.targets) {
+            // An upstream ID alone is not evidence of a connected battery.
+            if targets.iter().all(Target::is_batteryhub) { continue; }
             if targets.iter().any(|target| state.rapoo_devices.card_key(target)
                 .is_some_and(|key| state.devices.contains_key(key))) { continue; }
             if targets.iter().any(|target| state.devices.values().any(|device| device.basic.as_ref()
@@ -343,9 +382,9 @@ pub(super) fn pending_readings(state: &Shared) -> Vec<crate::device::DeviceReadi
             if state.devices.values().any(|device| device.basic.as_ref().is_some_and(|snapshot|
                 targets.iter().any(|target| snapshot.target.same_channel(target)
                     || (target.backend == BackendId::ReadonlyTable && snapshot.target.backend.precedes_readonly_table()
-                        && snapshot.connected && snapshot.target.same_hid_path(target))
+                        && snapshot.connected && snapshot.target.overlaps_reader(target))
                     || (target.backend == BackendId::StandardHid && snapshot.target.backend.precedes_standard()
-                        && snapshot.connected && snapshot.target.same_hid_path(target))))) { continue; }
+                        && snapshot.connected && snapshot.target.overlaps_reader(target))))) { continue; }
             let target = &targets[0];
             let receiver = targets.len() > 1 || target.hid().is_ok_and(|interface| {
                 let name = interface.product.to_ascii_lowercase();
@@ -985,4 +1024,19 @@ mod tests {
         }, |_| panic!("no writes"), || ());
         assert_eq!(calls, vec![1, 2, 3, 3]);
     }
+}
+
+#[test]
+fn silent_receiver_retries_are_bounded_and_refreshable() {
+    let mut retry = SilentReceiver::default();
+    let now = Instant::now();
+    for seconds in [15, 30, 60, 120, 120] {
+        retry.observe("mouse", 1, false, now);
+        assert!(retry.waiting("mouse", 1, now + Duration::from_secs(seconds - 1)));
+        assert!(!retry.waiting("mouse", 1, now + Duration::from_secs(seconds)));
+        assert!(!retry.waiting("mouse", 2, now));
+        assert!(!retry.waiting("keyboard", 1, now));
+    }
+    retry.observe("mouse", 1, true, now);
+    assert!(!retry.waiting("mouse", 1, now));
 }

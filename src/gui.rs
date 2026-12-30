@@ -2389,7 +2389,11 @@ pub fn run(
                                     Err(error) => Err(error.clone()),
                                 };
                                 match scan_result {
-                                    Ok(scan) => {
+                                    Ok(mut scan) => {
+                                        if backend == crate::backends::BackendId::ReadonlyTable {
+                                            crate::backends::filter_batteryhub(&mut scan.targets,
+                                                cached_scans.values().flat_map(|s| &s.targets));
+                                        }
                                         let had_cached = cached_scans.contains_key(&backend);
                                         if scan.targets.is_empty() {
                                             cached_scans.remove(&backend);
@@ -2689,6 +2693,20 @@ pub fn run(
                         if installed { signal_min.request_refresh(); }
                         canvas_min.invalidate();
                     }
+                    if let Some(changed) = canvas_min.with_ui_mut(|ui| ui.extension_pack.poll()) {
+                        if changed {
+                            let mut state = lock_shared(&shared_language);
+                            state.devices.retain(|_, d| !d.basic.as_ref().is_some_and(|s| s.target.is_batteryhub()));
+                            if let Some(scan) = state.source_discoveries.get_mut(&crate::backends::BackendId::ReadonlyTable) {
+                                scan.targets.retain(|t| !t.is_batteryhub());
+                            }
+                            state.rebuild_readings();
+                            drop(state);
+                            signal_min.request_refresh();
+                            sender_min.notice();
+                        }
+                        canvas_min.invalidate();
+                    }
                     // 按需低频检查未关闭反馈的新开发者回复：启动后 30 秒首查，此后每 45 分钟查一次；
                     // 本地无未关闭反馈时 poll_unread_replies 直接零流量返回。
                     let now = std::time::Instant::now();
@@ -2908,6 +2926,21 @@ pub fn run(
                 }
                 lock_shared(&shared_e).expire_readings();
                 for request in name_dialog.take_requests() {
+                    if request.key == crate::ui::device_name::PROXY_KEY {
+                        let result = crate::store::portable::normalize_prefix(&request.name)
+                            .ok_or_else(|| crate::ui::feedback::text("请输入有效的 HTTPS 地址前缀", "Enter a valid HTTPS prefix").to_owned())
+                            .and_then(|prefix| {
+                                let mut state = lock_shared(&shared_e);
+                                let mut cfg = state.cfg.clone();
+                                cfg.github_prefix = prefix;
+                                settings::save(&cfg)?;
+                                state.cfg = cfg;
+                                Ok(())
+                            });
+                        name_dialog.finish(result.as_ref().err().map(String::as_str));
+                        canvas.repaint_now();
+                        continue;
+                    }
                     crate::diagnostics::event(
                         "device_rename_requested",
                         &format!(

@@ -6,7 +6,9 @@ param(
     [Parameter(Mandatory, ParameterSetName='Sign')][string]$Source,
     [Parameter(Mandatory, ParameterSetName='Sign')][string]$Minimum,
     [Parameter(Mandatory, ParameterSetName='Sign')][string]$Before,
-    [Parameter(ParameterSetName='Sign')][switch]$ActionsKey
+    [Parameter(ParameterSetName='Sign')][switch]$ActionsKey,
+    [Parameter(ParameterSetName='Sign')][switch]$BatteryHub,
+    [Parameter(Mandatory,ParameterSetName='HubFixtures')][switch]$HubFixtures
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
@@ -18,7 +20,7 @@ function New-SignedBundle($Signer, [byte[]]$Bytes, $Min, $Max) {
     $data = $utf8.GetString($Bytes) | ConvertFrom-Json
     if (($data.devices.Count + $data.queries.Count) -gt 4096) { throw 'Too many device records' }
     $manifest = [ordered]@{
-        id='x-battery.rapoo-passive'; schema=1; revision=$data.revision
+        id=$(if ($BatteryHub -or $HubFixtures) {'x-battery.batteryhub'} else {'x-battery.rapoo-passive'}); schema=1; revision=$data.revision
         min_app=$Min; before_app=$Max; bytes=$Bytes.Length
         sha256=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
     }
@@ -34,6 +36,19 @@ function New-SignedBundle($Signer, [byte[]]$Bytes, $Min, $Max) {
 
 $signer = [Security.Cryptography.ECDsaCng]::new(256)
 try {
+    if ($HubFixtures) {
+        $pub = $signer.Key.Export([Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+        $signed = foreach ($number in 2,3) {
+            $row = [ordered]@{id='03F0:FA00';profile='bh-raigor-03f0';name='Example only'}
+            $rows = @($row)
+            if ($number -eq 3) { $rows += [ordered]@{id='03F0:FA01';profile='bh-raigor-03f0';name='New model'} }
+            $data = [ordered]@{schema=1;revision=$number;devices=$rows} | ConvertTo-Json -Compress -Depth 5
+            New-SignedBundle $signer $utf8.GetBytes($data) '2.0.0' '3.0.0' | ConvertFrom-Json
+        }
+        $fixture = [ordered]@{public=[Convert]::ToBase64String($pub);bundles=$signed}
+        [IO.File]::WriteAllText("$repo/protocols/fixtures/batteryhub.json", ($fixture | ConvertTo-Json -Depth 5), $utf8)
+        return
+    }
     if ($TestFixtures) {
         # Generate a disposable test identity. Never sign synthetic devices with the release key.
         $dir = Join-Path $repo 'protocols/fixtures'
@@ -112,9 +127,11 @@ try {
     $temp = Join-Path $out ("pending-" + [guid]::NewGuid().ToString('N') + ".json")
     try {
         [IO.File]::WriteAllText($temp, $bundle, $utf8)
-        & $probe pack-verify $temp | Out-Host
+        $operation = if ($BatteryHub) { 'pack-batteryhub-verify' } else { 'pack-verify' }
+        $filename = if ($BatteryHub) { 'batteryhub-v1.json' } else { 'rapoo-passive-v1.json' }
+        & $probe $operation $temp | Out-Host
         if ($LASTEXITCODE) { throw 'Pack failed verification. Rebuild x-battery.exe and check the input.' }
-        [IO.File]::Move($temp, "$out/rapoo-passive-v1.json", $true)
+        [IO.File]::Move($temp, "$out/$filename", $true)
     } finally { [IO.File]::Delete($temp) }
-    Write-Host "Verified local output: $out/rapoo-passive-v1.json"
+    Write-Host "Verified local output: $out/$filename"
 } finally { $signer.Dispose() }

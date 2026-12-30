@@ -122,9 +122,9 @@ fn base_slot() -> u8 {
 fn device_tooltip(
     reading: Option<&crate::device::DeviceReading>,
     cfg: &Settings,
-    readings: &[crate::device::DeviceReading],
 ) -> String {
     reading
+        .filter(|r| r.connected)
         .map(|r| {
             format!(
                 "{} · {}{}",
@@ -137,8 +137,6 @@ fn device_tooltip(
                     .unwrap_or_else(|| crate::tr!("电量未知").to_string()),
                 if r.is_discovering() {
                     crate::ui::feedback::text("（正在确认连接与电量）", " (checking connection and battery)")
-                } else if !r.connected {
-                    crate::tr!("（上次记录，未连接）")
                 } else if r.quality == crate::device::ReadingQuality::Cached {
                     crate::tr!("（上次记录，等待更新）")
                 } else if r.quality == crate::device::ReadingQuality::Stale {
@@ -150,18 +148,7 @@ fn device_tooltip(
                 }
             )
         })
-        .unwrap_or_else(|| {
-            if !cfg.uses_multi_tray_icons() && cfg.tray_device.is_some()
-                && !cfg.tray_name(crate::settings::TraySlot::Primary).is_empty() && !readings.is_empty() {
-                format!(
-                    "{} · {}",
-                    cfg.tray_name(crate::settings::TraySlot::Primary),
-                    crate::tr!("未连接")
-                )
-            } else {
-                crate::tr!("X-Battery · 打开设备页面").to_string()
-            }
-        })
+        .unwrap_or_else(|| crate::tr!("X-Battery · 打开设备页面").to_string())
 }
 
 fn app_icon_handle() -> Option<win32::Handle> {
@@ -293,7 +280,7 @@ impl TrayCtl {
             }
 
             let key = wanted.into_iter().next().unwrap_or_default();
-            let reading = readings.iter().find(|r| r.key == key);
+            let reading = readings.iter().find(|r| r.key == key && r.connected);
             let pref = cfg.tray_for(&key);
             let content = crate::tray_prefs::TrayContent::Number;
             let fallback = cfg.tray_auto_hide && cfg.taskbar_widget_enabled && readings.is_empty();
@@ -302,7 +289,7 @@ impl TrayCtl {
             let tip = if let Some(icon) = &dual {
                 icon.tooltip(cfg, readings)
             } else {
-                device_tooltip(reading, cfg, readings)
+                device_tooltip(reading, cfg)
             };
             let signature = format!(
                 "{:?}:{pref:?}:{content:?}:{:?}:{dual:?}:{}:{}:{tip}",
@@ -405,9 +392,9 @@ impl TrayCtl {
         let content = crate::tray_prefs::TrayContent::Number;
         let mut rendered = true;
         for key in &wanted {
-            let reading = readings.iter().find(|r| r.key == *key);
+            let reading = readings.iter().find(|r| r.key == *key && r.connected);
             let pref = cfg.tray_for(key);
-            let tip = device_tooltip(reading, cfg, readings);
+            let tip = device_tooltip(reading, cfg);
             let signature = format!(
                 "{:?}:{pref:?}:{content:?}:{:?}:multi:{}:{}:{tip}",
                 reading,

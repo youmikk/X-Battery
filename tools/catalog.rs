@@ -62,6 +62,8 @@ struct Updates {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Brand {
+    #[serde(default, deserialize_with = "query_groups")]
+    shared: BTreeMap<String, Vec<Model>>,
     #[serde(default)]
     passive: Vec<Passive>,
     #[serde(default, deserialize_with = "query_groups")]
@@ -93,6 +95,7 @@ fn query_groups<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<
 
 #[derive(Default)]
 struct Catalog {
+    gm3323d: Option<String>,
     passive: Vec<Passive>,
     queries: BTreeMap<String, Vec<Model>>,
     updates: Updates,
@@ -107,6 +110,9 @@ fn hex(value: &str) -> Result<u16, String> {
 }
 
 fn query_profile(id: &str) -> Result<(u16, &'static str), String> {
+    if id.starts_with("bh-") {
+        return Err("BatteryHub profiles are reserved for the compatibility catalog".into());
+    }
     PROFILES
         .iter()
         .find(|(key, _, _)| *key == id)
@@ -223,6 +229,18 @@ impl Catalog {
                 }
             }
         }
+        // A shared receiver has one reader. The discriminator is compiled
+        // into that reader; a second query entry would race for input.
+        for (id, models) in brand.shared {
+            let [model] = models.as_slice() else {
+                return Err("expected one shared decoder".into());
+            };
+            if id != "gm3323d" || hex(&model.pid)? != 0xfa60 {
+                return Err(format!("unknown shared receiver {id}"));
+            }
+            register(0x1d57, &model.pid, &model.name, &id, "Mouse", "shared")?;
+            self.gm3323d = Some(model.name.clone());
+        }
         for (id, models) in brand.queries {
             let (vid, kind) = query_profile(&id)?;
             if models.is_empty() {
@@ -274,6 +292,74 @@ impl Catalog {
     }
 }
 
+// Secondary static index. It may contain the same VID/PID as a native
+// record: ownership is resolved against the actual collection at discovery.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receiver {
+    id: String,
+    name: String,
+    family: String,
+    cable: bool,
+    profile: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Exceptions {
+    exclude: Vec<String>,
+}
+
+fn batteryhub_entries(root: &Path, catalog: &Catalog) -> Result<String, String> {
+    let path = "upstream/batteryhub/models.json";
+    if !root.join(path).exists() {
+        return Ok("[]".into());
+    }
+    let load = |p: &str| fs::read_to_string(root.join(p)).map_err(|e| e.to_string());
+    let rows: Vec<Receiver> = serde_json::from_str(&load(path)?).map_err(|e| e.to_string())?;
+    let overrides: Exceptions =
+        serde_json::from_str(&load("overrides/batteryhub.json")?).map_err(|e| e.to_string())?;
+    let mut entries = BTreeMap::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for row in rows {
+        let (v, p) = row.id.split_once(':').ok_or("invalid BatteryHub ID")?;
+        let key = (hex(v)?, hex(p)?);
+        if !seen.insert(key) || matches!(key.0, 0 | 0xffff) || matches!(key.1, 0 | 0xffff) {
+            return Err(format!("duplicate or invalid BatteryHub ID {}", row.id));
+        }
+        let Some(profile) = row.profile else { continue };
+        let family = match (row.family.as_str(), row.cable) {
+            ("Hecate", true) => "HecateCable",
+            ("HecateMouse", true) => "HecateMouseCable",
+            ("SemicoMouse", _) => "Semico",
+            (family, _) => family,
+        };
+        let expected = format!("bh-{family}-{v}").to_ascii_lowercase();
+        PROFILES
+            .iter()
+            .find(|(id, vid, _)| *id == profile && *vid == key.0)
+            .ok_or_else(|| format!("unreviewed BatteryHub protocol {profile}"))?;
+        if profile != expected
+            || row.name.trim().is_empty()
+            || row.name.len() > 96
+            || row
+                .name
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '|' | '"' | '\\'))
+        {
+            return Err(format!("bad BatteryHub model {}", row.id));
+        }
+        if overrides.exclude.contains(&row.id) || catalog.index.contains_key(&row.id) {
+            continue;
+        }
+        entries.insert(
+            key,
+            json!({"id":row.id, "name":row.name, "profile":profile}),
+        );
+    }
+    Ok(json!(entries.into_values().collect::<Vec<_>>()).to_string())
+}
+
 pub fn generate(root: &Path, out: &Path) -> Result<(), String> {
     let mut catalog = Catalog::default();
     for (dir, family) in CATEGORIES {
@@ -307,6 +393,20 @@ pub fn generate(root: &Path, out: &Path) -> Result<(), String> {
     }
     let raw = fs::read_to_string(root.join("channel-v1.json")).map_err(|e| e.to_string())?;
     let channel = catalog.channel(&raw)?;
+    let upstream = batteryhub_entries(root, &catalog)?;
+    let revision = if root.join("upstream/batteryhub/models.json").exists() {
+        let info: Value = serde_json::from_str(
+            &fs::read_to_string(root.join("batteryhub-version.json")).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        info["revision"]
+            .as_u64()
+            .filter(|v| (2..=u32::MAX as u64).contains(v))
+            .ok_or("invalid BatteryHub revision")?
+    } else {
+        1
+    };
+    let extension = format!(r#"{{"schema":1,"revision":{revision},"devices":{upstream}}}"#);
     let groups: Vec<_> = catalog
         .queries
         .iter()
@@ -314,6 +414,11 @@ pub fn generate(root: &Path, out: &Path) -> Result<(), String> {
         .collect();
     let passive = json!({"schema":2,"revision":1,"devices":catalog.passive});
     for (file, text) in [
+        (
+            "gm3323d.in",
+            format!("{:?}", catalog.gm3323d.as_deref().unwrap_or_default()),
+        ),
+        ("batteryhub-channel.json", extension),
         ("model-entries.in", catalog.static_entries()?),
         ("passive.json", passive.to_string()),
         ("query-models.json", json!(groups).to_string()),
@@ -328,6 +433,47 @@ pub fn generate(root: &Path, out: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_ownership_survives_resync_and_invalid_profiles_fail_closed() {
+        let root = std::env::temp_dir().join(format!("xb-bh-{}", std::process::id()));
+        let dir = root.join("upstream/batteryhub");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(root.join("overrides")).unwrap();
+        let exclusions = root.join("overrides/batteryhub.json");
+        fs::write(&exclusions, r#"{"exclude":[]}"#).unwrap();
+        let path = dir.join("models.json");
+        let model = json!({"id":"373B:11DC","family":"Bitmouse","name":"Example",
+            "cable":false,"profile":"bh-bitmouse-373b"});
+        fs::write(&path, json!([model]).to_string()).unwrap();
+        let mut native = Catalog::default();
+        native
+            .index
+            .insert("373B:11DC".into(), json!({"source":"query"}));
+        assert!(!batteryhub_entries(&root, &native)
+            .unwrap()
+            .contains("Example"));
+        assert_eq!(native.index["373B:11DC"]["source"], "query");
+        assert!(batteryhub_entries(&root, &Catalog::default())
+            .unwrap()
+            .contains("Example"));
+        fs::write(&exclusions, r#"{"exclude":["373B:11DC"]}"#).unwrap();
+        assert!(!batteryhub_entries(&root, &Catalog::default())
+            .unwrap()
+            .contains("Example"));
+        fs::write(&path, json!([model, model]).to_string()).unwrap();
+        assert!(batteryhub_entries(&root, &Catalog::default()).is_err());
+        fs::write(
+            &path,
+            json!([model])
+                .to_string()
+                .replace("bh-bitmouse-373b", "bh-unknown-373b"),
+        )
+        .unwrap();
+        assert!(batteryhub_entries(&root, &Catalog::default()).is_err());
+        assert!(query_profile("bh-bitmouse-373b").is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn mixed_brands_merge_deterministically_without_embedding_the_base_twice() {
@@ -409,6 +555,11 @@ mod tests {
         let index: Value =
             serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/device-index.json")))
                 .unwrap();
+        assert!(!index
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|e| e["source"] == "batteryhub"));
         assert_eq!(index["363C:ED00"]["path"], "protocols/mice/ajazz.json");
         assert_eq!(index["24AE:1924"]["path"], "protocols/keyboards/rapoo.json");
         assert!(index.as_object().unwrap().len() >= 339);

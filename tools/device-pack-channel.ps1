@@ -19,13 +19,14 @@ function Test-DevicePackTagMissing([string]$Reference, [string]$Message) {
 # ReadRelease must return a verified bundle or $null for a missing tag.
 function Publish-VerifiedDeviceChannel {
     param(
+        [switch]$BatteryHub,
         [Parameter(Mandatory)]$Bundle,
         [Parameter(Mandatory)][scriptblock]$ReadRelease,
         [Parameter(Mandatory)][scriptblock]$CheckPrevious,
         [Parameter(Mandatory)][scriptblock]$PushRevision,
         [Parameter(Mandatory)][scriptblock]$Promote
     )
-    $channel = 'stable-v2'
+    $channel = if ($BatteryHub) { 'batteryhub-v1' } else { 'stable-v2' }
     $metadata = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Bundle.manifest)) | ConvertFrom-Json
     $revision = [uint32]$metadata.revision
     if ($revision -le 1) { throw 'The signed r1 baseline is frozen' }
@@ -36,13 +37,15 @@ function Publish-VerifiedDeviceChannel {
                                    [Globalization.DateTimeStyles]::None, [ref]$date)) {
         throw 'Expected a dated revision in yyyyMMddNN format (01-99)'
     }
-    $tag = "r$revision"
+    if ($BatteryHub -and $metadata.id -cne 'x-battery.batteryhub') { throw 'Wrong extension ID' }
+    if (!$BatteryHub -and $metadata.id -ceq 'x-battery.batteryhub') { throw 'Wrong official ID' }
+    $tag = if ($BatteryHub) { "batteryhub-r$revision" } else { "r$revision" }
     $stable = & $ReadRelease $channel
     if ($stable -and $stable.manifest -ceq $Bundle.manifest -and $stable.data -ceq $Bundle.data) {
         Write-Host "Already published $tag. Preserving the original signature."
         return
     }
-    if (!$stable) {
+    if (!$stable -and !$BatteryHub) {
         # The old channel remains untouched even after all v2 clients upgrade.
         if ($revision -ne 2026123001) { throw 'Missing v2 channel. Only the first dated pack may bootstrap it.' }
         $baseline = & $ReadRelease 'r1'
@@ -50,7 +53,7 @@ function Publish-VerifiedDeviceChannel {
         $initial = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($baseline.manifest)) | ConvertFrom-Json
         if ($initial.revision -ne 1) { throw 'Unexpected baseline revision' }
         & $CheckPrevious 'r1'
-    } else {
+    } elseif ($stable) {
         & $CheckPrevious $channel
     }
     $existing = & $ReadRelease $tag

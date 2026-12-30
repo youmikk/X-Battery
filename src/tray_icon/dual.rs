@@ -28,7 +28,7 @@ fn pinned<'a>(
     slot: TraySlot,
 ) -> Option<&'a DeviceReading> {
     let key = cfg.tray_key(slot)?;
-    devices.iter().find(|r| r.key == key)
+    devices.iter().find(|r| r.key == key && r.connected)
 }
 
 impl DualIcon {
@@ -100,7 +100,7 @@ impl DualIcon {
     pub(crate) fn tooltip(&self, cfg: &Settings, devices: &[DeviceReading]) -> String {
         let mut others: Vec<_> = devices
             .iter()
-            .filter(|r| !cfg.is_device_shown_in_tray(&r.key))
+            .filter(|r| r.connected && !cfg.is_device_shown_in_tray(&r.key))
             .collect();
         others.sort_by_key(|r| {
             (
@@ -123,22 +123,22 @@ impl DualIcon {
                 lines.push(other_line(r));
             }
         }
-        for slot in TraySlot::BOTH {
-            let label = slot.label(cfg.tray_icon_style);
-            let value = match pinned(cfg, devices, slot) {
-                Some(r) => format!("{} · {}", short_name(cfg.device_name(r)), status(r)),
-                None if cfg.tray_key(slot).is_some() && !cfg.tray_name(slot).is_empty() => {
-                    format!(
-                        "{} · {}",
-                        short_name(cfg.tray_name(slot)),
-                        crate::tr!("未连接")
-                    )
-                }
-                None => crate::tr!("等待设备连接").to_string(),
-            };
-            lines.push(format!("{label}  {value}"));
+        let active: Vec<_> = TraySlot::BOTH
+            .into_iter()
+            .filter_map(|slot| pinned(cfg, devices, slot).map(|r| (slot, r)))
+            .collect();
+        for (slot, r) in &active {
+            let value = format!("{} · {}", short_name(cfg.device_name(r)), status(r));
+            lines.push(if active.len() == 1 {
+                value
+            } else {
+                format!("{}  {value}", slot.label(cfg.tray_icon_style))
+            });
         }
         lines.extend(others.map(other_line));
+        if lines.is_empty() {
+            return crate::tr!("X-Battery · 打开设备页面").to_string();
+        }
         let total = lines.len();
         while lines.len() > 1 {
             let omitted = total - lines.len();
@@ -270,6 +270,30 @@ mod tests {
         };
         cfg.ensure_tray_device(&devices);
         (cfg, devices)
+    }
+
+    #[test]
+    fn tooltip_omits_disconnected_saved_and_unpinned_devices_and_restores_reconnections() {
+        let (mut cfg, mut devices) = sample();
+        devices[0].connected = false;
+        devices[2].connected = false;
+        devices[3].connected = false;
+        let tip = DualIcon::from_readings(&cfg, &devices).tooltip(&cfg, &devices);
+        assert_eq!(tip, "Keyboard · 100%");
+        let tip = DualIcon::from_readings(&cfg, &devices[1..]).tooltip(&cfg, &devices[1..]);
+        assert_eq!(tip, "Keyboard · 100%");
+        devices[0].connected = true;
+        let tip = DualIcon::from_readings(&cfg, &devices).tooltip(&cfg, &devices);
+        assert!(tip.contains("Mouse · 76%") && tip.contains("Keyboard · 100%"));
+        let saved = cfg.tray_device.clone();
+        for r in &mut devices {
+            r.connected = false;
+        }
+        let tip = DualIcon::from_readings(&cfg, &devices).tooltip(&cfg, &devices);
+        assert_eq!(tip, crate::tr!("X-Battery · 打开设备页面"));
+        assert_eq!(cfg.tray_device, saved);
+        cfg.ensure_tray_device(&devices);
+        assert_eq!(cfg.tray_device, saved);
     }
 
     #[test]

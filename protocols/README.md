@@ -35,3 +35,11 @@
 4. 工作流从本次提交重新构建主程序。命令 `pack-merge 新文件.json` 导出**编译时**合并的未签名数据，拒绝覆盖文件。它不读取用户电脑上的品牌目录。随后 `pack-validate` 离线检查，工作流签名一次并复验，再比对上个版本，最终更新 GitHub Packages 的 `stable-v2`。旧版继续使用 `stable-v1`。只调整品牌文件不会触发发布。
 
 普通用户继续使用单个 EXE。已安装的签名包只追加匹配规则，不能修改内置命令、DPI 或回报率。正式签名私钥不进入仓库。
+
+## BatteryHub 兼容清单
+
+[同步和优先级说明](../docs/batteryhub.md)介绍了上游变更、设备归属和验收方法。
+`upstream/batteryhub/` 由脚本维护。原生型号继续写进各品牌目录，特殊排除记录放在
+`overrides/batteryhub.json`。为同一设备新增原生适配时无需从上游快照手工删行。
+扩展库按 `batteryhub-version.json` 独立签名发布，未安装时不会参与识别。
+`mice/aoc.json` 的 `shared.gm3323d` 与 Attack Shark 共用一个被动读取器。

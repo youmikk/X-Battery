@@ -125,6 +125,7 @@ impl ReadingInfo {
                 BatterySource::SonyMdr => "Sony MDR",
                 BatterySource::Soundcore => "Soundcore",
                 BatterySource::Windows => "Windows Bluetooth",
+                BatterySource::BatteryHub => "BatteryHub",
                 BatterySource::Device => t.backend.name(),
             })
             .or_else(|| {

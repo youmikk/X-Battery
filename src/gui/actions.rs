@@ -753,6 +753,19 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
         }
 
         Act::OpenRepo => open_url(env, "https://github.com/youmikk/X-Battery"),
+        Act::ToggleGitHubAcceleration => {
+            let _ = env.set_cfg(|cfg| cfg.github_acceleration = !cfg.github_acceleration);
+            env.canvas.repaint_now();
+        }
+        Act::EditGitHubPrefix => {
+            let cfg = env.cfg();
+            let dark = crate::ui::theme::resolve(&cfg.theme) == crate::ui::theme::Mode::Dark;
+            env.name_dialog.show(env.window, crate::ui::device_name::PROXY_KEY, &cfg.github_prefix, dark);
+        }
+        Act::ExtensionPack(action) => {
+            env.canvas.with_ui_mut(|ui| ui.extension_pack.start(action));
+            env.canvas.repaint_now();
+        }
         Act::DiscardDevicePack => {
             env.canvas.with_ui_mut(|ui| ui.device_pack.discard());
             env.canvas.repaint_now();

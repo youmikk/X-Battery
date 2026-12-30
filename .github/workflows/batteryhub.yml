@@ -1,0 +1,97 @@
+name: BatteryHub receiver sync
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [v2]
+    paths:
+      - .github/workflows/batteryhub.yml
+      - tools/sync-batteryhub.mjs
+      - src/backends/readonly_table/templates/profiles.in
+  schedule:
+    - cron: '37 1 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: batteryhub-v2
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare pinned receiver table and driver revisions
+        id: diff
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BATTERYHUB_REPORT: ${{ runner.temp }}/batteryhub-report.md
+        run: |
+          node tools/sync-batteryhub.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Content $env:BATTERYHUB_REPORT >> $env:GITHUB_STEP_SUMMARY
+          git diff --quiet -- protocols/upstream/batteryhub/models.json
+          if ($LASTEXITCODE -eq 1) {
+            . ./tools/device-pack-channel.ps1
+            $file = 'protocols/batteryhub-version.json'
+            $old = Get-Content -Raw $file | ConvertFrom-Json
+            $new = Get-NextDevicePackRevision -Previous $old.revision
+            @{revision=$new} | ConvertTo-Json -Compress | Set-Content $file -Encoding utf8NoBOM
+          } elseif ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --quiet -- protocols/upstream/batteryhub
+          if ($LASTEXITCODE -eq 1) {
+            'changed=true' >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          exit $LASTEXITCODE
+      - run: node --test tools/sync-batteryhub.test.mjs
+      - uses: msys2/setup-msys2@v2
+        if: steps.diff.outputs.changed == 'true'
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+      - name: Check the generated catalog and run offline regressions
+        if: steps.diff.outputs.changed == 'true'
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked -- --test-threads=1
+      - name: Prepare a review branch and request review when permitted
+        if: steps.diff.outputs.changed == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git add -- protocols/upstream/batteryhub/models.json protocols/upstream/batteryhub/source.json protocols/batteryhub-version.json
+          branch="automation/batteryhub-$(git write-tree | cut -c1-16)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Sync BatteryHub receiver metadata for review"
+          gh auth setup-git
+          if ! git ls-remote --exit-code --heads origin "refs/heads/$branch"; then
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          echo "https://github.com/$GITHUB_REPOSITORY/compare/v2...$branch?expand=1" >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$(gh pr list --base v2 --head "$branch" --json number --jq '.[].number')" ]; then
+            gh pr create --base v2 --head "$branch" --title "同步 BatteryHub 接收器清单并核对驱动变动" --body-file "$RUNNER_TEMP/batteryhub-report.md" ||
+              echo "::warning::Review branch is ready. If Actions cannot create PRs, use the compare link in the run summary."
+          fi

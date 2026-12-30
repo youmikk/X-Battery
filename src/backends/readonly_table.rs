@@ -12,6 +12,7 @@ use std::{
 };
 
 pub struct ReadonlyTable;
+mod batteryhub;
 mod em905;
 pub(crate) mod templates;
 mod vgn_wireless;
@@ -21,6 +22,7 @@ const QUERY_TIMEOUT_MS: u32 = 450;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProtoKind {
+    BatteryHub(batteryhub::Family),
     /// 海盗船 Bragi / Slipstream：`02 <route> 02 0F` → `01 [src] 02 00 <lo> <hi>`（0.1% 精度），
     /// Virtuoso 系列可选查 `0x10` 充电属性。
     CorsairBragi { route: u8, query_charging: bool },
@@ -2050,6 +2052,7 @@ fn reserved_by_rog(i: &HidInterface) -> bool {
 
 fn capacities_match(proto: ProtoKind, i: &HidInterface) -> bool {
     match proto {
+        ProtoKind::BatteryHub(family) => family.matches(i),
         ProtoKind::CorsairBragi { .. } => i.output_len >= 64 && i.input_len >= 5,
         ProtoKind::CorsairVoidElite => i.output_len >= 2 && i.input_len >= 5,
         ProtoKind::SteelSeriesApexPro => i.output_len >= 64 && i.input_len >= 3,
@@ -2375,6 +2378,9 @@ fn target(i: &HidInterface, entry: &ProtoEntry) -> Target {
         product.into()
     };
     t.family = entry.family;
+    if matches!(entry.proto, ProtoKind::BatteryHub(_)) {
+        t.battery_source = super::BatterySource::BatteryHub;
+    }
     t
 }
 
@@ -5384,6 +5390,7 @@ fn transact_any(
 
 fn query_entry(api: &HidApi, i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
     match entry.proto {
+        ProtoKind::BatteryHub(family) => batteryhub::read(i, family),
         ProtoKind::CorsairBragi { route, query_charging } => {
             let mut dev = HidDevice::open(i)?;
             let req = build_corsair_bragi(route, 0x0f, usize::from(i.output_len));
@@ -7643,6 +7650,7 @@ enum RuleSource<'a> {
     Builtin,
     Official,
     Local(&'a templates::Rule),
+    BatteryHub,
 }
 
 fn resolve_rule<'a>(
@@ -7650,14 +7658,27 @@ fn resolve_rule<'a>(
     official: &'a templates::Rules,
     local: &'a templates::LocalRules,
 ) -> Option<(ProtoEntry<'a>, RuleSource<'a>)> {
+    if let Some(rule) = local.find(i, official) {
+        return Some((rule.entry(), RuleSource::Local(rule)));
+    }
     if let Some(entry) = match_entry(i) {
         return Some((*entry, RuleSource::Builtin));
     }
     if let Some(entry) = official.lookup(i) {
         return Some((entry, RuleSource::Official));
     }
-    let rule = local.find(i, official)?;
-    Some((rule.entry(), RuleSource::Local(rule)))
+    None
+}
+
+fn resolve_with_extension<'a>(
+    i: &HidInterface,
+    official: &'a templates::Rules,
+    local: &'a templates::LocalRules,
+    extension: &'a templates::Rules,
+) -> Option<(ProtoEntry<'a>, RuleSource<'a>)> {
+    resolve_rule(i, official, local).or_else(|| {
+        extension.batteryhub_entry(i).map(|e| (e, RuleSource::BatteryHub))
+    })
 }
 
 impl DeviceBackend for ReadonlyTable {
@@ -7670,8 +7691,19 @@ impl DeviceBackend for ReadonlyTable {
         // Use the same catalog snapshots for every interface in this scan.
         let local = templates::local_rules();
         let official = crate::device_pack::rules();
-        for i in interfaces {
-            let Some((entry, _)) = resolve_rule(i, &official, &local) else { continue; };
+        let extension = crate::device_pack::extension_rules();
+        let mut candidates = interfaces.iter().filter_map(|i| {
+            let (entry, source) = resolve_with_extension(i, &official, &local, &extension)?;
+            let rank = match source {
+                RuleSource::Local(_) => 0,
+                RuleSource::Builtin => 1,
+                RuleSource::Official => 2,
+                RuleSource::BatteryHub => 3,
+            };
+            Some((rank, i, entry))
+        }).collect::<Vec<_>>();
+        candidates.sort_by_key(|(rank, ..)| *rank);
+        for (_, i, entry) in candidates {
             if nano.iter().any(|t| t.hid().is_ok_and(|n| n.path.eq_ignore_ascii_case(&i.path))) {
                 continue;
             }
@@ -7681,6 +7713,7 @@ impl DeviceBackend for ReadonlyTable {
             }
             out.push(target(i, &entry));
         }
+        super::filter_batteryhub(&mut out, std::iter::empty());
         Ok(out)
     }
 
@@ -7691,7 +7724,11 @@ impl DeviceBackend for ReadonlyTable {
         }
         let local = templates::local_rules();
         let official = crate::device_pack::rules();
-        let (entry, source) = resolve_rule(i, &official, &local).ok_or(UNAVAILABLE)?;
+        let extension = crate::device_pack::extension_rules();
+        let (entry, source) = resolve_with_extension(i, &official, &local, &extension).ok_or(UNAVAILABLE)?;
+        if matches!(source, RuleSource::BatteryHub) != t.is_batteryhub() {
+            return Err(UNAVAILABLE.into()); // catalog changed since discovery
+        }
         if matches!(entry.proto, ProtoKind::HecateMax { .. }) {
             return read_hecate(api, t, &entry, i);
         }
@@ -7699,7 +7736,7 @@ impl DeviceBackend for ReadonlyTable {
         let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
         let started = Instant::now();
         let result = match source {
-            RuleSource::Builtin => query_entry(api, i, &entry),
+            RuleSource::Builtin | RuleSource::BatteryHub => query_entry(api, i, &entry),
             RuleSource::Official => official.read(api, i),
             RuleSource::Local(rule) => rule.listen_on(i),
         };
@@ -7719,6 +7756,9 @@ impl DeviceBackend for ReadonlyTable {
             },
         );
         let parsed = result?;
+        if t.is_batteryhub() && !std::sync::Arc::ptr_eq(&extension, &crate::device_pack::extension_rules()) {
+            return Err(UNAVAILABLE.into());
+        }
         let mut out_target = target(i, &entry);
         out_target.verified_identity = true;
         match parsed {

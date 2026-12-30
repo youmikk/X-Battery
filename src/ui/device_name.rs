@@ -4,6 +4,8 @@ use std::rc::Rc;
 
 use native_windows_gui as nwg;
 
+pub(crate) const PROXY_KEY: &str = ":github-mirror:";
+use crate::ui::feedback::text;
 pub struct Request {
     pub key: String,
     pub name: String,
@@ -73,13 +75,13 @@ impl Drop for Colors {
     }
 }
 
-fn draw_background(p: &mut super::gfx::Painter, focused: bool, error: &str) {
+fn draw_background(p: &mut super::gfx::Painter, focused: bool, error: &str, proxy: bool) {
     use super::gfx::{Align, R};
     let t = p.t;
     p.rect(R::new(0.0, 0.0, 480.0, 266.0), t.bg);
     p.round_stroke(R::new(0.5, 0.5, 479.0, 265.0), 13.0, t.border, 1.0);
     p.text(
-        crate::tr!("编辑名称"),
+        if proxy { text("GitHub 下载加速", "GitHub downloads") } else { crate::tr!("编辑名称") },
         R::new(24.0, 18.0, 390.0, 29.0),
         20.0,
         true,
@@ -87,7 +89,7 @@ fn draw_background(p: &mut super::gfx::Painter, focused: bool, error: &str) {
         Align::Left,
     );
     p.text(
-        crate::tr!("设备名称"),
+        if proxy { text("自定义 HTTPS 加速地址前缀", "Custom HTTPS prefix") } else { crate::tr!("设备名称") },
         R::new(24.0, 60.0, 432.0, 22.0),
         12.5,
         false,
@@ -103,7 +105,8 @@ fn draw_background(p: &mut super::gfx::Painter, focused: bool, error: &str) {
         1.0,
     );
     p.text_wrap(
-        crate::tr!("留空恢复原始名称，最多 64 个字符"),
+        if proxy { text("地址后会拼接完整 GitHub 下载链接。留空恢复预设 gh-proxy.com。", "The full GitHub URL is appended. Leave blank for gh-proxy.com.") }
+        else { crate::tr!("留空恢复原始名称，最多 64 个字符") },
         R::new(24.0, 144.0, 432.0, 34.0),
         11.5,
         t.text2,
@@ -162,12 +165,7 @@ impl Dialog {
             .build(&mut window)
             .map_err(|e| e.to_string())?;
         super::frame::keep_client_size(window.handle.hwnd().unwrap() as _, 480.0, 266.0, scale);
-        let mut font = nwg::Font::default();
-        nwg::Font::builder()
-            .family("Microsoft YaHei UI")
-            .size_absolute(px(13.0) as u32)
-            .build(&mut font)
-            .map_err(|e| e.to_string())?;
+        let font = super::gfx::native_control_font(px(13.0))?;
         let mut input = nwg::TextInput::default();
         // 创建时即无边框，避免系统缓存旧的非客户区样式。
         input.handle = nwg::ControlBase::build_hwnd()
@@ -295,7 +293,7 @@ impl Dialog {
         let colors = Rc::new(RefCell::new(Colors::new(false)));
         let paint_colors = Rc::clone(&colors);
         let c = Rc::clone(&controls);
-        let buffer = RefCell::new(super::gfx::Canvas::new());
+        let buffer = RefCell::new(super::gfx::Canvas::opaque());
         let fonts = RefCell::new(
             super::gfx::Fonts::new("Microsoft YaHei UI")
                 .ok_or_else(|| crate::tr!("字体初始化失败").to_string())?,
@@ -327,7 +325,7 @@ impl Dialog {
                             rect.right as f32 / scale,
                             rect.bottom as f32 / scale,
                             |p| {
-                                draw_background(p, c.input.focus(), &c.error.borrow());
+                                draw_background(p, c.input.focus(), &c.error.borrow(), c.key.borrow().as_deref()==Some(PROXY_KEY));
                             },
                         );
                         super::gfx::blit(dc as isize, mem, rect.right, rect.bottom);
@@ -455,10 +453,11 @@ impl Dialog {
         *c.key.borrow_mut() = Some(key.to_string());
         c.requests.borrow_mut().clear();
         c.pending.set(false);
-        c.window.set_text(crate::tr!("编辑名称"));
+        let proxy = key == PROXY_KEY;
+        c.window.set_text(if proxy {text("GitHub 下载加速","GitHub downloads")} else {crate::tr!("编辑名称")});
         c.error.borrow_mut().clear();
-        c.save.set_text(crate::tr!("保存名称"));
-        c.reset.set_text(crate::tr!("恢复原名"));
+        c.save.set_text(if proxy {text("保存","Save")} else {crate::tr!("保存名称")});
+        c.reset.set_text(if proxy {text("恢复预设","Reset")} else {crate::tr!("恢复原名")});
         c.cancel.set_text(crate::tr!("取消"));
         c.close.set_text(crate::tr!("取消"));
         c.input.set_text(name);

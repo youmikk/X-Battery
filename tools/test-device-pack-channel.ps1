@@ -82,3 +82,35 @@ if ($tags['stable-v2'].signature -cne 'original') { throw 'Original signed revis
 Assert-Rejected { Invoke-MockChannel 2026123101 -BadReadback } 'Channel readback failed'
 Assert-ChannelSteps 'verify stable-v2,push r2026123101,tag r2026123101 stable-v2'
 Write-Host 'Device channel offline tests passed'
+
+# Independent bootstrap, idempotent retries, revision checks and channel isolation.
+function New-ExtensionMock([uint32]$Revision) {
+    $item=New-MockBundle $Revision
+    $raw=@{revision=$Revision;id='x-battery.batteryhub'}|ConvertTo-Json -Compress
+    $item.manifest=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($raw))
+    return $item
+}
+function Invoke-ExtensionMock([uint32]$Revision) {
+    $item=New-ExtensionMock $Revision
+    Publish-VerifiedDeviceChannel -BatteryHub -Bundle $item -ReadRelease ${function:Read-MockRelease} -CheckPrevious {
+        param($previous)
+        if ($previous -ne 'batteryhub-v1') {throw 'Wrong previous channel'}
+        $metadata=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($tags[$previous].manifest)) | ConvertFrom-Json
+        if ($metadata.revision -ge $Revision) {throw 'Rollback'}
+    } -PushRevision {
+        param($tag)
+        if ($tag -ne "batteryhub-r$Revision") {throw 'Unexpected extension revision'}
+        $tags[$tag]=$item
+    } -Promote {
+        param($tag,$channel)
+        if ($channel -ne 'batteryhub-v1') {throw 'Unexpected extension channel'}
+        $tags[$channel]=$tags[$tag]
+    }
+}
+$official=$tags['stable-v2']
+Invoke-ExtensionMock 2026123101
+Invoke-ExtensionMock 2026123101
+Invoke-ExtensionMock 2026123102
+Assert-Rejected { Invoke-ExtensionMock 2026123101 } 'Rollback'
+if ($tags['stable-v2'] -ne $official) {throw 'Official channel was modified'}
+Write-Host 'BatteryHub extension channel offline tests passed'

@@ -14,6 +14,8 @@ enum Operation {
     ValidatePack(String),
     VerifyPack(String, Option<String>),
     CheckPack,
+    VerifyHub(String, Option<String>),
+    ValidateHub(String),
     ExportTrial(String, String),
     Trial(String, TrialMode),
 }
@@ -25,6 +27,9 @@ fn parse(args: &[String]) -> Option<Operation> {
         [cmd] if cmd == "query-table" => Some(Operation::QueryTable),
         [cmd, path] if cmd == "pack-merge" => Some(Operation::MergePack(path.clone())),
         [cmd, path] if cmd == "pack-validate" => Some(Operation::ValidatePack(path.clone())),
+        [cmd,path] if cmd == "pack-batteryhub-validate" => Some(Operation::ValidateHub(path.clone())),
+        [cmd,path] if cmd == "pack-batteryhub-verify" => Some(Operation::VerifyHub(path.clone(),None)),
+        [cmd,path,flag,old] if cmd == "pack-batteryhub-verify" && flag == "--previous" => Some(Operation::VerifyHub(path.clone(),Some(old.clone()))),
         [cmd] if cmd == "pack-check" => Some(Operation::CheckPack),
         [cmd, path] if cmd == "pack-verify" => Some(Operation::VerifyPack(path.clone(), None)),
         [cmd, path, flag, old] if cmd == "pack-verify" && flag == "--previous" => {
@@ -90,6 +95,8 @@ pub(super) fn run(args: &[String]) -> ExitCode {
         Some(Operation::QueryTable) => display(templates::query_table()),
         Some(Operation::MergePack(path)) => display(crate::device_pack::export_merged(&path)),
         Some(Operation::ValidatePack(path)) => display(crate::device_pack::validate_file(&path)),
+        Some(Operation::ValidateHub(path)) => display(crate::device_pack::extension::validate_file(&path)),
+        Some(Operation::VerifyHub(path,previous)) => display(crate::device_pack::extension::verify_file(&path,previous.as_deref())),
         Some(Operation::CheckPack) => display(crate::device_pack::check_channel()),
         Some(Operation::VerifyPack(path, previous)) => {
             display(crate::device_pack::verify_file(&path, previous.as_deref()))

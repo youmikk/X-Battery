@@ -1,0 +1,123 @@
+name: Publish signed BatteryHub extension
+
+on:
+  push:
+    branches: [v2]
+    paths:
+      - protocols/batteryhub-version.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x-battery-device-pack-v1
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'youmikk/X-Battery' && github.ref == 'refs/heads/v2'
+    environment: device-pack
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+      - name: Install GNU toolchain
+        run: |
+          'C:\msys64\mingw64\bin' >> $env:GITHUB_PATH
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+      - name: Test device pack and build offline verifier
+        run: |
+          ./tools/test-device-pack-channel.ps1
+          cargo test --locked --test catalog
+          if ($LASTEXITCODE) { throw 'Brand merge tests failed' }
+          cargo test --locked --bin x-battery device_pack:: -- --test-threads=1
+          if ($LASTEXITCODE) { throw 'Device pack tests failed' }
+          cargo test --locked --bin x-battery readonly_table::templates:: -- --test-threads=1
+          if ($LASTEXITCODE) { throw 'Template tests failed' }
+          $build = cargo build --locked --bin x-battery --message-format=json
+          if ($LASTEXITCODE) { throw 'Verifier build failed' }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item -LiteralPath target/debug/x-battery.exe -Destination dist/x-battery.exe
+          $paths = @($build | ForEach-Object {
+            $row = $_ | ConvertFrom-Json
+            if ($row.reason -eq 'build-script-executed') {
+              $candidate = Join-Path $row.out_dir 'batteryhub-channel.json'
+              if (Test-Path -LiteralPath $candidate) { $candidate }
+            }
+          })
+          if ($paths.Count -ne 1) { throw "Expected one generated extension file, got $($paths.Count)" }
+          Copy-Item -LiteralPath $paths[0] -Destination dist/extension.json
+      - name: Locate and validate the extension data outside the executable
+        run: |
+          ./dist/x-battery.exe pack-batteryhub-validate ./dist/extension.json | Out-Host
+          if ($LASTEXITCODE) { throw 'Invalid BatteryHub extension' }
+      - name: Sign and verify
+        env:
+          DEVICE_PACK_PKCS8: ${{ secrets.DEVICE_PACK_PKCS8 }}
+        run: ./tools/device-pack.ps1 -ActionsKey -BatteryHub -Source ./dist/extension.json -Minimum 2.0.0 -Before 3.0.0
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
+        with:
+          version: 1.3.0
+      - name: Publish revision and promote verified layer
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: ./tools/publish-device-pack.ps1 -BatteryHub
+
+      - name: Save verified public download files
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-libraries
+          path: |
+            dist/stable-v2.json
+            dist/batteryhub-v1.json
+          if-no-files-found: error
+          retention-days: 1
+
+  mirror:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-libraries
+          path: ${{ runner.temp }}/verified
+      - name: Mirror only the signed public files on the data branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin refs/heads/device-packs; then
+            git fetch --depth=1 origin refs/heads/device-packs
+            git switch -c device-packs FETCH_HEAD
+          else
+            git switch --orphan device-packs
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for name in stable-v2.json batteryhub-v1.json; do
+            if test -f "$RUNNER_TEMP/verified/$name"; then
+              cp "$RUNNER_TEMP/verified/$name" "$name"
+              git add -- "$name"
+            fi
+          done
+          if ! git diff --cached --quiet; then
+            git commit -m "Mirror verified X-Battery device libraries"
+            git push origin HEAD:refs/heads/device-packs
+          fi

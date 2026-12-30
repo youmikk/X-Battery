@@ -465,6 +465,7 @@ pub struct Target {
 pub enum BatterySource {
     #[default]
     Device,
+    BatteryHub,
     Windows,
     SonyMdr,
     Soundcore,
@@ -472,6 +473,15 @@ pub enum BatterySource {
 }
 
 impl Target {
+    pub fn is_batteryhub(&self) -> bool {
+        self.battery_source == BatterySource::BatteryHub
+    }
+
+    pub fn overlaps_reader(&self, other: &Target) -> bool {
+        self.same_hid_path(other) || ((self.is_batteryhub() || other.is_batteryhub())
+            && same_receiver(self, other))
+    }
+
     pub fn sample_lifetime(&self) -> std::time::Duration {
         match (self.backend, self.battery_source) {
             (BackendId::Bluetooth, BatterySource::SonyMdr) => sony_mdr::SAMPLE_LIFETIME,
@@ -660,11 +670,24 @@ pub trait DeviceBackend {
 
 /// 枚举/读取失败仅影响当前适配器，不能阻断其他品牌。
 pub fn read_additional(detail: bool) -> Result<Vec<Snapshot>, String> {
-    merge_additional_results(
-        ADDITIONAL_BACKENDS
-            .into_iter()
-            .map(|backend| (backend, read_backend(backend, detail))),
-    )
+    let pass = HidDiscoveryPass::scan();
+    let mut claims = Vec::new();
+    merge_additional_results(ADDITIONAL_BACKENDS.into_iter().map(|backend| {
+        let result = if matches!(backend, BackendId::Bluetooth | BackendId::XInput) {
+            read_backend(backend, detail)
+        } else {
+            pass.as_ref().map_err(Clone::clone).and_then(|pass| {
+                let mut targets = provider(backend).discover(&pass.api, &pass.interfaces)?;
+                if backend == BackendId::ReadonlyTable {
+                    filter_batteryhub(&mut targets, claims.iter());
+                }
+                let readings = read_targets(&targets, |t| provider(backend).read(&pass.api, t, detail));
+                if backend.precedes_readonly_table() { claims.extend(targets); }
+                Ok(readings)
+            })
+        };
+        (backend, result)
+    }))
 }
 
 fn merge_additional_results(
@@ -707,7 +730,9 @@ fn merge_additional_results(
                 continue;
             }
             if backend == BackendId::StandardHid
-                && claimed.contains(&snapshot.target.channel_key())
+                && (claimed.contains(&snapshot.target.channel_key())
+                    || snapshots.iter().any(|s| s.connected && s.target.is_batteryhub()
+                        && same_receiver(&s.target, &snapshot.target)))
             {
                 continue;
             }
@@ -741,6 +766,32 @@ pub fn poll_backend(backend: BackendId, detail: bool) -> Result<Poll, String> {
     let mut poll = scan.presence;
     poll.snapshots = read_targets(&scan.targets, |target| provider(backend).read(&api, target, detail));
     Ok(poll)
+}
+
+// Resolve ownership before a compatibility query opens the HID collection.
+// Never group by VID/PID, product string or serial alone.
+pub(crate) fn same_receiver(a: &Target, b: &Target) -> bool {
+    let (Ok(a), Ok(b)) = (a.hid(), b.hid()) else { return false };
+    (a.vendor_id, a.product_id) == (b.vendor_id, b.product_id)
+        && (a.path.eq_ignore_ascii_case(&b.path)
+            || channel::collection_group(a) == channel::collection_group(b)
+            || standard::physical_usb_parent(a)
+                .is_some_and(|parent| standard::physical_usb_parent(b).as_ref() == Some(&parent)))
+}
+
+pub(crate) fn filter_batteryhub<'a>(targets: &mut Vec<Target>, prior: impl Iterator<Item=&'a Target>) {
+    if !targets.iter().any(Target::is_batteryhub) { return; }
+    let prior: Vec<_> = prior.filter(|t| t.backend.precedes_readonly_table()).collect();
+    // The table is sorted by priority. Only the low-priority tail is pruned.
+    let mut kept = 0;
+    for pos in 0..targets.len() {
+        let current = &targets[pos];
+        if current.is_batteryhub() && prior.iter().copied().chain(&targets[..kept])
+            .any(|t| same_receiver(t, current)) { continue; }
+        targets.swap(kept, pos);
+        kept += 1;
+    }
+    targets.truncate(kept);
 }
 
 #[derive(Clone)]

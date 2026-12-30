@@ -70,3 +70,47 @@ jobs:
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: ./tools/publish-device-pack.ps1
+
+      - name: Save verified public download files
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-libraries
+          path: |
+            dist/stable-v2.json
+            dist/batteryhub-v1.json
+          if-no-files-found: error
+          retention-days: 1
+
+  mirror:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-libraries
+          path: ${{ runner.temp }}/verified
+      - name: Mirror only the signed public files on the data branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin refs/heads/device-packs; then
+            git fetch --depth=1 origin refs/heads/device-packs
+            git switch -c device-packs FETCH_HEAD
+          else
+            git switch --orphan device-packs
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for name in stable-v2.json batteryhub-v1.json; do
+            if test -f "$RUNNER_TEMP/verified/$name"; then
+              cp "$RUNNER_TEMP/verified/$name" "$name"
+              git add -- "$name"
+            fi
+          done
+          if ! git diff --cached --quiet; then
+            git commit -m "Mirror verified X-Battery device libraries"
+            git push origin HEAD:refs/heads/device-packs
+          fi

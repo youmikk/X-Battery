@@ -127,7 +127,8 @@ impl Addition<'_> {
         let pid = hex(self.pid)?;
         let page = hex(self.page)?;
         let usage = hex(self.usage)?;
-        if vid != p.vid
+        if matches!(p.proto, ProtoKind::BatteryHub(_))
+            || vid != p.vid
             || !allows_addition(vid, pid)
             || !valid_model(self.name, pid)
             || self.product.trim() != self.product

@@ -204,3 +204,21 @@ The local Rust adapters, descriptor admission, scheduling and lifecycle integrat
 ## Rapoo 2-in-1 mouse receiver
 
 - Wireless-Device-Battery-Monitor (BatteryHub), GPL-3.0-or-later, https://github.com/ferloom/Wireless-Device-Battery-Monitor/blob/c023afc9ad0bcd4cea747b6e31e39ff00ea09537/src/drivers/rapoo.rs and https://github.com/ferloom/Wireless-Device-Battery-Monitor/issues/1048 document the 24AE:1235 combo receiver, its seven-byte FF00:0002 mouse report, three-second cadence and owner-confirmed battery level. X-Battery reuses its existing passive decoder. No upstream driver code is included.
+
+## BatteryHub v3.1 read-only compatibility and issue #190
+
+The selected battery request encoders and decoders under
+`src/backends/readonly_table/batteryhub/` and `batteryhub.rs` are adapted
+from the Rust drivers in [ferloom/Wireless-Device-Battery-Monitor](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/b63efa738d2f1b9d32ac91a65ed9c79b48d667cf/src/drivers)
+(v3.1, GPL-3.0-or-later). The machine-readable receiver table comes from
+`src/drivers/known_receivers.rs`. Its snapshot and individual file revisions
+are recorded in `protocols/upstream/batteryhub/source.json`. The upstream
+authors credit the original C++ BatteryHub and device protocol contributors.
+X-Battery supplies its own discovery, transport, scheduling and access controls.
+
+Thanks to the contributor of [X-Battery #190](https://github.com/youmikk/X-Battery/issues/190)
+for the customized source based on X-Battery 1.6.1. The GM3323D extension
+of the shared receiver follows its BatteryHub reader and GM3323D.md.
+The physical-pixel text rendering and taskbar measurement changes adapt
+its X-Battery modifications under GPL-3.0-only. No third-party icon artwork,
+hover card, focus guard or noncommercial taskbar renderer is included.

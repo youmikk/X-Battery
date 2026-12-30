@@ -1,6 +1,20 @@
 //! Optional, signed additions to existing battery profiles. Never starts a timer or
 //! a downloader at startup. Only a manual check contacts the distribution channel.
 mod registry;
+pub(crate) mod extension;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Channel {
+    Official,
+    BatteryHub,
+}
+impl Channel {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Official => "x-battery.rapoo-passive",
+            Self::BatteryHub => "x-battery.batteryhub",
+        }
+    }
+}
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -74,6 +88,7 @@ fn cache_path(
 
 fn repository() -> Result<Repository<'static>, Error> {
     Ok(Repository {
+        channel: Channel::Official,
         dir: cache_path(&crate::paths::cache_dir(), crate::autostart::detect_path())?,
         key: verify::PUBLIC,
         app: crate::gui::APP_VERSION,
@@ -94,6 +109,9 @@ fn active() -> &'static RwLock<Catalog> {
 
 fn snapshot() -> Catalog {
     active().read().unwrap_or_else(|p| p.into_inner()).clone()
+}
+pub(crate) fn extension_rules() -> Arc<Rules> {
+    extension::snapshot().rules
 }
 pub(crate) fn rules() -> Arc<Rules> {
     snapshot().rules

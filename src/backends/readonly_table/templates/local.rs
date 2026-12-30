@@ -39,6 +39,7 @@ impl VerifiedTrial {
 struct Entry {
     rule: Rule,
     enabled: bool,
+    preferred: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -51,6 +52,8 @@ pub(crate) struct LocalRow<'a> {
     pub(crate) name: &'a str,
     pub(crate) enabled: bool,
     pub(crate) official: bool,
+    pub(crate) preferred: bool,
+    pub(crate) reserved: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -64,6 +67,8 @@ struct File {
 #[serde(deny_unknown_fields)]
 struct FileEntry {
     enabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    preferred: bool,
     template: serde_json::Value,
 }
 
@@ -97,7 +102,8 @@ impl LocalRules {
     ) -> Option<&Rule> {
         let key = (i.vendor_id, i.product_id);
         let entry = self.entries.get(&key)?;
-        (entry.enabled && entry.rule.matches(i) && !official_covers(key, official))
+        (entry.enabled && entry.rule.matches(i) && !reserved(key.0, key.1)
+            && (entry.preferred || !official.contains(key)))
             .then_some(&entry.rule)
     }
 
@@ -107,6 +113,8 @@ impl LocalRules {
             name: &entry.rule.name,
             enabled: entry.enabled,
             official: official_covers(key, official),
+            preferred: entry.enabled && entry.preferred && !reserved(key.0, key.1),
+            reserved: reserved(key.0, key.1),
         })
     }
 
@@ -143,7 +151,7 @@ impl LocalRules {
         for entry in file.entries {
             // Validate the passive profile again, but retain newly reserved models for export.
             let rule = Rule::parse_trial(&entry.template.to_string())?;
-            if out.entries.insert(rule.key(), Entry { rule, enabled: entry.enabled }).is_some() {
+            if out.entries.insert(rule.key(), Entry { rule, enabled: entry.enabled, preferred: entry.preferred && entry.enabled }).is_some() {
                 return Err("重复的本地适配型号".into());
             }
         }
@@ -155,6 +163,7 @@ impl LocalRules {
             schema: 1,
             entries: self.entries.values().map(|entry| FileEntry {
                 enabled: entry.enabled,
+                preferred: entry.preferred,
                 template: entry.rule.local_template(),
             }).collect(),
         };
@@ -170,12 +179,18 @@ impl LocalRules {
         if self.entries.len() >= MAX_ENTRIES && !self.contains(key) {
             return Err(crate::ui::feedback::text("本地适配已达到数量上限", "Too many local rules").into());
         }
-        self.entries.insert(key, Entry { rule, enabled: true });
+        let preferred = self.entries.get(&key).is_some_and(|e| e.preferred);
+        self.entries.insert(key, Entry { rule, enabled: true, preferred });
         Ok(())
     }
 
     fn set_enabled(&mut self, key: Key, enabled: bool) -> Result<(), String> {
-        self.entries.get_mut(&key).ok_or("未找到本地适配")?.enabled = enabled;
+        let entry = self.entries.get_mut(&key).ok_or("未找到本地适配")?;
+        if enabled && reserved(key.0, key.1) {
+            return Err("专用适配不能被覆盖".into());
+        }
+        entry.enabled = enabled;
+        entry.preferred = enabled;
         Ok(())
     }
 
@@ -324,6 +339,27 @@ mod tests {
             assert!(reload.export(key, &export).is_err());
             store.update(|rules| rules.remove(key)).unwrap();
             assert!(LocalRules::load(&path).unwrap().find(&i, &official).is_none());
+        });
+    }
+
+    #[test]
+    fn explicit_local_choice_survives_reload_without_replacing_official_data() {
+        with_dir(|dir| {
+            let path = dir.join("rules.json");
+            let key = (RAPOO, 0xf001);
+            let i = iface(RAPOO, key.1, 0xff00, 2, 1, (7, 0, 0));
+            let official = Rules::load(SAMPLE, 1).unwrap();
+            let local = local_fixture(&path, SAMPLE);
+            assert!(matches!(resolve_rule(&i, &official, &local), Some((_, RuleSource::Official))));
+            let mut store = Store::open(Some(path.clone()));
+            store.update(|rules| rules.set_enabled(key, true)).unwrap();
+            let reload = LocalRules::load(&path).unwrap();
+            assert!(reload.rows(&official).next().unwrap().preferred);
+            assert!(matches!(resolve_rule(&i, &official, &reload), Some((_, RuleSource::Local(_)))));
+            store.update(|rules| rules.set_enabled(key, false)).unwrap();
+            let reload = LocalRules::load(&path).unwrap();
+            assert!(reload.contains(key));
+            assert!(matches!(resolve_rule(&i, &official, &reload), Some((_, RuleSource::Official))));
         });
     }
 

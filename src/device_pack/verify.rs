@@ -89,6 +89,10 @@ pub(super) fn hash(bytes: &[u8]) -> Result<String, Error> {
 }
 
 pub(super) fn verify(bytes: &[u8], key: &str, app: &str) -> Result<Catalog, Error> {
+    verify_for(bytes, key, app, Channel::Official)
+}
+
+pub(super) fn verify_for(bytes: &[u8], key: &str, app: &str, channel: Channel) -> Result<Catalog, Error> {
     if bytes.len() > LIMIT {
         return Err(Error::Invalid);
     }
@@ -100,7 +104,7 @@ pub(super) fn verify(bytes: &[u8], key: &str, app: &str) -> Result<Catalog, Erro
     }
     authenticate(key, &mut raw, &mut decode(bundle.signature)?)?;
     let m: Manifest = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
-    if m.id != "x-battery.rapoo-passive"
+    if m.id != channel.id()
         || m.schema != 1
         || m.revision < BASE
         || m.bytes > PAYLOAD_LIMIT
@@ -116,7 +120,10 @@ pub(super) fn verify(bytes: &[u8], key: &str, app: &str) -> Result<Catalog, Erro
         return Err(Error::Invalid);
     }
     let text = std::str::from_utf8(&payload).map_err(|_| Error::Invalid)?;
-    let rules = Rules::load(text, m.revision).map_err(|_| Error::Conflict)?;
+    let rules = match channel {
+        Channel::Official => Rules::load(text, m.revision),
+        Channel::BatteryHub => Rules::load_extension(text, m.revision),
+    }.map_err(|_| Error::Conflict)?;
     // An empty signed r1 announces a channel with no additions. Never install it.
     if (m.revision == BASE) != (rules.count() == 0) {
         return Err(Error::Invalid);
