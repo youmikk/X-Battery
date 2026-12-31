@@ -1,4 +1,4 @@
-//! 两个位置共用一个 HICON。其余外设仅在低电量时点亮提示点。
+//! 两个位置共用一个 HICON：参考竖柱或同心圆环。
 
 use crate::device::{DeviceReading, ReadingQuality};
 use crate::settings::{Settings, TrayIconStyle, TraySlot};
@@ -16,6 +16,7 @@ struct Level {
 pub(crate) struct DualIcon {
     levels: [Level; 2],
     extra_low: bool,
+    pillars: [Option<super::pillars::Pillar>; 2],
 }
 
 fn low(cfg: &Settings, device: &DeviceReading) -> bool {
@@ -28,7 +29,7 @@ fn pinned<'a>(
     slot: TraySlot,
 ) -> Option<&'a DeviceReading> {
     let key = cfg.tray_key(slot)?;
-    devices.iter().find(|r| r.key == key)
+    devices.iter().find(|r| r.key == key && r.connected)
 }
 
 impl DualIcon {
@@ -45,10 +46,24 @@ impl DualIcon {
         let extra_low = devices
             .iter()
             .any(|r| !cfg.is_device_shown_in_tray(&r.key) && low(cfg, r));
-        Self { levels, extra_low }
+        let pillars = TraySlot::BOTH.map(|slot| {
+            pinned(cfg, devices, slot).filter(|device| device.connected).map(|device| {
+                super::pillars::Pillar {
+                    percent: device.display_percent().map(|pct| pct.value),
+                    connected: true,
+                    keyboard: cfg.device_kind(device) == crate::tray_prefs::TrayKind::Keyboard,
+                }
+            })
+        });
+        Self { levels, extra_low, pillars }
     }
 
     pub(crate) fn render(&self, style: TrayIconStyle) -> Option<crate::win32::Handle> {
+        if style == TrayIconStyle::StackedBatteries {
+            let pillars: Vec<_> = self.pillars.iter().flatten().copied().collect();
+            return super::pillars::render(super::icon_size(), &pillars,
+                crate::autostart::system_uses_light_theme());
+        }
         super::render_with(super::system_theme(), super::icon_size(), |p| {
             self.paint(p, style, 0.0, 0.0)
         })
@@ -56,6 +71,11 @@ impl DualIcon {
 
     /// 在托盘和设置页使用同一套 32 × 32 逻辑坐标。
     pub(crate) fn paint(&self, p: &mut Painter, style: TrayIconStyle, x: f32, y: f32) {
+        if style == TrayIconStyle::StackedBatteries {
+            let pillars: Vec<_> = self.pillars.iter().flatten().copied().collect();
+            super::pillars::paint(p, &pillars, x, y);
+            return;
+        }
         // GDI+ 默认把像素中心放在整数坐标上，对齐半个物理像素可避免小图标单侧裁切。
         let offset = 0.5 / p.device_scale();
         let (x, y) = (x - offset, y - offset);
@@ -100,7 +120,7 @@ impl DualIcon {
     pub(crate) fn tooltip(&self, cfg: &Settings, devices: &[DeviceReading]) -> String {
         let mut others: Vec<_> = devices
             .iter()
-            .filter(|r| !cfg.is_device_shown_in_tray(&r.key))
+            .filter(|r| r.connected && !cfg.is_device_shown_in_tray(&r.key))
             .collect();
         others.sort_by_key(|r| {
             (
@@ -123,22 +143,15 @@ impl DualIcon {
                 lines.push(other_line(r));
             }
         }
-        for slot in TraySlot::BOTH {
-            let label = slot.label(cfg.tray_icon_style);
-            let value = match pinned(cfg, devices, slot) {
-                Some(r) => format!("{} · {}", short_name(cfg.device_name(r)), status(r)),
-                None if cfg.tray_key(slot).is_some() && !cfg.tray_name(slot).is_empty() => {
-                    format!(
-                        "{} · {}",
-                        short_name(cfg.tray_name(slot)),
-                        crate::tr!("未连接")
-                    )
-                }
-                None => crate::tr!("等待设备连接").to_string(),
-            };
-            lines.push(format!("{label}  {value}"));
+        let active: Vec<_> = TraySlot::BOTH.into_iter()
+            .filter_map(|slot| pinned(cfg, devices, slot).map(|r| (slot,r))).collect();
+        for (slot,r) in &active {
+            let value=format!("{} · {}",short_name(cfg.device_name(r)),status(r));
+            lines.push(if active.len()==1 { value }
+                else { format!("{}  {value}",slot.label(cfg.tray_icon_style)) });
         }
         lines.extend(others.map(other_line));
+        if lines.is_empty() { return crate::tr!("X-Battery · 打开设备页面").to_string(); }
         let total = lines.len();
         while lines.len() > 1 {
             let omitted = total - lines.len();
@@ -270,6 +283,42 @@ mod tests {
         };
         cfg.ensure_tray_device(&devices);
         (cfg, devices)
+    }
+
+    #[test]
+    fn pillars_follow_pinned_device_types_and_omit_disconnected_slots() {
+        let (cfg, mut devices) = sample();
+        let icon = DualIcon::from_readings(&cfg, &devices);
+        assert_eq!(icon.pillars[0], Some(super::super::pillars::Pillar::mouse(Some(76), true)));
+        assert_eq!(icon.pillars[1], Some(super::super::pillars::Pillar::keyboard(Some(100), true)));
+        devices[1].connected = false;
+        assert!(DualIcon::from_readings(&cfg, &devices).pillars[1].is_none());
+        devices[0].battery = None;
+        assert_eq!(DualIcon::from_readings(&cfg, &devices).pillars[0].unwrap().percent, None);
+        devices[0].connected = false;
+        assert_eq!(DualIcon::from_readings(&cfg, &devices).pillars, [None, None]);
+    }
+
+    #[test]
+    fn tooltip_omits_disconnected_saved_and_unpinned_devices_and_restores_reconnections() {
+        let (mut cfg,mut devices)=sample();
+        devices[0].connected=false;
+        devices[2].connected=false;
+        devices[3].connected=false;
+        let tip=DualIcon::from_readings(&cfg,&devices).tooltip(&cfg,&devices);
+        assert_eq!(tip,"Keyboard · 100%");
+        let tip=DualIcon::from_readings(&cfg,&devices[1..]).tooltip(&cfg,&devices[1..]);
+        assert_eq!(tip,"Keyboard · 100%");
+        devices[0].connected=true;
+        let tip=DualIcon::from_readings(&cfg,&devices).tooltip(&cfg,&devices);
+        assert!(tip.contains("Mouse · 76%") && tip.contains("Keyboard · 100%"));
+        let saved=cfg.tray_device.clone();
+        for r in &mut devices {r.connected=false;}
+        let tip=DualIcon::from_readings(&cfg,&devices).tooltip(&cfg,&devices);
+        assert_eq!(tip,crate::tr!("X-Battery · 打开设备页面"));
+        assert_eq!(cfg.tray_device,saved);
+        cfg.ensure_tray_device(&devices);
+        assert_eq!(cfg.tray_device,saved);
     }
 
     #[test]

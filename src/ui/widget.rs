@@ -183,6 +183,7 @@ fn hover_same(a: Option<Act>, b: Option<Act>) -> bool {
 /// 本地偏好（不写设备，写 `settings.ini`）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pref {
+    TrayIcon,
     TaskbarWidget,
     TaskbarHideNoBattery,
     LowBatteryNotify,

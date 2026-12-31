@@ -1,4 +1,6 @@
-//! Native taskbar text at its measured size, without stretching glyph outlines.
+//! Reference taskbar proportions, native Segoe UI text and battery palette.
+//! The reference band rendering adaptation retains PolyForm Noncommercial;
+//! see assets/taskbar-icons/LICENSE and NOTICE.
 
 use crate::{tray_prefs::TrayKind, win32::Handle};
 use std::{mem, ptr};
@@ -89,6 +91,21 @@ pub(super) fn charging_mark(p: &mut crate::ui::gfx::Painter, left: f32, cy: f32)
 
 struct Mask { width: i32, height: i32, alpha: Vec<u8> }
 impl Mask {
+    fn device(kind: TrayKind, scale: f32, font: &Font, light: bool) -> Option<Self> {
+        match kind {
+            TrayKind::Mouse | TrayKind::Keyboard | TrayKind::Headset | TrayKind::Gamepad => {
+                // The reference uses a common 21 px height and a separate width
+                // per device. Rasterize at the final DPI, including wireless marks.
+                let height = px(21.0, scale);
+                let width = super::icons::width(kind, height);
+                let alpha = super::icons::draw(kind, height).into_iter()
+                    .map(|a| (a.clamp(0.0, 1.0) * 255.0).round() as u8).collect();
+                Some(Self { width, height, alpha })
+            }
+            _ => Self::text(glyph(kind), font, light),
+        }
+    }
+
     fn charging_bolt(scale: f32) -> Self {
         let (width, height) = (px(BOLT_SIZE.0, scale), px(BOLT_SIZE.1, scale));
         let outline = &BOLT;
@@ -156,11 +173,58 @@ impl Mask {
     }
 }
 
+/// Draw at the reference font's natural advance and line height. Keeping those
+/// metrics (instead of cropping and re-centering the ink) matches DrawText's
+/// vertical centering and spacing, including the percent sign.
+struct Label { width: i32, height: i32, pixels: Vec<u32> }
+
+impl Label {
+    fn new(text: &str, font: &Font, color: u32) -> Option<Self> {
+        let dc = Dc::new()?;
+        let _font = Selection::new(dc.0, font.0)?;
+        let text: Vec<_> = text.encode_utf16().collect();
+        let mut size: SIZE = unsafe { mem::zeroed() };
+        if unsafe { GetTextExtentPoint32W(dc.0, text.as_ptr(), text.len() as i32, &mut size) } == 0 {
+            return None;
+        }
+        let (width, height) = (size.cx.max(1), size.cy.max(1));
+        let dib = Dib::new(width, height)?;
+        let _bitmap = Selection::new(dc.0, dib.handle)?;
+        let pixels = unsafe { std::slice::from_raw_parts_mut(dib.pixels, (width * height) as usize) };
+        let rgb = ((color & 255) << 16) | (color & 0xff00) | ((color >> 16) & 255);
+        let mut passes = Vec::with_capacity(2);
+        for background in [0, 0x00ff_ffff] {
+            pixels.fill(background);
+            unsafe {
+                SetBkMode(dc.0, TRANSPARENT as _);
+                SetTextColor(dc.0, rgb);
+                if TextOutW(dc.0, 0, 0, text.as_ptr(), text.len() as i32) == 0 { return None; }
+                GdiFlush();
+            }
+            passes.push(pixels.to_vec());
+        }
+        // Same black/white reconstruction as the reference layered band.
+        let pixels = passes[0].iter().zip(&passes[1]).map(|(&black, &white)| {
+            let alpha = [0, 8, 16].into_iter().map(|shift| {
+                255 - ((white >> shift) & 255).saturating_sub((black >> shift) & 255)
+            }).max().unwrap_or(0);
+            if alpha < 2 { 0 } else { (alpha << 24) | (black & 0x00ff_ffff) }
+        }).collect();
+        Some(Self { width, height, pixels })
+    }
+}
+
+fn level_color(percent: u8) -> u32 {
+    if percent >= 60 { 0xff54_c562 }
+    else if percent >= 20 { 0xffea_b025 }
+    else { 0xffe8_4a4a }
+}
+
 fn glyph(kind: TrayKind) -> &'static str {
     kind.fluent_glyph()
 }
 
-struct Item { icon: Mask, label: Mask, charge: Option<Mask>, icon_color: u32, color: u32 }
+struct Item { icon: Mask, label: Label, charge: Option<Mask>, icon_color: u32 }
 
 pub(super) struct Layout {
     items: Vec<Item>,
@@ -176,37 +240,35 @@ pub(super) struct Layout {
 impl Layout {
     pub fn new(content: &super::StripContent, light: bool, scale: f32) -> Option<Self> {
         if !content.is_displayable() || !scale.is_finite() || scale <= 0.0 { return None; }
-        let text = native_font(&[("Segoe UI Variable Text", 13.0), ("Segoe UI", 12.0)], scale, FW_SEMIBOLD)?;
+        let text = native_font(&[("Segoe UI", 16.0)], scale, FW_NORMAL)?;
         let icons = native_font(&[("Segoe Fluent Icons", 16.0), ("Segoe MDL2 Assets", 16.0)], scale, FW_SEMIBOLD)?;
-        let foreground = if light { 0xff16_1917 } else { 0xfff2_f5f1 };
+        let foreground = if light { 0xff2a_2a2a } else { 0xffee_eeee };
         let muted = if light { 0xff5a_615c } else { 0xffa8_b0aa };
-        let red = if light { 0xffc4_2b1c } else { 0xffff_6b6b };
         let items = if !content.items.is_empty() {
             content.items.iter().map(|item| Some(Item {
-                icon: Mask::text(glyph(item.kind), &icons, light)?,
-                label: Mask::text(&item.level.map(|v| v.label(true)).unwrap_or_else(|| "—".into()), &text, light)?,
+                icon: Mask::device(item.kind, scale, &icons, light)?,
+                label: Label::new(&item.level.map(|v| v.label(true)).unwrap_or_else(|| "—%".into()), &text,
+                    item.level.map_or(muted, |v| level_color(v.value)))?,
                 charge: if item.charging && item.level.is_some() {
                     Some(Mask::charging_bolt(scale))
                 } else { None },
                 icon_color: foreground,
-                color: if item.level.is_some_and(|v| v.value <= item.low_threshold) { red } else { foreground },
             })).collect::<Option<Vec<_>>>()?
         } else {
             let empty_label = content.empty_label.as_deref().filter(|s| !s.is_empty())?;
             vec![Item {
                 icon: Mask::text(glyph(TrayKind::Generic), &icons, light)?,
-                label: Mask::text(empty_label, &text, light)?,
+                label: Label::new(empty_label, &text, muted)?,
                 charge: None,
                 icon_color: muted,
-                color: muted,
             }]
         };
         Some(Self { items,
             charge_color: crate::ui::theme::CHARGING_GREEN,
             light,
             scale,
-            padding: px(6.0, scale), icon_gap: px(4.0, scale),
-            device_gap: px(10.0, scale), charge_gap: px(2.0, scale),
+            padding: px(11.0, scale), icon_gap: px(6.0, scale),
+            device_gap: px(20.0, scale), charge_gap: px(2.0, scale),
         })
     }
 
@@ -223,6 +285,24 @@ impl Layout {
         (1..=self.items.len()).rev().find(|count| self.width(*count) <= available).unwrap_or(0)
     }
 
+    /// Divide the complete strip into contiguous device cells. Include the
+    /// padding, percentage, charge mark and both halves of each separator gap.
+    pub fn cells(&self, count: usize, height: i32) -> Vec<crate::win32::Rect> {
+        let count = count.min(self.items.len());
+        let width = self.width(count);
+        let mut left = 0;
+        let mut edge = self.padding;
+        self.items[..count].iter().enumerate().map(|(index, item)| {
+            edge += item.icon.width + self.icon_gap + item.label.width
+                + item.charge.as_ref().map_or(0, |mark| self.charge_gap + mark.width);
+            let right = if index + 1 == count { width } else { edge + self.device_gap / 2 };
+            edge += self.device_gap;
+            let rect = crate::win32::Rect::new(left, 0, right, height);
+            left = right;
+            rect
+        }).collect()
+    }
+
     pub fn raster(&self, count: usize, height: i32, hovered: bool) -> Option<Raster> {
         let count = count.min(self.items.len());
         let width = self.width(count);
@@ -232,10 +312,13 @@ impl Layout {
             raster.hover_pill(self.light, self.scale);
         }
         let mut x = self.padding;
-        for item in &self.items[..count] {
+        for (index, item) in self.items[..count].iter().enumerate() {
+            if index > 0 {
+                raster.separator(x - self.device_gap / 2, self.scale, item.icon_color);
+            }
             raster.mask(&item.icon, x, item.icon_color);
             x += item.icon.width + self.icon_gap;
-            raster.mask(&item.label, x, item.color);
+            raster.label(&item.label, x);
             x += item.label.width;
             if let Some(mark) = &item.charge {
                 x += self.charge_gap;
@@ -338,6 +421,35 @@ impl Raster {
         }
     }
 
+    fn label(&mut self, label: &Label, left: i32) {
+        let top = (self.height - label.height) / 2;
+        for y in 0..label.height {
+            for x in 0..label.width {
+                let (dx, dy) = (left + x, top + y);
+                if dx < 0 || dx >= self.width || dy < 0 || dy >= self.height { continue; }
+                let pixel = label.pixels[(y * label.width + x) as usize];
+                let alpha = pixel >> 24;
+                if alpha == 0 { continue; }
+                let index = (dy * self.width + dx) as usize;
+                let dst = self.pixels[index];
+                let blend = |shift: u32| (((pixel >> shift) & 255u32) +
+                    (((dst >> shift) & 255) * (255 - alpha) + 127) / 255).min(255);
+                self.pixels[index] = (blend(24) << 24) | (blend(16) << 16) | (blend(8) << 8) | blend(0);
+            }
+        }
+    }
+
+    fn separator(&mut self, x: i32, scale: f32, color: u32) {
+        let half = px(8.0, scale);
+        let middle = self.height / 2;
+        if x < 0 || x >= self.width { return; }
+        for y in (middle - half..middle + half).step_by(2) {
+            if y >= 0 && y < self.height {
+                self.pixels[(y * self.width + x) as usize] = color;
+            }
+        }
+    }
+
     pub fn bitmap(&self) -> Option<Handle> {
         let dib = Dib::new(self.width, self.height)?;
         unsafe { ptr::copy_nonoverlapping(self.pixels.as_ptr(), dib.pixels, self.pixels.len()); }
@@ -357,10 +469,31 @@ mod tests {
             charging: false,
             kind,
             low_threshold: crate::settings::DEFAULT_LOW_BATTERY_THRESHOLD,
+            tooltip: format!("Device · {value}%"),
+            details: Default::default(),
         }
     }
     fn content(items: Vec<StripItem>) -> StripContent {
         StripContent { items, empty_label: None }
+    }
+
+    #[test]
+    fn hover_cells_cover_icons_numbers_and_all_transparent_gaps_at_every_scale() {
+        let entries = vec![item(100, TrayKind::Mouse), item(9, TrayKind::Keyboard),
+            item(60, TrayKind::Headset), item(15, TrayKind::Gamepad)];
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let layout = Layout::new(&content(entries.clone()), false, scale).unwrap();
+            for count in 1..=4 {
+                let height = px(40.0, scale);
+                let cells = layout.cells(count, height);
+                assert_eq!(cells.len(), count);
+                for x in 0..layout.width(count) {
+                    assert_eq!(cells.iter().filter(|cell| cell.left <= x && x < cell.right).count(), 1,
+                        "hover hole/overlap at {x}, scale {scale}, count {count}");
+                }
+                assert!(cells.iter().all(|cell| cell.top == 0 && cell.bottom == height));
+            }
+        }
     }
 
     #[test]
@@ -372,8 +505,12 @@ mod tests {
             let one = Layout::new(&content(items[..1].to_vec()), true, scale).unwrap();
             assert_eq!(one.width(1), layout.width(1));
             assert!(one.items[0].icon.width > 0);
-            assert!(layout.width(2) < (130.0 * scale) as i32);
-            assert!(layout.width(4) < (260.0 * scale) as i32);
+            for (data, rendered) in items.iter().zip(&layout.items) {
+                assert_eq!(rendered.icon.height, px(21.0, scale));
+                assert_eq!(rendered.icon.width, super::super::icons::width(data.kind, px(21.0, scale)));
+            }
+            assert!(layout.width(2) < (180.0 * scale) as i32);
+            assert!(layout.width(4) < (360.0 * scale) as i32);
             for count in 1..=items.len() {
                 assert_eq!(layout.visible_count(layout.width(count)), count);
                 assert_eq!(layout.visible_count(layout.width(count) - 1), count - 1);
@@ -411,15 +548,17 @@ mod tests {
                     data.level.as_mut().unwrap().approximate = value == 5;
                     let layout = Layout::new(&content(vec![data]), light, scale).unwrap();
                     let label = &layout.items[0].label;
-                    assert!(label.height <= px(11.0, scale) + 1);
-                    assert!(label.height >= px(7.0, scale));
+                    assert!(label.height <= px(24.0, scale) + 2);
+                    assert!(label.height >= px(16.0, scale));
                     let height = px(40.0, scale);
                     let raster = layout.raster(1, height, false).unwrap();
                     let first = layout.padding + layout.items[0].icon.width + layout.icon_gap;
                     let rows: Vec<_> = (0..height).filter(|y| (first..first + label.width)
                         .any(|x| raster.pixels[(y * raster.width + x) as usize] >> 24 > 32)).collect();
                     let center = (rows.first().unwrap() + rows.last().unwrap() + 1) as f32 / 2.0;
-                    assert!((center - height as f32 / 2.0).abs() <= 1.0);
+                    // Segoe UI's baseline is centered by the complete line box,
+                    // exactly as DT_VCENTER in the reference, not by ink bounds.
+                    assert!((center - height as f32 / 2.0).abs() <= 3.0 * scale);
                     for pixel in &raster.pixels {
                         assert!([0, 8, 16].into_iter().all(|s| (pixel >> s) & 255 <= pixel >> 24));
                     }
@@ -455,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn hover_pill_and_custom_low_threshold_render_cleanly() {
+    fn reference_palette_is_independent_of_notification_threshold() {
         let mut mouse = item(25, TrayKind::Mouse);
         mouse.low_threshold = 30;
         let mut keyboard = item(18, TrayKind::Keyboard);
@@ -465,8 +604,12 @@ mod tests {
             empty_label: None,
         };
         let layout = Layout::new(&custom, false, 1.0).unwrap();
-        assert_eq!(layout.items[0].color, 0xffff_6b6b);
-        assert_eq!(layout.items[1].color, 0xfff2_f5f1);
+        assert!(layout.items[0].label.pixels.contains(&0xffea_b025));
+        assert!(layout.items[1].label.pixels.contains(&0xffe8_4a4a));
+        for (level, expected) in [(0, 0xffe8_4a4a), (19, 0xffe8_4a4a),
+            (20, 0xffea_b025), (59, 0xffea_b025), (60, 0xff54_c562), (100, 0xff54_c562)] {
+            assert_eq!(level_color(level), expected);
+        }
 
         for light in [true, false] {
             let layout = Layout::new(&custom, light, 1.25).unwrap();
@@ -477,6 +620,31 @@ mod tests {
                 assert_ne!(pixel >> 24, 0);
                 assert!([0, 8, 16].into_iter().all(|s| (pixel >> s) & 255 <= pixel >> 24));
             }
+        }
+    }
+
+    #[test]
+    fn reference_font_uses_regular_segoe_ui_at_four_taskbar_heights() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let font = native_font(&[("Segoe UI", 16.0)], scale, FW_NORMAL).unwrap();
+            let mut details: LOGFONTW = unsafe { mem::zeroed() };
+            assert_ne!(unsafe { GetObjectW(font.0, mem::size_of::<LOGFONTW>() as i32,
+                &mut details as *mut _ as _) }, 0);
+            assert_eq!(details.lfHeight, -px(16.0, scale));
+            assert_eq!(details.lfWeight, FW_NORMAL);
+            assert_eq!(details.lfQuality, ANTIALIASED_QUALITY as u8);
+            let end = details.lfFaceName.iter().position(|c| *c == 0).unwrap();
+            assert_eq!(String::from_utf16_lossy(&details.lfFaceName[..end]), "Segoe UI");
+            let layout = Layout::new(&content(vec![item(75, TrayKind::Mouse)]), true, scale).unwrap();
+            assert_eq!(layout.padding, px(11.0, scale));
+            assert_eq!(layout.icon_gap, px(6.0, scale));
+            assert_eq!(layout.device_gap, px(20.0, scale));
+            let dc = Dc::new().unwrap();
+            let _font = Selection::new(dc.0, font.0).unwrap();
+            let text: Vec<u16> = "75%".encode_utf16().collect();
+            let mut expected: SIZE = unsafe { mem::zeroed() };
+            assert_ne!(unsafe { GetTextExtentPoint32W(dc.0, text.as_ptr(), text.len() as i32, &mut expected) }, 0);
+            assert_eq!((layout.items[0].label.width, layout.items[0].label.height), (expected.cx, expected.cy));
         }
     }
 }

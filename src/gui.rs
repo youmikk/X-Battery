@@ -942,6 +942,19 @@ fn merge_additional_update(shared: &mut Shared, backend: crate::backends::Backen
         }
     }
     for mut snapshot in poll.snapshots {
+        if backend == crate::backends::BackendId::Bluetooth && shared.devices.values().any(|device|
+            device.basic.as_ref().is_some_and(|other| other.connected
+                && other.target.backend == crate::backends::BackendId::BatteryHub
+                && other.target.same_hid_path(&snapshot.target))) { continue; }
+        if backend == crate::backends::BackendId::BatteryHub {
+            let duplicates: Vec<_> = shared.devices.iter().filter_map(|(key, device)|
+                device.basic.as_ref().filter(|other| other.target.backend == crate::backends::BackendId::Bluetooth
+                    && other.target.same_hid_path(&snapshot.target)).map(|_| key.clone())).collect();
+            for key in duplicates {
+                if shared.promote_device_key(&key, &snapshot.target.key) { shared.device_keys_dirty = true; }
+                shared.devices.remove(&key);
+            }
+        }
         if backend == crate::backends::BackendId::Bluetooth
             && shared.devices.values().any(|device| {
                 device.basic.as_ref().is_some_and(|other| {
@@ -1623,10 +1636,43 @@ fn taskbar_strip_content(
             charging: reading.is_charging(),
             kind: cfg.device_kind(reading),
             low_threshold: cfg.low_battery_threshold_for(&reading.key),
+            tooltip: tray::device_tooltip(Some(reading), cfg, readings),
+            details: crate::taskbar_widget::hover_card::Details {
+                name: cfg.device_name(reading).to_owned(),
+                history_enabled: cfg.battery_history_enabled,
+                ..Default::default()
+            },
         })
         .collect::<Vec<_>>();
     if items.is_empty() { return None; }
     Some(crate::taskbar_widget::StripContent { items, empty_label: None })
+}
+
+fn taskbar_strip_details(shared: &Shared, readings: &[crate::device::DeviceReading], cfg: &Settings)
+    -> Option<crate::taskbar_widget::StripContent> {
+    let mut content=taskbar_strip_content(readings,cfg)?;
+    let now=std::time::Instant::now();
+    let unix=crate::snapshot::now_unix();
+    for (item,reading) in content.items.iter_mut().zip(readings.iter().filter(|r|device_shown_in_taskbar_strip(r,cfg))) {
+        if let Some(record)=shared.devices.get(&reading.key) {
+            item.details.updated=record.battery_at.map(|at|unix.saturating_sub(now.saturating_duration_since(at).as_secs()));
+            let via=crate::backends::batteryhub::connection_name(&reading.key)
+                .or_else(||record.link.as_ref().map(|link|link.mode.clone()))
+                .unwrap_or_default();
+            let lower=via.to_ascii_lowercase();
+            item.details.connection=if lower.contains("2.4") || lower=="wireless24g" {
+                if crate::i18n::english(){"2.4 GHz receiver"}else{"2.4 GHz 接收器"}.into()
+            } else if lower.contains("bluetooth") || lower.contains("蓝牙") {
+                if crate::i18n::english(){"Bluetooth"}else{"蓝牙"}.into()
+            } else if lower=="wired" || lower.contains("usb") {
+                if crate::i18n::english(){"USB wired"}else{"USB 有线"}.into()
+            } else {via};
+            item.details.full=reading.is_charging() && reading.display_percent().is_some_and(|p|p.value==100);
+        }
+        item.details.forecast=cfg.battery_history_enabled.then(||shared.histories.get(&reading.key)
+            .and_then(|view|view.hover_forecast.clone())).flatten();
+    }
+    Some(content)
 }
 
 fn dpi_preset_command(cfg: &Settings, basic: &crate::backends::Snapshot, value: u16) -> Option<Cmd> {
@@ -1778,7 +1824,7 @@ impl Signal {
 
 fn hid_backends() -> impl Iterator<Item = crate::backends::BackendId> {
     crate::backends::ADDITIONAL_BACKENDS.into_iter().filter(|backend| {
-        !matches!(backend, crate::backends::BackendId::Bluetooth | crate::backends::BackendId::XInput)
+        !matches!(backend, crate::backends::BackendId::Bluetooth | crate::backends::BackendId::XInput | crate::backends::BackendId::BatteryHub)
     })
 }
 
@@ -2764,6 +2810,7 @@ pub fn run(
                                 views.insert(key.clone(), crate::history::HistoryView {
                                     plot: plots.get(&key).cloned(), rows: rows.len(),
                                     estimate: Default::default(),
+                                    hover_forecast: None,
                                 });
                             }
                             let mut s = lock_shared(&shared_c);
@@ -2772,6 +2819,7 @@ pub fn run(
                                 for (key, view) in &mut views {
                                     let rows = cached.devices.get(key).map(Vec::as_slice).unwrap_or(&[]);
                                     view.estimate = s.history_tracker.estimate(key, rows, now);
+                                    view.hover_forecast = s.history_tracker.hover_forecast(key, rows, now);
                                 }
                                 let changed = s.histories.len() != views.len()
                                     || s.histories.iter().zip(views.iter()).any(|((ka, va), (kb, vb))| {
@@ -2782,6 +2830,7 @@ pub fn run(
                                             || va.estimate.samples != vb.estimate.samples
                                             || va.estimate.stale_seconds != vb.estimate.stale_seconds
                                             || va.estimate.approximate != vb.estimate.approximate
+                                            || va.hover_forecast != vb.hover_forecast
                                             || va.plot.as_ref().map(|p| p.revision) != vb.plot.as_ref().map(|p| p.revision)
                                     });
                                 if changed {
@@ -2805,6 +2854,7 @@ pub fn run(
     let mut additional_threads: Vec<std::thread::JoinHandle<()>> = [
         crate::backends::BackendId::Bluetooth,
         crate::backends::BackendId::XInput,
+        crate::backends::BackendId::BatteryHub,
     ]
     .into_iter()
     .map(|backend| {
@@ -3643,13 +3693,14 @@ pub fn run(
                         record_reading_diagnostic(crate::diagnostics::readings::Surface::Taskbar,
                             reading, s.devices.get(&reading.key), &cfg, cfg.taskbar_widget_enabled, now);
                     }
+                    let taskbar_content=taskbar_strip_details(&s,&readings,&cfg);
                     drop(s);
                     tray.sync(&readings, &cfg);
                     canvas.with_ui(|u| u.preview_desktop(&mut cfg.desktop));
                     desktop_updates.sync(&readings, &cfg);
                     taskbar_updates.sync(
                         cfg.taskbar_widget_enabled,
-                        taskbar_strip_content(&readings, &cfg),
+                        taskbar_content,
                         crate::autostart::system_uses_light_theme(),
                         cfg.taskbar_widget_position,
                         &cfg.taskbar_widget_monitor,
@@ -3791,8 +3842,17 @@ pub fn run(
                 return Some(0);
             }
             if msg == TASKBAR_CALLBACK_MSG {
+                if wp == crate::taskbar_widget::HOVER_TICK {
+                    taskbar_strip.hover_tick();
+                    return Some(0);
+                }
+                if wp == crate::taskbar_widget::LAYOUT_TICK {
+                    taskbar_strip.tick();
+                    return Some(0);
+                }
                 if wp == crate::taskbar_widget::CLICK_REPAINT {
                     taskbar_strip.tick();
+                    desktop.tick();
                     return Some(0);
                 }
                 // The taskbar strip starts a separate gesture from the tray icon.
@@ -4002,7 +4062,7 @@ pub fn run(
     let show_main = !start_hidden;
     crate::diagnostics::event("app_launch_window", &format!(
         "start_hidden={start_hidden} tray_enabled={} taskbar_widget_enabled={} show_main={show_main}",
-        true, cfg.taskbar_widget_enabled,
+        cfg.show_tray_icon, cfg.taskbar_widget_enabled,
     ));
     if show_main {
         unsafe {

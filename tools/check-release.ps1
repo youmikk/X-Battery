@@ -67,6 +67,7 @@ $stdout = Join-Path $scratch "version-$id.txt"
 $stderr = Join-Path $scratch "version-$id.err.txt"
 $process = Start-Process -FilePath $Executable -ArgumentList 'version' -WindowStyle Hidden `
     -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+$null = $process.Handle
 if (-not $process.WaitForExit(10000)) {
     $process.Kill()
     throw 'Executable did not return its version within 10 seconds.'

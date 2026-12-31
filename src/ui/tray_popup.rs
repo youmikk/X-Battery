@@ -275,7 +275,7 @@ impl Popup {
         let state = Rc::new(RefCell::new(State {
             readings: Vec::new(),
             cfg: Settings::default(),
-            canvas: Canvas::new(),
+            canvas: Canvas::opaque(),
             fonts,
             scale: 1.0,
             width: WIDTH,
@@ -1352,7 +1352,12 @@ unsafe fn paint(hwnd: Handle, state: &mut State) {
     // 预留展开后的可见高度，避免每一帧长高时重建 GDI 位图。
     let max_height = (state.work_area.bottom - state.work_area.top).max(h);
     let mem = state.canvas.ensure(dc as isize, w, max_height);
-    let t = theme::resolve(&state.cfg.theme).theme();
+    let mut popup_theme = *theme::resolve(&state.cfg.theme).theme();
+    if popup_theme.bg >> 16 & 255 > 128 {
+        popup_theme.text2 = 0xFF48564E;
+        popup_theme.text3 = 0xFF536159;
+    }
+    let t = &popup_theme;
     state.hits.clear();
     state.audio_slider = R::default();
     let show_hover = state.animation.is_none();

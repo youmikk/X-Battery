@@ -6,6 +6,7 @@ use core::ptr;
 use crate::win32::Handle;
 
 mod dual;
+mod pillars;
 pub(crate) use dual::DualIcon;
 
 fn system_theme() -> &'static crate::ui::theme::Theme {

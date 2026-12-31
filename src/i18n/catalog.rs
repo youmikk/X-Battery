@@ -2,6 +2,15 @@
 
 #[macro_export]
 macro_rules! tr {
+    ("设备竖柱") => { if $crate::i18n::english() { "Device pillars" } else { "设备竖柱" } };
+    ("左侧设备") => { if $crate::i18n::english() { "Left device" } else { "左侧设备" } };
+    ("右侧设备") => { if $crate::i18n::english() { "Right device" } else { "右侧设备" } };
+    ("柱内填色表示电量，单台设备居中放大") => { if $crate::i18n::english() { "Fill height shows charge; a single device is centered" } else { "柱内填色表示电量，单台设备居中放大" } };
+    ("显示托盘图标") => { if $crate::i18n::english() { "Show tray icon" } else { "显示托盘图标" } };
+    ("关闭后不影响任务栏电量和后台监测") => { if $crate::i18n::english() { "Taskbar indicators and monitoring stay active" } else { "关闭后不影响任务栏电量和后台监测" } };
+    ("无设备时自动隐藏；双击程序可重新打开主页") => { if $crate::i18n::english() { "Hides with no devices; launch the app to reopen Home" } else { "无设备时自动隐藏；双击程序可重新打开主页" } };
+    ("✔ 托盘图标已开启") => { if $crate::i18n::english() { "✔ Tray icon enabled" } else { "✔ 托盘图标已开启" } };
+    ("✔ 托盘图标已关闭") => { if $crate::i18n::english() { "✔ Tray icon disabled" } else { "✔ 托盘图标已关闭" } };
     ("按 DPI 升序排列；减少档数时保留收起的数值") => { $crate::i18n::translate("按 DPI 升序排列；减少档数时保留收起的数值") };
     ("启用档数") => { $crate::i18n::translate("启用档数") };
     ("设备档位") => { $crate::i18n::translate("设备档位") };

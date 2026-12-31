@@ -3219,12 +3219,7 @@ impl Dialog {
         let hwnd = window.handle.hwnd().unwrap() as _;
         let style = super::canvas::get_window_long(hwnd, -16);
         super::canvas::set_window_long(hwnd, -16, style | 0x0200_0000);
-        let mut font = nwg::Font::default();
-        nwg::Font::builder()
-            .family("Microsoft YaHei UI")
-            .size_absolute(px(12.0) as u32)
-            .build(&mut font)
-            .map_err(|e| e.to_string())?;
+        let font = super::gfx::native_control_font(px(12.0))?;
         let new_box = || -> Result<nwg::TextBox, String> {
             let edit = nwg::TextBox {
                 handle: nwg::ControlBase::build_hwnd()
@@ -3424,8 +3419,8 @@ impl Dialog {
         }
         for (body, handle) in [(false, c.window.handle), (true, c.body.handle)] {
             let c = c.clone();
-            let content_buffer = RefCell::new(super::gfx::Canvas::new());
-            let control_buffer = RefCell::new(super::gfx::Canvas::new());
+            let content_buffer = RefCell::new(super::gfx::Canvas::opaque());
+            let control_buffer = RefCell::new(super::gfx::Canvas::opaque());
             let control_buffer_size = Cell::new((0, 0));
             let fonts = RefCell::new(
                 super::gfx::Fonts::new("Microsoft YaHei UI").ok_or("Font initialization failed")?,

@@ -119,12 +119,13 @@ fn base_slot() -> u8 {
     }
 }
 
-fn device_tooltip(
+pub(super) fn device_tooltip(
     reading: Option<&crate::device::DeviceReading>,
     cfg: &Settings,
-    readings: &[crate::device::DeviceReading],
+    _readings: &[crate::device::DeviceReading],
 ) -> String {
     reading
+        .filter(|r| r.connected)
         .map(|r| {
             format!(
                 "{} · {}{}",
@@ -150,18 +151,7 @@ fn device_tooltip(
                 }
             )
         })
-        .unwrap_or_else(|| {
-            if !cfg.uses_multi_tray_icons() && cfg.tray_device.is_some()
-                && !cfg.tray_name(crate::settings::TraySlot::Primary).is_empty() && !readings.is_empty() {
-                format!(
-                    "{} · {}",
-                    cfg.tray_name(crate::settings::TraySlot::Primary),
-                    crate::tr!("未连接")
-                )
-            } else {
-                crate::tr!("X-Battery · 打开设备页面").to_string()
-            }
-        })
+        .unwrap_or_else(|| crate::tr!("X-Battery · 打开设备页面").to_string())
 }
 
 fn app_icon_handle() -> Option<win32::Handle> {
@@ -221,7 +211,17 @@ impl TrayCtl {
         mut add: impl FnMut(win32::Handle, &str, u8) -> Option<win32::TrayId>,
         mut remove: impl FnMut(win32::TrayId) -> bool,
     ) -> bool {
-        self.set_visibility(true);
+        self.enabled.set(cfg.show_tray_icon);
+        if !cfg.show_tray_icon {
+            // Retain failed removals for the normal retry path. Never add or
+            // redraw a disabled tray, including after an Explorer restart.
+            self.entries.borrow_mut().retain(|entry| {
+                if entry.present && !remove(entry.id) { return true; }
+                unsafe { win32::DestroyIcon(entry.icon); }
+                false
+            });
+            return self.entries.borrow().is_empty();
+        }
         let base = base_slot();
         let multi = cfg.uses_multi_tray_icons();
         let wanted: Vec<String> = if multi {
@@ -521,6 +521,7 @@ impl TrayCtl {
         mut has_rect: impl FnMut(win32::TrayId) -> bool,
         mut refresh: impl FnMut(&TrayEntry) -> bool,
     ) -> bool {
+        if !self.enabled.get() { return self.retry_pending.get(); }
         let Ok(mut entries) = self.entries.try_borrow_mut() else { return false };
         let mut retry = entries.is_empty() || self.retry_pending.get();
         for entry in entries.iter_mut() {
@@ -548,6 +549,7 @@ impl TrayCtl {
     }
 
     pub(super) fn re_add(&self) {
+        if !self.enabled.get() { return; }
         for entry in self.entries.borrow_mut().iter_mut() {
             entry.present = false;
             if let Some(id) = win32::tray_add(
@@ -574,6 +576,42 @@ impl std::ops::Drop for TrayCtl {
 mod tests {
     use super::*;
     use crate::device::{Battery, DeviceReading, ReadingQuality};
+
+    #[test]
+    fn disabled_tray_removes_all_slots_retries_failures_and_stays_hidden() {
+        let tray = TrayCtl::new(std::ptr::null_mut());
+        let devices = crate::mock::parse("mouse|Mouse|76|0\nkeyboard|Keyboard|100|0");
+        let mut cfg = Settings {
+            tray_icon_style: crate::settings::TrayIconStyle::BatteryNumber,
+            tray_multi_icons: true,
+            ..Default::default()
+        };
+        let id = |slot| win32::TrayId { guid: win32::tray_guid_at(slot), uid: 800 + u32::from(slot), uses_guid: false };
+        assert!(tray.sync_with(&devices, &cfg, |_, _, _| true, |_, _, slot| Some(id(slot)), |_| true));
+        assert_eq!(tray.entries.borrow().len(), 2);
+        cfg.show_tray_icon = false;
+        assert!(!tray.sync_with(&devices, &cfg,
+            |_, _, _| panic!("disabled tray was updated"),
+            |_, _, _| panic!("disabled tray was added"), |_| false));
+        assert!(!tray.available());
+        tray.re_add();
+        assert_eq!(tray.entries.borrow().len(), 2);
+        let mut removed = Vec::new();
+        assert!(tray.sync_with(&devices, &cfg,
+            |_, _, _| panic!("disabled tray was updated"),
+            |_, _, _| panic!("disabled tray was added"), |id| { removed.push(id.uid); true }));
+        assert_eq!(removed.len(), 2);
+        assert!(tray.entries.borrow().is_empty());
+        assert!(!tray.check_registration(|_| panic!("hidden tray was inspected"), |_| false));
+        assert!(tray.sync_with(&devices, &cfg,
+            |_, _, _| panic!("disabled tray was updated"),
+            |_, _, _| panic!("disabled tray was added"), |_| panic!("already removed")));
+        cfg.show_tray_icon = true;
+        assert!(tray.sync_with(&devices, &cfg, |_, _, _| true, |_, _, slot| Some(id(slot)), |_| true));
+        assert!(tray.available());
+        assert_eq!(tray.entries.borrow().len(), 2);
+        assert!(cfg.taskbar_widget_enabled);
+    }
 
     #[test]
     fn failed_registration_retries_and_failed_update_does_not_claim_an_entry_exists() {
