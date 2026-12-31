@@ -1,0 +1,10 @@
+{
+  "name": "Logitech G PRO 2 LIGHTSPEED",
+  "description": "Driver for the mouse: battery, DPI levels and polling rate",
+  "icon": "E962",
+  "kind": "text",
+  "run": ["python", "mouse.py"],
+  "files": ["mouse.py"],
+  "offers": {"settings": false, "shortcuts": false, "scroll": false, "show": false, "position": false,
+             "lock": false, "hover": false, "click": false, "network": false}
+}

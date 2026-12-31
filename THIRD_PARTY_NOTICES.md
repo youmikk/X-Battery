@@ -200,3 +200,31 @@ SOFTWARE.
 - G-Helper: https://github.com/seerge/g-helper at `ddece35f5cb3b19b46ad88db1e06d3db036f511f`, GPL-3.0, `Azoth.cs`, `AsusKeyboard.cs` and `PeripheralsProvider.cs`. Used for OMNI pairing, keyboard collection identity and Azoth battery fields.
 
 The local Rust adapters, descriptor admission, scheduling and lifecycle integration are independently implemented. Protocol fixtures are reconstructed synthetic tests, not complete recorded captures or this project's hardware acceptance. No implementation from zbndev/rapoo_battery was imported. See docs/PROTOCOLS.md for scope and validation limits.
+# Local taskbar artwork customization
+
+The local build also statically links the battery-reader library from the user's
+BatteryHub 3.1.0.1 source package (ferloom/Wireless-Device-Battery-Monitor v3.1).
+Its source and original GPL-3.0-or-later license are included under
+vendor/batteryhub-reader/. Local changes isolate its settings and suppress
+overlapping native readers, external services and autodetection. X-Battery's
+original code retains its original GPL-3.0-only license.
+
+The hover detail card layout follows BatteryHub's `src/bin/taskbar/cards.rs`.
+`src/history/hover.rs` adapts X-Battery's own recorded samples to BatteryHub's
+public history/statistics APIs for the reference remaining-time estimate. It
+does not access BatteryHub's application profile or import sample forecasts.
+
+Mouse, keyboard, headset and gamepad artwork and their renderer were imported
+from the user's Quiet Battery source package. These files retain the
+PolyForm Noncommercial License 1.0.0:
+https://polyformproject.org/licenses/noncommercial/1.0.0/
+
+Required Notice: Copyright (c) 2026 TheWebDog (https://github.com/TheWebDog)
+
+See assets/taskbar-icons/LICENSE, NOTICE and README.md. This notice applies to
+src/taskbar_widget/icons.rs, the reference-band adaptations in
+src/taskbar_widget/render.rs and src/taskbar_widget/focus_guard.rs, the rounded
+panel and shadow adapted from `band_hover.rs` in src/taskbar_widget/hover_card.rs,
+src/tray_icon/pillars_art.rs and
+assets/taskbar-icons/glyph_art.rs; the surrounding
+X-Battery code retains its original license.

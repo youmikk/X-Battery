@@ -1045,17 +1045,8 @@ impl Desktop {
             return;
         };
         let work = info.rc_work;
-        let fg = unsafe { GetForegroundWindow() };
-        let mut rect = Rect::default();
-        let mut pid = 0;
-        if !fg.is_null()
-            && fg != unsafe { GetShellWindow() }
-            && unsafe { GetWindowThreadProcessId(fg, &mut pid) } != 0
-            && pid != unsafe { GetCurrentProcessId() }
-            && unsafe { GetWindowRect(fg, &mut rect) } != 0
-            && covers_monitor(rect, info.rc_monitor)
-            && !is_desktop_host(&window_class_name(fg))
-        {
+        if focus_guard::foreground_unsettled() { return; }
+        if focus_guard::surface_paused(info.rc_monitor) {
             self.hide();
             return;
         }
@@ -1096,6 +1087,12 @@ impl Desktop {
             (dpi / 4) as i32,
         );
         let old = PLACING.replace(true);
+        if focus_guard::foreground_unsettled() { PLACING.set(old); return; }
+        if focus_guard::surface_paused(info.rc_monitor) {
+            PLACING.set(old);
+            self.hide();
+            return;
+        }
         let painted = paint_raster(h, &image, position);
         PLACING.set(old);
         if !painted {

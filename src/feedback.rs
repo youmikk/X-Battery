@@ -263,6 +263,12 @@ pub fn collect_probe() -> Result<String, String> {
             continue;
         }
         let provider: &dyn super::backends::DeviceBackend = match backend {
+            super::backends::BackendId::BatteryHub => {
+                if let Ok(poll) = super::backends::batteryhub::poll() {
+                    for snapshot in poll.snapshots { append_probe_result(&mut output, &snapshot.target, Some(&snapshot)); }
+                }
+                continue;
+            }
             super::backends::BackendId::BarracudaX => &super::backends::barracuda_x::BarracudaX,
             super::backends::BackendId::AppleTrackpad => &super::backends::apple_trackpad::AppleTrackpad,
             super::backends::BackendId::RogKeyboard => &super::backends::rog_keyboard::RogKeyboard,

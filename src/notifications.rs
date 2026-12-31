@@ -74,7 +74,7 @@ fn ensure_portable_icon_file() -> Option<String> {
 /// 为绿色便携版初始化当前进程 AUMID，并在 HKCU 注册通知显示身份与 `xbattery-action://` 协议。
 /// 商店打包版由 MSIX 清单接管，此函数自动空操作。
 pub fn init_portable_identity() {
-    if crate::autostart::is_packaged() || cfg!(test) {
+    if crate::autostart::is_packaged() || cfg!(test) || crate::mock::enabled() {
         return;
     }
     PORTABLE_INIT.call_once(|| {

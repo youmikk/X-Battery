@@ -138,7 +138,7 @@ impl<'a> UiEnv<'a> {
             ));
             return false;
         }
-        if cfg.tray_icon_style == crate::settings::TrayIconStyle::BatteryNumber
+        if cfg.show_tray_icon && cfg.tray_icon_style == crate::settings::TrayIconStyle::BatteryNumber
             && cfg.tray_numbers(&readings).next().is_none()
         {
             self.say(crate::ui::feedback::text(
@@ -1427,6 +1427,15 @@ pub(super) fn commit_slide(env: &UiEnv, s: Slide) {
 pub(super) fn toggle_pref(env: &UiEnv, p: Pref) {
     let st = env.state();
     match p {
+        Pref::TrayIcon => {
+            let on = !env.cfg().show_tray_icon;
+            if env.set_cfg(|c| c.show_tray_icon = on).is_err() { return; }
+            if !env.sync_tray() { return; }
+            if !on && !(env.cfg().taskbar_widget_enabled && env.taskbar.host_available()) {
+                env.window.set_visible(true);
+            }
+            env.say(if on { crate::tr!("✔ 托盘图标已开启") } else { crate::tr!("✔ 托盘图标已关闭") });
+        }
         Pref::TaskbarWidget => {
             let on = !env.cfg().taskbar_widget_enabled;
             if env.set_cfg(|c| c.taskbar_widget_enabled = on).is_err() { return; }

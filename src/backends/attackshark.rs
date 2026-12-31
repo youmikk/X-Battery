@@ -20,7 +20,8 @@ struct Reading {
 }
 
 fn control(interface: &HidInterface) -> bool {
-    interface.vendor_id == VID
+    !matches!(interface.product.trim().to_ascii_lowercase().as_str(), "gm3323d" | "aoc gm3323d")
+        && interface.vendor_id == VID
         && interface.product_id == PID
         && interface.usage_page == USAGE_PAGE
         && interface.usage == 0
@@ -197,6 +198,17 @@ impl DeviceBackend for AttackShark {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gm3323d_is_left_to_its_dedicated_compatibility_decoder() {
+        let mut interface = interface(PID);
+        interface.product = "GM3323D".into();
+        assert!(!control(&interface));
+        interface.product = "AOC GM3323D".into();
+        assert!(!control(&interface));
+        interface.product = "Fury V2".into();
+        assert!(control(&interface));
+    }
 
     fn interface(product_id: u16) -> HidInterface {
         HidInterface {

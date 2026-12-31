@@ -109,12 +109,14 @@ pub mod zowie;
 pub mod valkyrie_m3;
 pub mod issue_devices;
 pub mod ndiy_n1;
+pub mod batteryhub;
 
 pub use crate::device::{Battery, BatteryLevel, Dpi};
 use crate::{device::DeviceFamily, hid::HidInterface, win32::HidApi};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BackendId {
+    BatteryHub,
     AppleTrackpad,
     BarracudaX,
     Rog,
@@ -218,7 +220,8 @@ pub enum BackendId {
     NdiyN1,
 }
 
-pub const ADDITIONAL_BACKENDS: [BackendId; 100] = [
+pub const ADDITIONAL_BACKENDS: [BackendId; 101] = [
+    BackendId::BatteryHub,
     BackendId::AtkHfd, BackendId::RogSpeedNova, BackendId::HjsS1V2, BackendId::NdiyN1,
     BackendId::AppleTrackpad,
     BackendId::BarracudaX,
@@ -242,6 +245,7 @@ pub const ADDITIONAL_BACKENDS: [BackendId; 100] = [
 impl BackendId {
     pub fn name(self) -> &'static str {
         match self {
+            Self::BatteryHub => "BatteryHub compatibility",
             Self::AppleTrackpad => "Apple Magic Trackpad 2",
             Self::BarracudaX => "Razer Barracuda X",
             Self::Rog => "ROG",
@@ -347,6 +351,7 @@ impl BackendId {
     }
 
     pub fn precedes_standard(self) -> bool {
+        if self == Self::BatteryHub { return true; }
         if matches!(self, Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2 | Self::NdiyN1) { return true; }
         if self == Self::BarracudaX { return true; }
         if self == Self::AppleTrackpad { return true; }
@@ -367,11 +372,12 @@ impl BackendId {
     }
 
     pub fn precedes_readonly_table(self) -> bool {
-        self.precedes_standard() && self != Self::ReadonlyTable
+        self.precedes_standard() && !matches!(self, Self::ReadonlyTable | Self::BatteryHub)
     }
 
     pub fn sample_lifetime(self) -> std::time::Duration {
         std::time::Duration::from_secs(match self {
+            Self::BatteryHub => 3600,
             Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2 | Self::NdiyN1 => 120,
             Self::BarracudaX => 600,
             Self::AppleTrackpad => 120,
@@ -409,6 +415,7 @@ impl BackendId {
     /// 被动状态采样需要及时发布到界面，不能沿用主动查询的长间隔。
     pub fn publish_interval_limit_ms(self) -> Option<u64> {
         match self {
+            Self::BatteryHub => Some(30_000),
             Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd => Some(60_000),
             Self::HjsS1V2 | Self::RogSpeedNova => Some(5_000),
             Self::NdiyN1 => Some(10_000),
@@ -468,11 +475,14 @@ pub enum BatterySource {
     SonyMdr,
     Soundcore,
     AirPods,
+    BatteryHub { grace_secs: u32 },
 }
 
 impl Target {
     pub fn sample_lifetime(&self) -> std::time::Duration {
         match (self.backend, self.battery_source) {
+            (BackendId::BatteryHub, BatterySource::BatteryHub { grace_secs }) =>
+                std::time::Duration::from_secs(u64::from(grace_secs.clamp(120, 3600))),
             (BackendId::Bluetooth, BatterySource::SonyMdr) => sony_mdr::SAMPLE_LIFETIME,
             (BackendId::Bluetooth, BatterySource::Soundcore) => soundcore::SAMPLE_LIFETIME,
             (BackendId::Bluetooth, BatterySource::AirPods) => airpods::SAMPLE_LIFETIME,
@@ -672,6 +682,13 @@ fn merge_additional_results(
             }
         };
         for snapshot in devices {
+            if backend == BackendId::Bluetooth && snapshots.iter().any(|other|
+                other.target.backend == BackendId::BatteryHub && other.connected
+                    && other.target.same_hid_path(&snapshot.target)) { continue; }
+            if backend == BackendId::BatteryHub {
+                snapshots.retain(|other| other.target.backend != BackendId::Bluetooth
+                    || !other.target.same_hid_path(&snapshot.target));
+            }
             if backend == BackendId::Bluetooth
                 && snapshots.iter().any(|other| {
                     other.target.backend != BackendId::Bluetooth
@@ -719,6 +736,7 @@ pub fn read_backend(backend: BackendId, detail: bool) -> Result<Vec<Snapshot>, S
 }
 
 pub fn poll_backend(backend: BackendId, detail: bool) -> Result<Poll, String> {
+    if backend == BackendId::BatteryHub { return batteryhub::poll(); }
     if backend == BackendId::XInput { return xinput::poll(); }
     if backend == BackendId::Bluetooth { return bluetooth::poll(); }
     let api = HidApi::load()?;
@@ -806,6 +824,7 @@ pub fn has_configuration(backend: BackendId) -> bool {
 
 fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
     match backend {
+        BackendId::BatteryHub => &batteryhub::Compatibility,
         BackendId::BarracudaX => &barracuda_x::BarracudaX,
         BackendId::AppleTrackpad => &apple_trackpad::AppleTrackpad,
         BackendId::Rog => &rog::Rog,

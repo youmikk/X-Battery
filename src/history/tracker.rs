@@ -11,6 +11,7 @@ pub struct HistoryView {
     pub plot: Option<Arc<crate::chart::Plot>>,
     pub estimate: Estimate,
     pub rows: usize,
+    pub hover_forecast: Option<super::ReferenceForecast>,
 }
 
 #[derive(Clone, Default)]
@@ -133,6 +134,11 @@ impl Tracker {
         }
         estimate.since_full_seconds = super::predict::since_last_full_seconds(rows, current, now);
         estimate
+    }
+
+    pub fn hover_forecast(&self, key: &str, rows: &[HistoryRow], now: i64) -> Option<super::ReferenceForecast> {
+        let stream = self.streams.get(key).filter(|s| s.available && !s.interrupted)?;
+        super::reference_forecast(rows, stream.current?, now)
     }
 }
 

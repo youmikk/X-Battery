@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn batteryhub_specialized_reading_replaces_the_same_generic_channel_without_duplicate_rows() {
+    let interface = hid::HidInterface {
+        path: "bluetooth:AABBCCDDEEFF".into(), vendor_id: 0, product_id: 0,
+        usage_page: 0, usage: 0, input_len: 0, output_len: 0, feature_len: 0,
+        product: "Test headset".into(), serial: String::new(),
+    };
+    let snapshot = |backend| {
+        let mut target = crate::backends::Target::new(backend, &interface, 0);
+        target.verified_identity = true;
+        crate::backends::Snapshot {
+            target, connected: true, battery_at: Some(std::time::Instant::now()), battery_unavailable: false,
+            battery: Some(crate::device::Battery { percent: Some(65), estimated_percent: None,
+                charging: None, voltage_mv: None, approximate: false, level: None }),
+            dpi: Default::default(), polling_rate: Default::default(), sensor_mode: Default::default(),
+        }
+    };
+    let mut shared = Shared::new(Settings::default());
+    let native = snapshot(crate::backends::BackendId::Bluetooth);
+    let custom = snapshot(crate::backends::BackendId::BatteryHub);
+    shared.publish_additional(crate::backends::BackendId::Bluetooth, vec![native.clone()], 0, 0);
+    shared.publish_additional(crate::backends::BackendId::BatteryHub, vec![custom.clone()], 0, 0);
+    shared.publish_additional(crate::backends::BackendId::Bluetooth, vec![native], 0, 0);
+    assert_eq!(shared.readings.len(), 1);
+    assert_eq!(shared.readings[0].key, custom.target.key);
+}
+
+#[test]
 fn taskbar_hides_disconnected_and_unselected_devices_but_keeps_connected_unknowns() {
     let mut cfg = Settings::default();
     let mut reading = crate::device::DeviceReading { key: "empty-state".into(),
@@ -156,7 +183,7 @@ use super::actions::apply_edit;
             Act::PickDrop(Drop::TrayKind, 2), Act::PickDrop(Drop::Refresh, 0),
             Act::PickDrop(Drop::CacheTtl, 0), Act::PickDrop(Drop::CloseMode, 2),
             Act::SetTrayIconStyle(crate::settings::TrayIconStyle::BatteryNumber), Act::Toggle(Pref::TaskbarWidget),
-            Act::SetTrayMultiIcons(true),
+            Act::SetTrayMultiIcons(true), Act::Toggle(Pref::TrayIcon),
             Act::SetTrayIconStyle(crate::settings::TrayIconStyle::StackedBatteries),
             Act::SetTrayIconStyle(crate::settings::TrayIconStyle::ConcentricRings),
             Act::PickDrop(Drop::TraySecondary, 1),
@@ -368,6 +395,12 @@ use super::actions::apply_edit;
                 Act::PickDrop(Drop::Refresh, _) => {
                     assert_eq!(fixture.signal.interval_ms.load(Ordering::Relaxed), cfg.refresh_interval_sec * 1000);
                     assert_eq!(fixture.signal.current_request(), before.request + 1);
+                    assert!(fixture.status().starts_with('✔'));
+                }
+                Act::Toggle(Pref::TrayIcon) => {
+                    assert!(!cfg.show_tray_icon);
+                    assert!(!fixture.tray.enabled.get());
+                    assert!(cfg.taskbar_widget_enabled);
                     assert!(fixture.status().starts_with('✔'));
                 }
                 Act::PickDrop(Drop::CacheTtl, _) | Act::Toggle(Pref::TaskbarWidget | Pref::LowBatteryNotify) => {
@@ -1315,7 +1348,7 @@ use super::store_updates::StorePreparation;
         assert!(!initial.contains(&BackendId::XInput));
         assert!(initial.contains(&BackendId::Rapoo));
         assert!(initial.contains(&BackendId::LogitechHeadset));
-        assert_eq!(initial.len(), crate::backends::ADDITIONAL_BACKENDS.len() - 2);
+        assert_eq!(initial.len(), crate::backends::ADDITIONAL_BACKENDS.len() - 3);
 
         for backend in &initial {
             last_run.insert(*backend, start);

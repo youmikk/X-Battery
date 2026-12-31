@@ -12,6 +12,8 @@ mod predict;
 mod store;
 mod devices;
 mod tracker;
+mod hover;
+pub use hover::{reference_forecast, ReferenceForecast};
 
 pub use format::ago_text;
 pub use predict::{predict_device, Estimate};

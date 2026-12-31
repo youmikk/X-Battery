@@ -162,12 +162,7 @@ impl Dialog {
             .build(&mut window)
             .map_err(|e| e.to_string())?;
         super::frame::keep_client_size(window.handle.hwnd().unwrap() as _, 480.0, 266.0, scale);
-        let mut font = nwg::Font::default();
-        nwg::Font::builder()
-            .family("Microsoft YaHei UI")
-            .size_absolute(px(13.0) as u32)
-            .build(&mut font)
-            .map_err(|e| e.to_string())?;
+        let font = super::gfx::native_control_font(px(13.0))?;
         let mut input = nwg::TextInput::default();
         // 创建时即无边框，避免系统缓存旧的非客户区样式。
         input.handle = nwg::ControlBase::build_hwnd()
@@ -295,7 +290,7 @@ impl Dialog {
         let colors = Rc::new(RefCell::new(Colors::new(false)));
         let paint_colors = Rc::clone(&colors);
         let c = Rc::clone(&controls);
-        let buffer = RefCell::new(super::gfx::Canvas::new());
+        let buffer = RefCell::new(super::gfx::Canvas::opaque());
         let fonts = RefCell::new(
             super::gfx::Fonts::new("Microsoft YaHei UI")
                 .ok_or_else(|| crate::tr!("字体初始化失败").to_string())?,

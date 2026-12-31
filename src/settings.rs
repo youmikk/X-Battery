@@ -86,8 +86,8 @@ impl TraySlot {
         match (style, self) {
             (TrayIconStyle::ConcentricRings, Self::Primary) => crate::tr!("外环"),
             (TrayIconStyle::ConcentricRings, Self::Secondary) => crate::tr!("内环"),
-            (TrayIconStyle::StackedBatteries, Self::Primary) => crate::tr!("上层"),
-            (TrayIconStyle::StackedBatteries, Self::Secondary) => crate::tr!("下层"),
+            (TrayIconStyle::StackedBatteries, Self::Primary) => crate::tr!("左侧设备"),
+            (TrayIconStyle::StackedBatteries, Self::Secondary) => crate::tr!("右侧设备"),
             _ => crate::tr!("托盘显示"),
         }
     }
@@ -119,7 +119,7 @@ impl TrayIconStyle {
         match self {
             Self::AppIcon => crate::tr!("软件图标"),
             Self::BatteryNumber => crate::tr!("电量数字"),
-            Self::StackedBatteries => crate::tr!("双层电池"),
+            Self::StackedBatteries => crate::tr!("设备竖柱"),
             Self::ConcentricRings => crate::tr!("同心圆环"),
         }
     }
@@ -215,6 +215,8 @@ pub struct Settings {
     pub refresh_interval_sec: u64,
     /// 系统托盘图标样式：显示设备电量数字、双设备图标或软件本体图标。
     pub tray_icon_style: TrayIconStyle,
+    /// 是否显示系统托盘图标，独立于任务栏电量条和托盘样式。
+    pub show_tray_icon: bool,
     /// 「电量数字」样式下是否开启多设备平铺（每台设备独立占用一个系统托盘图标）。
     pub tray_multi_icons: bool,
     /// 在任务栏显示电量条。
@@ -281,6 +283,7 @@ impl Default for Settings {
             // 撞上超时（一次 MISS 要等满 1200ms），所以默认 60 秒。
             refresh_interval_sec: 60,
             tray_icon_style: TrayIconStyle::AppIcon,
+            show_tray_icon: true,
             tray_multi_icons: false,
             taskbar_widget_enabled: true,
             taskbar_widget_position: TaskbarPosition::Right,
@@ -401,6 +404,10 @@ impl Settings {
                     Err(_) => {
                         warnings.push(format!("refresh_interval_sec={v} 不是非负整数，已忽略"))
                     }
+                },
+                "show_tray_icon" => match parse_bool(v) {
+                    Some(b) => s.show_tray_icon = b,
+                    None => warnings.push(format!("show_tray_icon={v} 不是布尔值（true/false），已忽略")),
                 },
                 "tray_enabled" => match parse_bool(v) {
                     Some(b) => legacy_tray_enabled = Some(b),
@@ -617,8 +624,10 @@ impl Settings {
         s.push_str("# 这里管「多久真去读一次设备」。鼠标休眠时会读不到，\n");
         s.push_str("# 程序应显示「休眠中」而不是报错 —— 动一下鼠标就能唤醒。\n");
         s.push_str(&format!("refresh_interval_sec={}\n\n", self.refresh_interval_sec));
-        s.push_str("# 托盘始终保留；此项用于兼容旧版本。\ntray_enabled=true\n");
-        s.push_str("# 系统托盘图标样式：app=软件图标，battery=电量数字，stacked=双层电池，rings=同心圆环。\n");
+        s.push_str("# 此项用于兼容旧版本；托盘可见性由下方 show_tray_icon 控制。\ntray_enabled=true\n");
+        s.push_str("# 本地定制：是否显示系统托盘图标，独立于任务栏电量条（true/false）。\n");
+        s.push_str(&format!("show_tray_icon={}\n", self.show_tray_icon));
+        s.push_str("# 系统托盘图标样式：app=软件图标，battery=电量数字，stacked=设备竖柱，rings=同心圆环。\n");
         s.push_str(&format!(
             "tray_icon_style={}\n",
             self.tray_icon_style.as_str()
@@ -1285,7 +1294,7 @@ mod preset_tests {
     }
 
     #[test]
-    fn tray_is_permanent_and_legacy_disabled_settings_migrate_to_app_icon() {
+    fn legacy_disabled_settings_migrate_to_app_icon_without_hiding_new_installs() {
         let cfg = Settings::default();
         assert_eq!(cfg.tray_icon_style, TrayIconStyle::AppIcon);
         assert!(cfg.taskbar_widget_enabled);
@@ -1304,6 +1313,25 @@ mod preset_tests {
         let (fallback, warnings) = Settings::parse_collect("tray_enabled=maybe");
         assert_eq!(fallback.tray_icon_style, TrayIconStyle::AppIcon);
         assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn tray_visibility_roundtrips_without_changing_style_or_taskbar() {
+        let mut cfg = Settings::default();
+        assert!(cfg.show_tray_icon);
+        cfg.show_tray_icon = false;
+        cfg.tray_icon_style = TrayIconStyle::ConcentricRings;
+        cfg.tray_multi_icons = true;
+        let (loaded, warnings) = Settings::parse_collect(&cfg.to_text());
+        assert!(warnings.is_empty());
+        assert!(!loaded.show_tray_icon);
+        assert!(loaded.taskbar_widget_enabled);
+        assert!(loaded.tray_multi_icons);
+        assert_eq!(loaded.tray_icon_style, cfg.tray_icon_style);
+        let (loaded, warnings) = Settings::parse_collect("show_tray_icon=invalid");
+        assert!(loaded.show_tray_icon);
+        assert_eq!(warnings.len(), 1);
+        assert!(Settings::parse_collect("tray_icon_style=battery").0.show_tray_icon);
     }
 
     #[test]

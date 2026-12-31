@@ -233,7 +233,7 @@ pub(super) fn tray_and_taskbar(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut C
     let is_number = style == TrayIconStyle::BatteryNumber;
     let number_preview = d.cfg.tray_numbers(d.readings).next();
     let show_single_picker = is_number && !d.cfg.tray_multi_icons;
-    let rows = 2
+    let rows = 3
         + 3 * usize::from(d.cfg.taskbar_widget_enabled)
         + usize::from(is_number)
         + usize::from(show_single_picker)
@@ -242,11 +242,25 @@ pub(super) fn tray_and_taskbar(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut C
     let mut y = card.y;
     {
         let area = row_area(card, y);
+        let ctl = row_label(p, area, crate::tr!("显示托盘图标"),
+            Some(crate::tr!("关闭后不影响任务栏电量和后台监测")), 40.0);
+        let sw = R::new(ctl.x + 4.0, ctl.cy() - 10.0, 40.0, 20.0);
+        p.switch(sw, d.cfg.show_tray_icon, true);
+        ui.hot(sw, Act::Toggle(Pref::TrayIcon));
+        row_rule(p, card, area);
+        y += layout::ROW_H;
+    }
+    {
+        let area = row_area(card, y);
         let ctl = row_label(
             p,
             area,
             crate::tr!("在任务栏显示电量"),
-            Some(crate::ui::feedback::text("无设备时自动隐藏，可通过托盘打开主页", "Hides with no devices; open Home from the tray")),
+            Some(if d.cfg.show_tray_icon {
+                crate::ui::feedback::text("无设备时自动隐藏，可通过托盘打开主页", "Hides with no devices; open Home from the tray")
+            } else {
+                crate::tr!("无设备时自动隐藏；双击程序可重新打开主页")
+            }),
             40.0,
         );
         let sw = R::new(ctl.x + 4.0, ctl.cy() - 10.0, 40.0, 20.0);
@@ -362,7 +376,7 @@ pub(super) fn tray_and_taskbar(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut C
             let area = row_area(card, y);
             let first = slot == TraySlot::Primary;
             let hint = if first && style == TrayIconStyle::StackedBatteries {
-                crate::tr!("其他设备低电量时，右侧显示红点")
+                crate::tr!("柱内填色表示电量，单台设备居中放大")
             } else if first {
                 crate::tr!("其他设备低电量时，圆心显示红点")
             } else {
