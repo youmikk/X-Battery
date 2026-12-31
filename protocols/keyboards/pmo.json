@@ -1,0 +1,10 @@
+{
+  "queries": {
+    "pmo-rdr-keyboard-36b0-ff60-u0061": [
+      {"pid":"3004","name":"PMO Aurora 80"},
+      {"pid":"3009","name":"PMO Wave75"},
+      {"pid":"3012","name":"PMO 80"},
+      {"pid":"302B","name":"PMO P75"}
+    ]
+  }
+}

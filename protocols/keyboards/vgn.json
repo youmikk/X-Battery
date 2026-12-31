@@ -1,5 +1,17 @@
 {
   "queries": {
+    "bytech916-feature-has-charging-keyboard-391d-ff02-u0002-mi1": [
+      {"pid":"2003","name":"VGN N75 V2"}
+    ],
+    "vgn-v4-direct-keyboard-391d-ff60-u0061": [
+      {"pid":"200B","name":"VGN V98Pro V4 (USB)"},
+      {"pid":"200C","name":"VGN V98Pro V4 (USB)"},
+      {"pid":"201C","name":"VGN V98Pro V4 TIMI (USB)"}
+    ],
+    "vgn-v4-direct-keyboard-391d-ff60-u0061-mi3": [
+      {"pid":"2A06","name":"VGN V87Pro V2"},
+      {"pid":"2A03","name":"VGN V98Pro V4 8K"}
+    ],
     "rongyuan-f7-keyboard-3151-mi2": [
       {"pid":"5055","name":"VGN Neon75 Extreme"}
     ],

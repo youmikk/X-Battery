@@ -1,0 +1,41 @@
+{
+  "queries": {
+    "hyper-xcloud3-s-headset-03f0-01c0-u0001": [
+      {"pid":"02CC","name":"HyperX Cloud III S Wireless"},
+      {"pid":"06BE","name":"HyperX Cloud III S Wireless"}
+    ],
+    "hyper-xflight-headset-0951-ffff-u0000": [
+      {"pid":"16C4","name":"HyperX Cloud Flight"},
+      {"pid":"1723","name":"HyperX Cloud Flight"}
+    ],
+    "hyperx-cloud3-headset-03f0-ff13-u0001": [
+      {"pid":"05B7","name":"HyperX Cloud III Wireless"},
+      {"pid":"0C9D","name":"HyperX Cloud III Wireless"},
+      {"pid":"0FCC","name":"HyperX Cloud III Wireless"},
+      {"pid":"069F","name":"HyperX Cloud II Core Wireless"},
+      {"pid":"0795","name":"HyperX Cloud II Core Wireless"},
+      {"pid":"0995","name":"HyperX Cloud II Core Wireless"}
+    ],
+    "hyperx-flight-s-cloud2-kingston-headset-0951-ff13-u0001": [
+      {"pid":"1718","name":"HyperX Cloud II Wireless (Kingston)"}
+    ],
+    "hyperx-flight-s-headset-0951-ff13-u0001": [
+      {"pid":"16EA","name":"HyperX Cloud Flight S"}
+    ],
+    "hyperx-stinger-core-cloud-core-headset-0951-ff00-u0001": [
+      {"pid":"173F","name":"HyperX Cloud Core Wireless"},
+      {"pid":"1740","name":"HyperX Cloud Core Wireless"}
+    ],
+    "hyperx-stinger-core-headset-0951-ff00-u0001": [
+      {"pid":"170B","name":"HyperX Cloud Stinger Core Wireless DTS"}
+    ],
+    "hyperx-stinger-core-hp-retry-headset-03f0-ff00-u0001": [
+      {"pid":"0A8E","name":"HyperX Cloud Stinger Core Wireless DTS"},
+      {"pid":"0A93","name":"HyperX Cloud Stinger Core Wireless DTS"},
+      {"pid":"0B93","name":"HyperX Cloud Stinger Core Wireless"}
+    ],
+    "hyperx-stinger-core-hp-retry-headset-0951-ff00-u0001": [
+      {"pid":"1713","name":"HyperX Cloud Stinger Core Wireless"}
+    ]
+  }
+}

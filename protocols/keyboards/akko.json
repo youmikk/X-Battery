@@ -1,0 +1,10 @@
+{
+  "queries": {
+    "akko-ff1c1a-keyboard-38ee-ff1c-u0092": [
+      {"pid":"000F","name":"Akko / Wobkey 2.4G"}
+    ],
+    "akko-yzw-keyboard-25a7-0001-u0006-mi0": [
+      {"pid":"2420","name":"Akko / 御斧 Y98 / 达摩鲨 K7 Pro"}
+    ]
+  }
+}

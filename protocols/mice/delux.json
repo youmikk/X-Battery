@@ -1,0 +1,16 @@
+{
+  "queries": {
+    "delux-m618-mouse-320f-ff1c-u0092": [
+      {"pid":"221D","name":"Delux M618XSD"},
+      {"pid":"2260","name":"Delux M900 Pro+"},
+      {"pid":"226D","name":"Delux M900 Pro+"},
+      {"pid":"225B","name":"Delux M800 / M600 Ultra"},
+      {"pid":"225A","name":"Delux M800 / M600 Ultra"},
+      {"pid":"2271","name":"Delux M700 Pro+"},
+      {"pid":"2289","name":"Delux M800 Ultra"}
+    ],
+    "delux-m800-mouse-248a-ff00-u0001": [
+      {"pid":"5B2E","name":"Delux M800 Pro"}
+    ]
+  }
+}

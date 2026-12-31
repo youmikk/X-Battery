@@ -1,0 +1,10 @@
+{
+  "queries": {
+    "astro-a50-gen4-headset-9886-ff32-u0074": [
+      {"pid":"002C","name":"Astro A50 Gen 4"}
+    ],
+    "logi-f2-headset-9886-ff03-u0001": [
+      {"pid":"0062","name":"ASTRO A30"}
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "queries": {
+    "dareu-hs-feature-0a-00-mouse-260d-000c-u0001": [
+      {"pid":"1148","name":"Dareu A980 Pro (USB)"}
+    ],
+    "dareu-hs-feature-0a-10-mouse-260d-000c-u0001-mi1": [
+      {"pid":"1131","name":"Dareu A980 Pro"}
+    ],
+    "em905-split-mouse-25a7-ff02-u0002": [
+      {"pid":"FA93","name":"Dareu EM905"}
+    ]
+  }
+}

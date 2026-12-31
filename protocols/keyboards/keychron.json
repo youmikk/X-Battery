@@ -1,0 +1,12 @@
+{
+  "queries": {
+    "keychron-keyboard-3434-0000-u0000-mi4": [
+      {"pid":"D028","name":"Keychron Wireless Keyboard"},
+      {"pid":"D048","name":"Keychron Wireless Keyboard"},
+      {"pid":"D031","name":"Keychron Wireless Receiver"}
+    ],
+    "keychron-keyboard-3434-ffc1-u0001-mi1": [
+      {"pid":"D026","name":"Keychron Nape Pro"}
+    ]
+  }
+}

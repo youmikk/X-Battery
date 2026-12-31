@@ -1,0 +1,22 @@
+{
+  "queries": {
+    "rog-avnera-hs-18d6-headset-0b05-ffff-u0000": [
+      {"pid":"18D6","name":"ASUS ROG Strix Go 2.4"}
+    ],
+    "rog-avnera-hs-18d7-headset-0b05-ffff-u0000": [
+      {"pid":"18D7","name":"ASUS ROG Strix Go 2.4"}
+    ],
+    "rog-avnera-hs-1963-headset-0b05-ffff-u0000": [
+      {"pid":"1963","name":"ASUS TUF Gaming H3 Wireless"}
+    ],
+    "rog-pelta-headset-0b05-ff00-u0001": [
+      {"pid":"1AFA","name":"ASUS ROG Delta II"},
+      {"pid":"1D41","name":"ASUS ROG Delta II KJP"},
+      {"pid":"1B82","name":"ASUS ROG Pelta (USB)"},
+      {"pid":"1AD3","name":"ASUS ROG Cetra SpeedNova"}
+    ],
+    "rog-pelta-headset-0b05-ff00-u0001-mi3": [
+      {"pid":"1B84","name":"ASUS ROG Pelta"}
+    ]
+  }
+}

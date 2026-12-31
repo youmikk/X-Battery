@@ -1,0 +1,38 @@
+{
+  "queries": {
+    "razer-bs-v2_2020-headset-1532-ff00-u0001": [
+      {"pid":"0528","name":"Razer BlackShark V2 Pro (2020)"}
+    ],
+    "razer-bs-v3x-feature-headset-1532-ff82-u0001": [
+      {"pid":"057D","name":"Razer BlackShark V3 X HyperSpeed"},
+      {"pid":"057C","name":"Razer BlackShark V3 X HyperSpeed"}
+    ],
+    "razer-ff14-headset-00-1532-ff14-u0001": [
+      {"pid":"056E","name":"Razer BlackShark V2 HyperSpeed"},
+      {"pid":"056B","name":"Razer Kraken V4"},
+      {"pid":"0567","name":"Razer Kraken V4 Pro"}
+    ],
+    "razer-ff14-headset-80-1532-ff14-u0001": [
+      {"pid":"0574","name":"Razer Barracuda X Chroma"},
+      {"pid":"0576","name":"Razer BlackShark V3 Pro"},
+      {"pid":"0579","name":"Razer BlackShark V3"},
+      {"pid":"101B","name":"Razer BlackShark V3 Pro PS"}
+    ],
+    "razer-ff14-headset-80-1532-ff14-u0001-mi5": [
+      {"pid":"0577","name":"Razer BlackShark V3 Pro 2.4G Receiver"}
+    ],
+    "razer-ff14-headset-80-xbox-1532-ff14-u0001-mi5": [
+      {"pid":"0A55","name":"Razer BlackShark V3 Pro Xbox 2.4G Receiver"}
+    ],
+    "razer-pa-headset-1532-ff00-u0000": [
+      {"pid":"0555","name":"Razer BlackShark V2 Pro (2023)"},
+      {"pid":"0556","name":"Razer BlackShark V2 Pro (2023)"},
+      {"pid":"053A","name":"Razer Barracuda Pro"},
+      {"pid":"0536","name":"Razer Barracuda X (2022)"},
+      {"pid":"0583","name":"Razer BlackShark Wireless"}
+    ],
+    "razer-pa-headset-1532-ff14-u0000": [
+      {"pid":"057A","name":"Razer BlackShark V3"}
+    ]
+  }
+}

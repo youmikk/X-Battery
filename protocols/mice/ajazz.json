@@ -1,5 +1,11 @@
 {
   "queries": {
+    "ajazz-aj179-nlp-mouse-7768-ffb2-u0001-mi1": [
+      {"pid":"642E","name":"AJAZZ AJ179 NLP (NearLink)"}
+    ],
+    "ajazz997c-mouse-997c-ff10-u0010-mi2": [
+      {"pid":"7003","name":"AJAZZ 8K"}
+    ],
     "ajazz-hechi-363c": [
       {"pid":"ED00","name":"AJAZZ AJ200"},
       {"pid":"ED05","name":"AJAZZ AJ200"},

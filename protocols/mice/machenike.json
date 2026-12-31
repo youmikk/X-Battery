@@ -1,0 +1,20 @@
+{
+  "queries": {
+    "machenike-iton-mouse-369b-ffa0-u0002": [
+      {"pid":"0123","name":"Machenike L8 MAX"}
+    ],
+    "machenike-iton-prefer-50-mouse-369b-ffa0-u0002": [
+      {"pid":"0043","name":"MACHENIKE L8 Max (USB)"},
+      {"pid":"0044","name":"MACHENIKE L8 Max"}
+    ],
+    "machenike-l7-air-mouse-320f-ff1c-u0092": [
+      {"pid":"226F","name":"MACHENIKE L7 Air 1K"}
+    ],
+    "machenike-l7-mix-cable-mouse-248a-008c-u0001-mi2": [
+      {"pid":"FF4E","name":"Machenike L7 Mix (USB)"}
+    ],
+    "machenike-l7-mix-mouse-248a-008c-u0001-mi1": [
+      {"pid":"FF4C","name":"Machenike L7 Mix"}
+    ]
+  }
+}

@@ -1,5 +1,22 @@
 {
   "queries": {
+    "bytech-mouse-uni-mouse-391d-ff04-u0001-mi1": [
+      {"pid":"1A37","name":"VGN 蜻蜓 F1 V2 Pro+"}
+    ],
+    "bytech-uni21-mouse-391d-ff04-u0001-mi1": [
+      {"pid":"1A2E","name":"VGN 蜻蜓 F1 V2 SE+"}
+    ],
+    "vgn-king-mouse-372e-ff10-u0010-mi2": [
+      {"pid":"10AD","name":"VGN Dragonfly King"}
+    ],
+    "vgn-ldms-mouse-391d-ffa0-u0002": [
+      {"pid":"101B","name":"VGN Dragonfly F1 V2 Extreme"},
+      {"pid":"1A18","name":"VGN Dragonfly F1 V2 Extreme"},
+      {"pid":"102E","name":"VGN Falcon 3 Extreme"},
+      {"pid":"1A2A","name":"VGN Falcon 3 Extreme"},
+      {"pid":"1037","name":"VGN Falcon 3 Extreme+"},
+      {"pid":"1A29","name":"VGN Falcon 3 Extreme+"}
+    ],
     "compx17-391d": [
       {"pid":"1005","name":"VGN Dragonfly 3 Master (USB)"},
       {"pid":"102D","name":"VGN Dragonfly F2 MasterGT"},

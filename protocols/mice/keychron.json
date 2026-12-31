@@ -1,5 +1,11 @@
 {
   "queries": {
+    "keychron-nape-pro-mouse-3434-ff60-u0061": [
+      {"pid":"0440","name":"Keychron Nape Pro"}
+    ],
+    "keychron-telink-mouse-3434-008c-u0001": [
+      {"pid":"D030","name":"Keychron Wireless Mouse"}
+    ],
     "nordic-ff0a-3434": [
       {"pid":"D03C","name":"Keychron M3 4K"},
       {"pid":"D037","name":"Keychron M3 Mini 4K"},

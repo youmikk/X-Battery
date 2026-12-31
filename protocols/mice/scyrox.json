@@ -1,0 +1,10 @@
+{
+  "queries": {
+    "scyrox-v12-mouse-395a-ff00-u0002": [
+      {"pid":"0004","name":"Scyrox V12L"},
+      {"pid":"0006","name":"Scyrox V12M"},
+      {"pid":"000A","name":"Scyrox V12M Ultra"},
+      {"pid":"000E","name":"Scyrox V8s"}
+    ]
+  }
+}

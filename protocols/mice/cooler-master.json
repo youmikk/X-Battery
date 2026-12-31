@@ -1,0 +1,9 @@
+{
+  "queries": {
+    "cooler-master-mm-mouse-2516-ff0a-u0000-mi3": [
+      {"pid":"01B7","name":"Cooler Master MM712 / MM731"},
+      {"pid":"0169","name":"Cooler Master MM712"},
+      {"pid":"0167","name":"Cooler Master MM731"}
+    ]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "queries": {
+    "steam2025-gamepad-28de-ff00-u0001": [
+      {"pid":"1304","name":"Steam Controller (Proteus)"},
+      {"pid":"1305","name":"Steam Controller (Nereid)"}
+    ]
+  }
+}

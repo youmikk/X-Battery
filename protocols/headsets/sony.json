@@ -1,0 +1,11 @@
+{
+  "queries": {
+    "sony-pulse3-d-headset-054c-ff01-u0020-mi3": [
+      {"pid":"0D5E","name":"Sony PULSE 3D"}
+    ],
+    "sony-pulse3-d-headset-12ba-ff01-u0020": [
+      {"pid":"0035","name":"Sony Wireless Stereo Headset (Gold)"},
+      {"pid":"0050","name":"Sony Platinum Wireless Headset"}
+    ]
+  }
+}

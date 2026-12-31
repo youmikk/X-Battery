@@ -1,0 +1,10 @@
+{
+  "queries": {
+    "dareu-hs-feature-00-10-keyboard-260d-000c-u0001-mi3": [
+      {"pid":"0037","name":"Dareu 2.4G Keyboard"}
+    ],
+    "dareu-hs-feature-0a-10-keyboard-260d-000c-u0001": [
+      {"pid":"0042","name":"Dareu EK75 Pro"}
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "queries": {
+    "rk-mg6-mouse-2e3c-ff00-u0001": [
+      {"pid":"00A6","name":"Royal Kludge MG6 Pro"},
+      {"pid":"00E6","name":"Royal Kludge MG6 Pro"}
+    ],
+    "rk-mg6-mouse-2e3c-fff2-u0001": [
+      {"pid":"00A5","name":"Royal Kludge MG6 Pro"},
+      {"pid":"00E5","name":"Royal Kludge MG6 Pro"}
+    ]
+  }
+}

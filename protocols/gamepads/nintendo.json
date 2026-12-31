@@ -1,0 +1,9 @@
+{
+  "queries": {
+    "switch-pro-gamepad-057e-0001-u0005": [
+      {"pid":"2009","name":"Nintendo Switch Pro Controller"},
+      {"pid":"2006","name":"Nintendo Joy-Con (L)"},
+      {"pid":"2007","name":"Nintendo Joy-Con (R)"}
+    ]
+  }
+}

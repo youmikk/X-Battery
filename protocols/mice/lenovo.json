@@ -1,0 +1,28 @@
+{
+  "queries": {
+    "lenovo-legion520-mouse-17ef-ff02-u0002": [
+      {"pid":"6168","name":"Lenovo Legion M7 (USB)"},
+      {"pid":"617D","name":"Lenovo Legion M5 (USB)"},
+      {"pid":"618A","name":"Lenovo Legion M5 Pro (USB)"}
+    ],
+    "lenovo-legion520-wireless-mouse-17ef-ff02-u0002": [
+      {"pid":"6166","name":"Lenovo Legion M7"},
+      {"pid":"617E","name":"Lenovo Legion M5"},
+      {"pid":"618B","name":"Lenovo Legion M5 Pro"}
+    ],
+    "lenovo-m6x-mouse-17ef-0001-u0000": [
+      {"pid":"61DE","name":"Lenovo Legion M6X S"},
+      {"pid":"61DD","name":"Lenovo Legion M6X S"},
+      {"pid":"61DB","name":"Lenovo Legion M6X SE"},
+      {"pid":"61DA","name":"Lenovo Legion M6X SE"},
+      {"pid":"62DE","name":"Lenovo Legion M6X L"},
+      {"pid":"62DD","name":"Lenovo Legion M6X L"}
+    ],
+    "lenovo-m6x-pro-is-8k-mouse-17ef-ff1c-u0092": [
+      {"pid":"61E0","name":"Lenovo Legion M6X Pro 8K"}
+    ],
+    "lenovo-m6x-pro-mouse-17ef-ff00-u0001": [
+      {"pid":"61B8","name":"Lenovo Legion M6X Pro"}
+    ]
+  }
+}

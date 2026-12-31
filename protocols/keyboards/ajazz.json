@@ -1,5 +1,11 @@
 {
   "queries": {
+    "akko-ff1c1a-keyboard-320f-ff1c-u0092": [
+      {"pid":"50C3","name":"AJAZZ AK992"}
+    ],
+    "langtu-aa55-keyboard-1a2c-ff02-u0002": [
+      {"pid":"A036","name":"AJAZZ AK820 Max Plus"}
+    ],
     "rongyuan-f7-keyboard-3151-mi2": [
       {"pid":"4011","name":"AJAZZ AK870"}
     ]

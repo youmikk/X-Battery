@@ -1,0 +1,11 @@
+{
+  "queries": {
+    "steel-series-rival-mouse-92-1038-ffc0-u0001-mi2": [
+      {"pid":"1880","name":"SteelSeries Sensei Pro / Rival Pro"}
+    ],
+    "steel-series-rival-mouse-aa-1038-ffc0-u0001-mi3": [
+      {"pid":"1726","name":"SteelSeries Rival 650 Wireless"},
+      {"pid":"172B","name":"SteelSeries Rival 650 Wireless"}
+    ]
+  }
+}

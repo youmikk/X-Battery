@@ -1,5 +1,9 @@
 {
   "queries": {
+    "comp-x17-feature-mouse-25a7-ff02-u0002": [
+      {"pid":"FA7C","name":"Pulsar X2 / AJAZZ AJ199"},
+      {"pid":"FA7B","name":"Pulsar X2 / AJAZZ AJ199"}
+    ],
     "compx17-3710": [
       {"pid":"3414","name":"Pulsar X2 CrazyLight Mini (USB)"},
       {"pid":"5406","name":"Pulsar X2 CrazyLight Mini"},

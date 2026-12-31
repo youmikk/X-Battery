@@ -1,5 +1,17 @@
 {
   "queries": {
+    "machenike-iton-mouse-369b-ffa0-u0002": [
+      {"pid":"00F3","name":"ThundeRobot ML9 mini"},
+      {"pid":"0114","name":"ThundeRobot ML9 mini"}
+    ],
+    "machenike-iton-mouse-3973-ffa0-u0002": [
+      {"pid":"0212","name":"ThundeRobot X7s Pro Max"},
+      {"pid":"0213","name":"ThundeRobot X7s Pro Max"}
+    ],
+    "machenike-iton-prefer-50-mouse-369b-ffa0-u0002": [
+      {"pid":"0024","name":"ThundeRobot ML903 NearLink"},
+      {"pid":"0023","name":"ThundeRobot ML903 NearLink"}
+    ],
     "sinowealth65-3973": [
       {"pid":"0210","name":"ThundeRobot X7s Pro"},
       {"pid":"0214","name":"ThundeRobot X7s Ultra"},

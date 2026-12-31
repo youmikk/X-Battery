@@ -1,0 +1,11 @@
+{
+  "queries": {
+    "aula-v5-pro-mouse-0738-ff00-uff00-mi2": [
+      {"pid":"A0AF","name":"AULA V5Pro"}
+    ],
+    "aula-x5-mouse-38a6-ffa8-u0002": [
+      {"pid":"28F9","name":"AULA X5"},
+      {"pid":"2F1A","name":"狼蛛昆仑 L5 / L5 Ultra"}
+    ]
+  }
+}

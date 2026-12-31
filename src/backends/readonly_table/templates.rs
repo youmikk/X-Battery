@@ -237,7 +237,7 @@ impl Rules {
         for row in data.devices {
             let (v,p) = row.id.split_once(':').ok_or("Invalid USB identifier")?;
             let (vid,pid) = (hex(v)?,hex(p)?);
-            let index = queries::PROFILES.iter().position(|(id,e)| *id == row.profile
+            let index = queries::PROFILES.iter().position(|(id,e,_)| *id == row.profile
                 && e.vid == vid && matches!(e.proto, ProtoKind::BatteryHub(_)))
                 .ok_or("Unsupported BatteryHub profile")?;
             if !valid_model(&row.name,pid) || row.name.trim() != row.name

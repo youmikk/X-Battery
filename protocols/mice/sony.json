@@ -1,0 +1,10 @@
+{
+  "queries": {
+    "sony-inzone-mouse-054c-ff00-u0001-mi2": [
+      {"pid":"0FAE","name":"Sony INZONE Mouse-A (USB)"}
+    ],
+    "sony-inzone-mouse-dongle-054c-ff90-uff00-mi2": [
+      {"pid":"0FAF","name":"Sony INZONE Mouse-A"}
+    ]
+  }
+}

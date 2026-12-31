@@ -1,0 +1,12 @@
+{
+  "queries": {
+    "eight-bit-do-dinput-gamepad-2dc8-0001-u0000": [
+      {"pid":"6012","name":"8BitDo Ultimate 2 Wireless"},
+      {"pid":"6011","name":"8BitDo Ultimate 2 Bluetooth"},
+      {"pid":"202F","name":"8BitDo Ultimate 3"}
+    ],
+    "eight-bit-do-ultimate2-dongle-gamepad-2dc8-ff7a-u0001": [
+      {"pid":"310B","name":"8BitDo Ultimate 2 (2.4G)"}
+    ]
+  }
+}

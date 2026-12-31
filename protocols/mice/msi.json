@@ -1,0 +1,10 @@
+{
+  "queries": {
+    "msi-versa-mouse-0db0-ff0d-u00b0": [
+      {"pid":"9E22","name":"MSI VERSA 300 Elite Wireless"}
+    ],
+    "msi-versa-pro-mode-mouse-0db0-00ff-u0001": [
+      {"pid":"1FC6","name":"MSI VERSA PRO Wireless"}
+    ]
+  }
+}

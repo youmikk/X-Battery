@@ -1,0 +1,11 @@
+{
+  "queries": {
+    "aula-headset55-headset-0d8c-ff02-u0002-mi3": [
+      {"pid":"0334","name":"iKF-V11 Max"}
+    ],
+    "ikf-link-codec-headset-38b1-ff00-u0001": [
+      {"pid":"3419","name":"iKF-V11 Pro 2.0"},
+      {"pid":"3412","name":"iKF Wireless Headset"}
+    ]
+  }
+}

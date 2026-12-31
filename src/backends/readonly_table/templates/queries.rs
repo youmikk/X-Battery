@@ -5,11 +5,11 @@ const SOURCE: &str = include_str!(concat!(env!("OUT_DIR"), "/query-models.json")
 
 // Preserve the legacy interface masks for built-ins only. Signed additions must
 // narrow these to one concrete collection and pass capacities_match as well.
-pub(super) const PROFILES: &[(&str, ProtoEntry<'static>)] = {
+pub(super) static PROFILES: &[(&str, ProtoEntry<'static>, bool)] = {
     use DeviceFamily::*;
     use ProtoKind::*;
-    macro_rules! profile {
-        ($id:literal,$vid:literal,$page:literal,$usage:literal,$mi:expr,$family:ident,$proto:expr) => {
+    macro_rules! define_profile {
+        ($signed:literal,$id:literal,$vid:literal,$page:literal,$usage:literal,$mi:expr,$family:ident,$proto:expr) => {
             (
                 $id,
                 ProtoEntry {
@@ -22,6 +22,7 @@ pub(super) const PROFILES: &[(&str, ProtoEntry<'static>)] = {
                     family: $family,
                     proto: $proto,
                 },
+                $signed,
             )
         };
     }
@@ -31,8 +32,8 @@ pub(super) const PROFILES: &[(&str, ProtoEntry<'static>)] = {
 fn profile(id: &str) -> Result<ProtoEntry<'static>, String> {
     PROFILES
         .iter()
-        .find(|(key, _)| *key == id)
-        .map(|(_, e)| *e)
+        .find(|(key, ..)| *key == id)
+        .map(|(_, e, _)| *e)
         .ok_or_else(|| "未知的电量查询协议".into())
 }
 
@@ -106,7 +107,12 @@ pub(super) struct Query {
     proto: ProtoKind,
 }
 
-// Shared vendors with unreviewed dedicated backends stay built-in only.
+// A VID alone cannot authorize a protocol. New profiles are built-in unless
+// explicitly reviewed for signed updates, including on a previously used VID.
+fn signed_profile(id: &str) -> bool {
+    PROFILES.iter().any(|p| p.0 == id && p.2)
+}
+
 // Never displace a wildcard or a model that needs a separate XInput gate.
 fn allows_addition(vid: u16, pid: u16) -> bool {
     match vid {
@@ -115,6 +121,8 @@ fn allows_addition(vid: u16, pid: u16) -> bool {
         0x0ecb => pid != 0x20d9,
         0x372e => pid != 0x1026,
         0x362d => pid != 0xd101,
+        0x3329 | 0x1e71 | 0x0db0 | 0x38c4 | 0x395a | 0x2e3c | 0x38b1 | 0x1956 | 0x413c | 0x0461
+        | 0xb6a4 | 0x12d1 | 0x1a81 | 0x17ef => true,
         0x0b0e | 0x363c | 0x3710 | 0x3973 | 0x3434 | 0x1915 | 0x374a => true,
         _ => false,
     }
@@ -128,6 +136,7 @@ impl Addition<'_> {
         let page = hex(self.page)?;
         let usage = hex(self.usage)?;
         if matches!(p.proto, ProtoKind::BatteryHub(_))
+            || !signed_profile(self.profile)
             || vid != p.vid
             || !allows_addition(vid, pid)
             || !valid_model(self.name, pid)
@@ -209,7 +218,8 @@ pub(crate) fn query_table() -> Result<String, String> {
     for group in &groups {
         let p = profile(group.profile)?;
         let page = match p.usage_page {
-            0 => "00FF / FF00".into(),
+            0 if matches!(p.proto, ProtoKind::BeitongKp40 { .. }) => "00FF / FF00".into(),
+            0 => "任意".into(),
             0xffff => "厂商页".into(),
             v => format!("{v:04X}"),
         };
@@ -219,7 +229,8 @@ pub(crate) fn query_table() -> Result<String, String> {
             format!("{:04X}", p.usage)
         };
         let mi = p.mi.map_or_else(|| "任意".into(), |v| format!("{v:02X}"));
-        let label = if allows_addition(p.vid, 0x8000)
+        let label = if signed_profile(group.profile)
+            && allows_addition(p.vid, 0x8000)
             && !TABLE
                 .iter()
                 .any(|e| e.vid == p.vid && e.pid == 0 && matches_usage(e, p.usage_page, p.usage))
@@ -261,38 +272,130 @@ mod tests {
 
     const SAMPLE: &str = include_str!("../../../../protocols/example-query.json");
 
+    // Representative interface descriptors, including the product/path checks
+    // used by shared receivers. These are synthetic and never touch hardware.
+    fn sample(e: &ProtoEntry<'_>) -> HidInterface {
+        use ProtoKind::*;
+        let lengths = match e.proto {
+            CompX17Output | UluReload => (17, 17, 0),
+            GwolvesOld { .. }
+            | DareuHsFeature { .. }
+            | AkkoYzw
+            | AlienwareKb
+            | AmInfinity8k
+            | LunafuryXvi
+            | IlovbeeRongyuanF7 => (0, 0, 65),
+            NinjutsoLegacy { compact } => (0, 0, if compact { 74 } else { 704 }),
+            Em905Split => (0, 0, 17),
+            LenovoM6x | AtkHfdKeyboard | XiaomiMouseM001 | KeychronNapePro | PmoRdrKeyboard
+            | DarmosharkM3Telink | AulaV5Pro | MicLinkAiMouse | Nut108SignalRgb => (33, 33, 33),
+            EposH3Pro { .. } => (64, 107, 0),
+            LenovoM6xPro { is_8k: false } => (0, 0, 33),
+            CherryMw5500 => (65, 65, 9),
+            HpEngineer1 | RaigorB5 => (8, 8, 0),
+            AlienwareAw610m
+            | RkMg6Mouse
+            | AsusRogKb { .. }
+            | SavageSg
+            | LangtuAa55
+            | SonyInzoneMouse { .. }
+            | DarkrimShadow
+            | DailingG4
+            | Ajazz997c
+            | MchoseK99Usb => (65, 65, 0),
+            Hs6219 => (32, 16, 0),
+            Bytech916Feature { .. } => (0, 0, 520),
+            LangtuM8Led { .. } => (0, 0, 41),
+            Ikbc1a81 => (0, 0, 8),
+            BloodyR72Direct | AtkHoltekF0 => (64, 0, 9),
+            BytechUni21 => (21, 21, 0),
+            MchoseFeat520 { .. } | LenovoLegion520 { .. } => (8, 0, 520),
+            AtkPhantom8k | RoseFirstAngel | XiberiaK03s => (64, 64, 0),
+            _ => (64, 64, 64),
+        };
+        let page = match e.proto {
+            LunafuryXvi => 0xffa0,
+            VgnZhou55 if e.vid == 0x2b0d => 0xff22,
+            _ if matches!(e.usage_page, 0 | 0xffff) => 0xff00,
+            _ => e.usage_page,
+        };
+        let usage = match e.proto {
+            LenovoM6x => 0,
+            EightBitDoDinput => 5,
+            _ => e.usage.max(1),
+        };
+        let mut i = iface(e.vid, e.pid, page, usage, e.mi.unwrap_or(2), lengths);
+        i.product = match e.proto {
+            NinjutsoLegacy { compact: true } => "Ninjutso Sora V2 8K",
+            NinjutsoLegacy { compact: false } => "Ninjutso Sora V2",
+            Em905Split => "2.4G Wireless Receiver",
+            DarmosharkM3Telink => "RF Dongle",
+            VgnV4Direct if (e.vid, e.pid) == (0x258a, 0x02d7) => "LB Hi87 Pro",
+            AulaV5Pro => "AULA-V5Pro",
+            MicLinkAiMouse => "AIMouse",
+            Nut108SignalRgb => "NUT108 2.4G Wireless",
+            UluReload => "Reload",
+            _ => e.name,
+        }
+        .into();
+        if matches!(e.proto, MchoseFeat520 { is_g87: true }) {
+            i.path = i.path.replace("col01", "col06");
+        }
+        i
+    }
+
+    #[test]
+    fn only_reviewed_profiles_accept_new_exact_ids() {
+        let mut ids = std::collections::HashSet::new();
+        let mut accepted = 0;
+        for &(id, p, signed) in PROFILES {
+            assert!(ids.insert(id), "duplicate profile {id}");
+            if matches!(p.proto, ProtoKind::BatteryHub(_)) {
+                assert!(!signed);
+                continue;
+            }
+            let mut i = sample(&ProtoEntry { pid: 0x8000, ..p });
+            i.product = "Example receiver".into();
+            if let ProtoKind::NinjutsoLegacy { compact } = p.proto {
+                i.product = if compact {
+                    "Ninjutso Sora V2 8K"
+                } else {
+                    "Ninjutso Sora V2"
+                }
+                .into();
+            }
+            let mut manifest: Value = serde_json::from_str(SAMPLE).unwrap();
+            manifest["queries"][0] = json!({
+                "profile":id, "vid":format!("{:04X}", p.vid), "pid":"8000",
+                "name":"Example", "product":i.product, "mi":p.mi.unwrap_or(2),
+                "page":format!("{:04X}", i.usage_page), "usage":format!("{:04X}", i.usage),
+                "input_len":i.input_len, "output_len":i.output_len, "feature_len":i.feature_len
+            });
+            let parsed = Rules::load(&manifest.to_string(), 2);
+            assert_eq!(parsed.is_ok(), signed, "{id}");
+            if let Ok(rules) = parsed {
+                accepted += 1;
+                assert_eq!(rules.lookup(&i).unwrap().proto, p.proto, "{id}");
+                i.product.clear();
+                assert!(rules.lookup(&i).is_none(), "{id}");
+            }
+        }
+        assert!(accepted >= 48);
+    }
+
     #[test]
     fn migrated_ids_select_the_expected_query_before_any_wildcard() {
         let all = compile().unwrap();
-        assert!(all.len() >= 329);
+        assert!(all.len() >= 658);
+        let mut missing = Vec::new();
         for e in all {
             assert!(!TABLE.iter().any(|s| (s.vid, s.pid) == (e.vid, e.pid)));
             assert_eq!(entries(e.vid, e.pid).len(), 1);
-            let (input, output, feature) = match e.proto {
-                ProtoKind::CompX17Output => (17, 17, 0),
-                ProtoKind::GwolvesOld { .. } => (0, 0, 65),
-                ProtoKind::NinjutsoLegacy { compact } => (0, 0, if compact { 74 } else { 704 }),
-                _ => (64, 64, 64),
+            let mut i = sample(&e);
+            let Some(hit) = match_entry(&i) else {
+                missing.push(format!("{:04X}:{:04X} {}", e.vid, e.pid, e.name));
+                continue;
             };
-            let page = match e.usage_page {
-                0 | 0xffff => 0xff00,
-                n => n,
-            };
-            let mut i = iface(
-                e.vid,
-                e.pid,
-                page,
-                e.usage.max(1),
-                e.mi.unwrap_or(2),
-                (input, output, feature),
-            );
-            i.product = match e.proto {
-                ProtoKind::NinjutsoLegacy { compact: true } => "Ninjutso Sora V2 8K",
-                ProtoKind::NinjutsoLegacy { compact: false } => "Ninjutso Sora V2",
-                _ => e.name,
-            }
-            .into();
-            let hit = match_entry(&i).unwrap_or_else(|| panic!("missing {}", e.name));
             assert_eq!(
                 (hit.name, hit.proto, hit.family),
                 (e.name, e.proto, e.family)
@@ -302,6 +405,7 @@ mod tests {
             i.feature_len = 0;
             assert!(match_entry(&i).is_none(), "{}", e.name);
         }
+        assert!(missing.is_empty(), "missing {missing:?}");
     }
 
     #[test]

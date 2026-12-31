@@ -1,0 +1,10 @@
+{
+  "queries": {
+    "epos-h3-pro-headset-1395-ffff-u0001-mi3": [
+      {"pid":"0303","name":"EPOS H3PRO Hybrid"}
+    ],
+    "epos-h3-pro-wired-headset-1395-ffff-u0001-mi3": [
+      {"pid":"0101","name":"EPOS H3PRO Hybrid"}
+    ]
+  }
+}

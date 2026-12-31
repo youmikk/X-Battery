@@ -3,12 +3,12 @@ use serde::{de, Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
 
-macro_rules! profile {
-    ($id:literal,$vid:literal,$page:literal,$usage:literal,$mi:expr,$family:ident,$proto:expr) => {
-        ($id, $vid, stringify!($family))
+macro_rules! define_profile {
+    ($signed:literal,$id:literal,$vid:literal,$page:literal,$usage:literal,$mi:expr,$family:ident,$proto:expr) => {
+        ($id, $vid, stringify!($family), $signed)
     };
 }
-const PROFILES: &[(&str, u16, &str)] =
+const PROFILES: &[(&str, u16, &str, bool)] =
     include!("../src/backends/readonly_table/templates/profiles.in");
 const CATEGORIES: [(&str, &str); 4] = [
     ("mice", "Mouse"),
@@ -115,8 +115,8 @@ fn query_profile(id: &str) -> Result<(u16, &'static str), String> {
     }
     PROFILES
         .iter()
-        .find(|(key, _, _)| *key == id)
-        .map(|(_, vid, family)| (*vid, *family))
+        .find(|(key, ..)| *key == id)
+        .map(|(_, vid, family, _)| (*vid, *family))
         .ok_or_else(|| format!("unknown profile {id}"))
 }
 
@@ -253,6 +253,9 @@ impl Catalog {
         }
         for row in brand.updates.queries {
             let (vid, kind) = query_profile(&row.profile)?;
+            if !PROFILES.iter().any(|p| p.0 == row.profile && p.3) {
+                return Err(format!("built-in only profile {}", row.profile));
+            }
             if vid != hex(&row.vid)? {
                 return Err(format!("VID does not match {}", row.profile));
             }
@@ -337,7 +340,7 @@ fn batteryhub_entries(root: &Path, catalog: &Catalog) -> Result<String, String> 
         let expected = format!("bh-{family}-{v}").to_ascii_lowercase();
         PROFILES
             .iter()
-            .find(|(id, vid, _)| *id == profile && *vid == key.0)
+            .find(|(id, vid, ..)| *id == profile && *vid == key.0)
             .ok_or_else(|| format!("unreviewed BatteryHub protocol {profile}"))?;
         if profile != expected
             || row.name.trim().is_empty()
@@ -562,6 +565,34 @@ mod tests {
             .any(|e| e["source"] == "batteryhub"));
         assert_eq!(index["363C:ED00"]["path"], "protocols/mice/ajazz.json");
         assert_eq!(index["24AE:1924"]["path"], "protocols/keyboards/rapoo.json");
-        assert!(index.as_object().unwrap().len() >= 339);
+        assert_eq!(index["03F0:06BE"]["path"], "protocols/headsets/hyperx.json");
+        assert_eq!(
+            index["057E:2009"]["path"],
+            "protocols/gamepads/nintendo.json"
+        );
+        assert_eq!(index["1A81:1202"]["path"], "protocols/keyboards/ikbc.json");
+        assert_eq!(index["395A:0004"]["path"], "protocols/mice/scyrox.json");
+        let hub: Value = serde_json::from_str(include_str!(concat!(
+            env!("OUT_DIR"),
+            "/batteryhub-channel.json"
+        )))
+        .unwrap();
+        for device in hub["devices"].as_array().unwrap() {
+            let id = device["id"].as_str().unwrap();
+            assert!(index.get(id).is_none(), "duplicate BatteryHub entry {id}");
+        }
+        assert!(index.as_object().unwrap().len() >= 668);
+    }
+
+    #[test]
+    fn signed_updates_cannot_select_other_profiles_on_an_approved_vendor() {
+        let sample: Value =
+            serde_json::from_str(include_str!("../protocols/example-query.json")).unwrap();
+        let mut row = sample["queries"][0].clone();
+        row["vid"] = json!("046A");
+        row["profile"] = json!("cherry-m50-mouse-046a-ffa0-u0002");
+        let data = json!({"updates":{"queries":[row]}}).to_string();
+        let error = Catalog::default().add("test", "Mouse", &data).unwrap_err();
+        assert!(error.contains("built-in only"), "{error}");
     }
 }

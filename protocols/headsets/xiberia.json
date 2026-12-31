@@ -1,0 +1,17 @@
+{
+  "queries": {
+    "xiberia-k03s-headset-10d6-ff90-u0001-mi0": [
+      {"pid":"4801","name":"XIBERIA K03S"}
+    ],
+    "xiberia-k03s-headset-36f9-ff90-u0001": [
+      {"pid":"F016","name":"XIBERIA K03S"}
+    ],
+    "xiberia55-headset-36f9-ff90-u0001": [
+      {"pid":"C001","name":"XIBERIA Wireless Headset"},
+      {"pid":"F008","name":"XIBERIA T7"},
+      {"pid":"F001","name":"XIBERIA T10"},
+      {"pid":"F039","name":"XIBERIA S21GS"},
+      {"pid":"C009","name":"XIBERIA K03S"}
+    ]
+  }
+}

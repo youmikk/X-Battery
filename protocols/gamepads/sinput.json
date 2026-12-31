@@ -1,0 +1,14 @@
+{
+  "queries": {
+    "sinput-gamepad-2e8a-0001-u0005": [
+      {"pid":"10C6","name":"SInput Controller"},
+      {"pid":"10DF","name":"SInput Controller"},
+      {"pid":"10DD","name":"SInput Controller"},
+      {"pid":"10E0","name":"SInput Controller"},
+      {"pid":"10E5","name":"SInput Controller"}
+    ],
+    "sinput-gamepad-38d2-0001-u0005": [
+      {"pid":"1014","name":"SInput Controller"}
+    ]
+  }
+}

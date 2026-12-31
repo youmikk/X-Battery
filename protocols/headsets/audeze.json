@@ -1,0 +1,13 @@
+{
+  "queries": {
+    "audeze-maxwell-headset-3329-ff13-u0000": [
+      {"pid":"4B19","name":"Audeze Maxwell"},
+      {"pid":"4B1A","name":"Audeze Maxwell"}
+    ],
+    "audeze-maxwell-headset-3329-ff13-u0001-mi5": [
+      {"pid":"4B29","name":"Audeze Maxwell 2"},
+      {"pid":"4B28","name":"Audeze Maxwell 2 (Xbox)"},
+      {"pid":"4BA9","name":"Audeze Maxwell 2 ANC"}
+    ]
+  }
+}

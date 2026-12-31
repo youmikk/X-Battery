@@ -1,5 +1,23 @@
 {
   "queries": {
+    "atk-holtek-f0-mouse-373b-ff10-u0001": [
+      {"pid":"10D8","name":"ATK X1"},
+      {"pid":"10F0","name":"ATK Holtek 1K Receiver"},
+      {"pid":"10F1","name":"ATK Holtek 8K Receiver"}
+    ],
+    "atk-nearlink-04-mouse-373b-ffb2-u0001": [
+      {"pid":"108B","name":"ATK X1 NearLink (USB)"},
+      {"pid":"1156","name":"ATK F1 NearLink (USB)"},
+      {"pid":"11B5","name":"ATK A9 Ultimate NearLink (USB)"}
+    ],
+    "atk-nearlink-05-mouse-373b-ffb2-u0001": [
+      {"pid":"108C","name":"ATK X1 NearLink"},
+      {"pid":"1179","name":"ATK F1 NearLink"}
+    ],
+    "atk-phantom8k-mouse-373b-ff05-u0001-mi3": [
+      {"pid":"124F","name":"ATK 8K L0"},
+      {"pid":"1155","name":"ATK Zero 8K L1"}
+    ],
     "ajazz-hechi-373b": [
       {"pid":"1196","name":"ATK A9 PRO MAX 8K"},
       {"pid":"1148","name":"ATK HECHI 1K Mouse"}

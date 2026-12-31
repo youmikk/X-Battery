@@ -1,0 +1,7 @@
+{
+  "queries": {
+    "nvidia-shield-gamepad-0955-0000-u0000": [
+      {"pid":"7214","name":"NVIDIA SHIELD Controller"}
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "queries": {
+    "xiaomi-m002-0-mouse-2717-ffef-u0000": [
+      {"pid":"5110","name":"Xiaomi Wireless Mouse 4 Pro"}
+    ],
+    "xiaomi-m002-1-mouse-2717-ffef-u0000": [
+      {"pid":"5111","name":"Xiaomi Wireless Mouse 4 Pro"}
+    ],
+    "xiaomi-mouse-m001-mouse-2717-ff03-u0000-mi2": [
+      {"pid":"50FC","name":"Xiaomi 无线鼠标 4 Pro"}
+    ]
+  }
+}

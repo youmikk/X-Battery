@@ -1,0 +1,37 @@
+{
+  "queries": {
+    "steel-series-arctis1-headset-1038-ff43-u0202-mi3": [
+      {"pid":"12B3","name":"SteelSeries Arctis 1 Wireless"},
+      {"pid":"12B6","name":"SteelSeries Arctis 1 Xbox"},
+      {"pid":"12D7","name":"SteelSeries Arctis 7X"},
+      {"pid":"12D5","name":"SteelSeries Arctis 7P"}
+    ],
+    "steel-series-arctis7-check-link-headset-1038-ffff-u0000-mi5": [
+      {"pid":"12AD","name":"SteelSeries Arctis 7 (2018)"}
+    ],
+    "steel-series-arctis7-headset-1038-ffff-u0000-mi5": [
+      {"pid":"1260","name":"SteelSeries Arctis 7"},
+      {"pid":"1252","name":"SteelSeries Arctis Pro (2019)"}
+    ],
+    "steel-series-arctis9-headset-1038-ffff-u0000-mi0": [
+      {"pid":"12C2","name":"SteelSeries Arctis 9"}
+    ],
+    "steel-series-game-buds-headset-1038-ffc0-u0001-mi3": [
+      {"pid":"230A","name":"SteelSeries Arctis GameBuds"},
+      {"pid":"2317","name":"SteelSeries Arctis GameBuds X"}
+    ],
+    "steel-series-nova-elite-headset-1038-ffc0-u0000-mi3": [
+      {"pid":"2244","name":"SteelSeries Arctis Nova Elite"}
+    ],
+    "steel-series-nova-elite-headset-1038-ffc0-u0001-mi3": [
+      {"pid":"2290","name":"SteelSeries Arctis Nova Pro Omni"}
+    ],
+    "steel-series-nova-pro-headset-1038-ffc0-u0000": [
+      {"pid":"12E0","name":"SteelSeries Arctis Nova Pro"},
+      {"pid":"12E5","name":"SteelSeries Arctis Nova Pro"}
+    ],
+    "steel-series-pro-wireless-headset-1038-ffff-u0000-mi0": [
+      {"pid":"1290","name":"SteelSeries Arctis Pro Wireless"}
+    ]
+  }
+}

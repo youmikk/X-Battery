@@ -1,0 +1,11 @@
+{
+  "queries": {
+    "savage-sg-mouse-38c4-ff02-u0001": [
+      {"pid":"C795","name":"SAVAGE SG5/SG6/SG7 Pro"},
+      {"pid":"C746","name":"SAVAGE SG5 Pro"},
+      {"pid":"C747","name":"SAVAGE SG6 Pro"},
+      {"pid":"C748","name":"SAVAGE SG7 Pro"},
+      {"pid":"C750","name":"SAVAGE SG5 Ultra Dock"}
+    ]
+  }
+}

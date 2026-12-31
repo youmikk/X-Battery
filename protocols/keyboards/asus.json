@@ -1,0 +1,14 @@
+{
+  "queries": {
+    "asus-rog-kb-10-keyboard-0b05-ff00-u0001": [
+      {"pid":"193C","name":"ROG Falchion"},
+      {"pid":"193E","name":"ROG Falchion"},
+      {"pid":"1B04","name":"ROG Falchion RX Low Profile"}
+    ],
+    "asus-rog-kb-5-keyboard-0b05-ff00-u0001": [
+      {"pid":"196B","name":"ROG Claymore II"},
+      {"pid":"1B78","name":"ROG Strix Scope II 96 RX Wireless"},
+      {"pid":"1A07","name":"ROG Strix Scope RX TKL Wireless"}
+    ]
+  }
+}

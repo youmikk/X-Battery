@@ -1,5 +1,9 @@
 {
   "queries": {
+    "ninjutso-v3-mouse-093a-ff01-u0000": [
+      {"pid":"EB02","name":"Ninjutso Sora V3"},
+      {"pid":"E010","name":"Ninjutso Sora V3"}
+    ],
     "ninjutso-compact-1915": [
       {"pid":"AE8A","name":"Ninjutso Sora V2 8K"},
       {"pid":"AE8C","name":"Ninjutso Sora V2 8K"}

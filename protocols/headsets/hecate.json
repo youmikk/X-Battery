@@ -1,0 +1,21 @@
+{
+  "queries": {
+    "hecate-gx03-tws-headset-35bb-ff02-u0002": [
+      {"pid":"A217","name":"HECATE GX03 Ultra"}
+    ],
+    "hecate-max-d0-headset-35bb-ff02-u0002": [
+      {"pid":"A00B","name":"HECATE G5 Max"},
+      {"pid":"A226","name":"HECATE G3 Max"},
+      {"pid":"A228","name":"HECATE G5 Max 底座版"},
+      {"pid":"A22B","name":"HECATE G3 Max 底座版"},
+      {"pid":"A22D","name":"HECATE G4 Max 底座版"},
+      {"pid":"A23F","name":"HECATE G5 Max V2"}
+    ],
+    "hecate-max-e0-headset-35bb-ff02-u0002": [
+      {"pid":"A211","name":"HECATE G5 Max (USB)"},
+      {"pid":"A229","name":"HECATE G5 Max 底座版 (USB)"},
+      {"pid":"A22C","name":"HECATE G4 Max 底座版 (USB)"},
+      {"pid":"A23E","name":"HECATE G5 Max V2 (USB)"}
+    ]
+  }
+}

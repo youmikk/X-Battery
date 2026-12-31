@@ -1,0 +1,22 @@
+{
+  "queries": {
+    "logi-astro-headset-046d-ff32-u0074": [
+      {"pid":"0B1C","name":"Logitech Astro A50 Gen 5"}
+    ],
+    "logi-centurion50-headset-046d-ffa0-u0001": [
+      {"pid":"0B18","name":"Logitech G522 LIGHTSPEED"}
+    ],
+    "logi-centurion50-headset-046d-ffa0-u0001-mi3": [
+      {"pid":"0B45","name":"Logitech PRO X 3 LIGHTSPEED"}
+    ],
+    "logi-f2-headset-046d-ff03-u0001": [
+      {"pid":"0AD8","name":"Logitech G735"}
+    ],
+    "logi-g325-headset-046d-ffa0-u0001": [
+      {"pid":"0B21","name":"Logitech G325 LIGHTSPEED"}
+    ],
+    "logitech-g930-headset-046d-ff00-u0001": [
+      {"pid":"0A1F","name":"Logitech G930"}
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "queries": {
+    "cherry-m50-mouse-046a-ffa0-u0002": [
+      {"pid":"01D3","name":"CHERRY XTRFY M50 Wireless"}
+    ],
+    "cherry-mw5500-mouse-046a-ff10-u0001-mi2": [
+      {"pid":"0133","name":"CHERRY MW5500"}
+    ]
+  }
+}

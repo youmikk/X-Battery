@@ -1,0 +1,14 @@
+{
+  "queries": {
+    "vaxee-feature-mouse-3057-ff05-u0000": [
+      {"pid":"0001","name":"VAXEE Wireless Mouse"},
+      {"pid":"0002","name":"VAXEE Wireless Mouse"},
+      {"pid":"0003","name":"VAXEE Wireless Mouse"},
+      {"pid":"0004","name":"VAXEE Wireless Mouse"},
+      {"pid":"1001","name":"VAXEE 4K Receiver"},
+      {"pid":"1002","name":"VAXEE 4K Receiver"},
+      {"pid":"2001","name":"VAXEE 4K Receiver"},
+      {"pid":"2002","name":"VAXEE 4K Receiver"}
+    ]
+  }
+}

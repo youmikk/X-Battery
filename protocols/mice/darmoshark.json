@@ -1,0 +1,10 @@
+{
+  "queries": {
+    "darmoshark-m3-telink-mouse-248a-008c-u0001-mi1": [
+      {"pid":"FF30","name":"Darmoshark 2.4G Mouse"}
+    ],
+    "darmoshark-v2-mouse-0bda-ffc1-u0001-mi4": [
+      {"pid":"FFE0","name":"Darmoshark M3 V2 (8K)"}
+    ]
+  }
+}

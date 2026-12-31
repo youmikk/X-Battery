@@ -1,0 +1,16 @@
+{
+  "queries": {
+    "bytech916-feature-has-charging-keyboard-258a-ff02-u0001": [
+      {"pid":"01B9","name":"MCHOSE G98 Pro"}
+    ],
+    "mchose-feat520-is-g87-keyboard-41e4-ff00-u0001-mi1": [
+      {"pid":"2201","name":"MCHOSE G87 (USB)"}
+    ],
+    "mchose-feat520-keyboard-3837-ff00-u0001": [
+      {"pid":"3016","name":"MCHOSE G75 V2 (USB)"}
+    ],
+    "mchose-k99-usb-keyboard-3837-0001-u0000": [
+      {"pid":"2020","name":"MCHOSE K99 V3 (USB)"}
+    ]
+  }
+}

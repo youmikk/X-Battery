@@ -1,0 +1,8 @@
+{
+  "queries": {
+    "alienware-aw610m-mouse-0461-ff00-u0001-mi2": [
+      {"pid":"4EC0","name":"Alienware AW610M"},
+      {"pid":"4E9D","name":"Alienware AW610M"}
+    ]
+  }
+}

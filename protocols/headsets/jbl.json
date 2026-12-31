@@ -1,5 +1,20 @@
 {
   "queries": {
+    "jbl-feature-headset-0ecb-ff13-u0000": [
+      {"pid":"2069","name":"JBL Quantum 810"}
+    ],
+    "jbl-q910-headset-0ecb-ff13-u0001": [
+      {"pid":"2088","name":"JBL Quantum 910"}
+    ],
+    "jbl-quantum350-headset-0ecb-0000-u0000-mi5": [
+      {"pid":"205C","name":"JBL Quantum 610 Wireless"}
+    ],
+    "jbl-quantum350-headset-0ecb-0001-u0000-mi3": [
+      {"pid":"206B","name":"JBL Quantum 350 Wireless"}
+    ],
+    "jbl-quantum350-headset-0ecb-0001-u0001-mi5": [
+      {"pid":"2115","name":"JBL Quantum 360 Wireless"}
+    ],
     "jbl-v3-0ecb": [
       {"pid":"2125","name":"JBL Quantum 650 Wireless"},
       {"pid":"2126","name":"JBL Quantum 650 Wireless (USB)"},

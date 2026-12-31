@@ -1,0 +1,11 @@
+{
+  "queries": {
+    "dual-shock4-dongle-gamepad-054c-0001-u0005": [
+      {"pid":"0BA0","name":"Sony DualShock 4 Wireless Adapter"}
+    ],
+    "dual-shock4-gamepad-054c-0001-u0005": [
+      {"pid":"05C4","name":"Sony DualShock 4"},
+      {"pid":"09CC","name":"Sony DualShock 4"}
+    ]
+  }
+}

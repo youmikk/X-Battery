@@ -1,0 +1,26 @@
+{
+  "queries": {
+    "corsair-bragi-08-headset-1b1c-ff42-u0001": [
+      {"pid":"0A69","name":"Corsair HS80 RGB Wireless"}
+    ],
+    "corsair-bragi-08-query-charging-headset-1b1c-ff42-u0001": [
+      {"pid":"0A3D","name":"Corsair Virtuoso RGB SE"},
+      {"pid":"0A62","name":"Corsair Virtuoso RGB XT"}
+    ],
+    "corsair-bragi-09-headset-1b1c-ff42-u0001": [
+      {"pid":"2A02","name":"Corsair Virtuoso Max"}
+    ],
+    "corsair-bragi-09-query-charging-headset-1b1c-0000-u0000-mi4": [
+      {"pid":"2A08","name":"Corsair Void v2 Wireless"}
+    ],
+    "corsair-bragi-09-query-charging-headset-1b1c-ff42-u0001": [
+      {"pid":"0A40","name":"Corsair Virtuoso RGB SE"},
+      {"pid":"0A3E","name":"Corsair Virtuoso RGB SE"},
+      {"pid":"0A64","name":"Corsair Virtuoso RGB XT"},
+      {"pid":"0A97","name":"Corsair HS80 Max"}
+    ],
+    "corsair-void-elite-headset-1b1c-ffc5-u0001": [
+      {"pid":"0A55","name":"Corsair Void Elite Wireless"}
+    ]
+  }
+}
