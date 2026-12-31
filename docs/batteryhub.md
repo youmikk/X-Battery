@@ -2,7 +2,7 @@
 
 ## 日常维护
 
-[工作流](../.github/workflows/batteryhub.yml)面向 `v2`。推送该分支的同步脚本、工作流或协议配置时会运行。每周一北京时间 09:37 的定时任务和手动调度入口需要默认分支包含工作流。创建更新 PR 需要仓库允许 GitHub Actions 创建拉取请求。流程不会自动合并或发布主程序。合入包含新版扩展库版本号的修改后，独立工作流会构建并发布签名扩展包。
+[工作流](../.github/workflows/batteryhub.yml)面向 `v2`。推送该分支的同步脚本、工作流或协议配置时会运行。默认分支 `main` 的 `batteryhub-schedule.yml` 每周一北京时间 09:37 调用 `v2` 的同步工作流。也可在 Actions 中手动运行 `Weekly BatteryHub sync`。相同上游快照已有未合并的同步 PR 时复用该 PR。创建更新 PR 需要仓库允许 GitHub Actions 创建拉取请求。流程不会自动合并或发布主程序。合入包含新版扩展库版本号的修改后，独立工作流会构建并发布签名扩展包。
 
 ```powershell
 node tools/sync-batteryhub.mjs
@@ -15,7 +15,7 @@ cargo test --release --locked -- --test-threads=1
 - `protocols/upstream/batteryhub/models.json` 保留上游型号和协议映射。缺名称、新协议或未经审核的厂商组合记作 `profile: null`，不会生成查询。
 - `protocols/upstream/batteryhub/source.json` 保存接收器表和驱动文件版本。驱动文件的变更仅进入报告。审查时按实际差异更新 Rust 解码和帧测试。该文件的提交号表示清单来源，不能作为解码器已同步的依据。
 - `protocols/overrides/batteryhub.json` 保存需要额外保护的 ID。常规原生适配按品牌索引、内置表和发现结果自动避让。无需每次更新重新维护排重表。
-- 同步有变化时，Windows 回归通过后按变更内容生成审查分支并尝试创建 PR。若仓库未允许自动创建 PR，可使用工作流摘要中的对比链接。型号清单变化时会同步递增 `protocols/batteryhub-version.json` 中的北京时间日期版本号。协议代码和本机规则不会被同步脚本改写。
+- 同步有变化时，Windows 回归通过后按变更内容生成审查分支并尝试创建 PR。创建 PR 失败时任务会报错，工作流摘要保留对比链接。型号清单变化时会同步递增 `protocols/batteryhub-version.json` 中的北京时间日期版本号。协议代码和本机规则不会被同步脚本改写。
 
 ## 运行规则
 

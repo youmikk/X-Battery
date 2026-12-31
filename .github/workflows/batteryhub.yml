@@ -1,6 +1,7 @@
 name: BatteryHub receiver sync
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: [v2]
@@ -8,8 +9,6 @@ on:
       - .github/workflows/batteryhub.yml
       - tools/sync-batteryhub.mjs
       - src/backends/readonly_table/templates/profiles.in
-  schedule:
-    - cron: '37 1 * * 1'
 
 permissions:
   contents: read
@@ -20,6 +19,7 @@ concurrency:
 
 jobs:
   sync:
+    if: github.repository == 'youmikk/X-Battery'
     runs-on: windows-latest
     timeout-minutes: 35
     permissions:
@@ -82,7 +82,14 @@ jobs:
         run: |
           set -euo pipefail
           git add -- protocols/upstream/batteryhub/models.json protocols/upstream/batteryhub/source.json protocols/batteryhub-version.json
-          branch="automation/batteryhub-$(git write-tree | cut -c1-16)"
+          # A new date or an unrelated change on v2 must not duplicate a pending PR.
+          snapshot="$(git write-tree --prefix=protocols/upstream/batteryhub/)"
+          branch="automation/batteryhub-${snapshot:0:16}"
+          existing="$(gh pr list --base v2 --head "$branch" --state open --json url --jq '.[].url')"
+          if [ -n "$existing" ]; then
+            echo "Already pending: $existing" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Sync BatteryHub receiver metadata for review"
@@ -91,7 +98,4 @@ jobs:
             git push origin "HEAD:refs/heads/$branch"
           fi
           echo "https://github.com/$GITHUB_REPOSITORY/compare/v2...$branch?expand=1" >> "$GITHUB_STEP_SUMMARY"
-          if [ -z "$(gh pr list --base v2 --head "$branch" --json number --jq '.[].number')" ]; then
-            gh pr create --base v2 --head "$branch" --title "同步 BatteryHub 接收器清单并核对驱动变动" --body-file "$RUNNER_TEMP/batteryhub-report.md" ||
-              echo "::warning::Review branch is ready. If Actions cannot create PRs, use the compare link in the run summary."
-          fi
+          gh pr create --base v2 --head "$branch" --title "同步 BatteryHub 接收器清单并核对驱动变动" --body-file "$RUNNER_TEMP/batteryhub-report.md" >> "$GITHUB_STEP_SUMMARY"
